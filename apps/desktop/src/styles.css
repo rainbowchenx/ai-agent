@@ -2009,6 +2009,10 @@ button.trace-node-summary:hover {
   min-height: 0;
 }
 
+.memory-browser-tree-up {
+  align-self: flex-start;
+}
+
 .memory-browser-tree-path {
   font-family: var(--font-mono);
   font-size: 11px;

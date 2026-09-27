@@ -115,11 +115,14 @@ function isProviderConfigured(
   return Boolean(cred?.configured);
 }
 
+const SECTION_ID_SET = new Set<string>(SECTIONS.map((s) => s.id));
+
 export function SettingsPage() {
   const baseUrl = useSessionStore((s) => s.baseUrl);
   const health = useSessionStore((s) => s.health);
   const theme = useUiStore((s) => s.theme);
   const setTheme = useUiStore((s) => s.setTheme);
+  const settingsSection = useUiStore((s) => s.settingsSection);
 
   const config = useSettingsStore((s) => s.config);
   const credentials = useSettingsStore((s) => s.credentials);
@@ -197,6 +200,19 @@ export function SettingsPage() {
     setActive(id);
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
+
+  // Deep-link from other views (e.g. memory browser → 长期记忆)
+  useEffect(() => {
+    if (loading) {
+      return;
+    }
+    if (!SECTION_ID_SET.has(settingsSection)) {
+      return;
+    }
+    const id = settingsSection as SectionId;
+    setActive(id);
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [settingsSection, loading]);
 
   const applyProviderPreset = (id: ProviderId) => {
     const preset = PROVIDER_PRESETS[id];

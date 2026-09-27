@@ -14,6 +14,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { useUiStore } from "@/stores/ui-store";
 
 const CONTENT_DISPLAY_LIMIT = 200_000;
+const MEMORY_ROOT_URI = "viking://~/memories/";
 
 type RightMode = "dir" | "item" | "search";
 
@@ -21,6 +22,38 @@ type ApiError = Error & { status?: number; reason?: string };
 
 function isApiError(err: unknown): err is ApiError {
   return err instanceof Error;
+}
+
+function isMemoryTreeRoot(uri: string | undefined): boolean {
+  if (!uri) {
+    return true;
+  }
+  return uri.replace(/\/+$/, "") === MEMORY_ROOT_URI.replace(/\/+$/, "");
+}
+
+/** Parent under viking://; `undefined` means navigate to MEMORY root via `loadTree()`. */
+function parentMemoryTreeUri(uri: string): string | undefined {
+  const trimmed = uri.replace(/\/+$/, "");
+  const rootTrimmed = MEMORY_ROOT_URI.replace(/\/+$/, "");
+  if (trimmed === rootTrimmed) {
+    return undefined;
+  }
+  const slash = trimmed.lastIndexOf("/");
+  if (slash < 0) {
+    return undefined;
+  }
+  const parentTrimmed = trimmed.slice(0, slash);
+  if (
+    parentTrimmed.length < rootTrimmed.length ||
+    (parentTrimmed !== rootTrimmed &&
+      !parentTrimmed.startsWith(`${rootTrimmed}/`))
+  ) {
+    return undefined;
+  }
+  if (parentTrimmed === rootTrimmed) {
+    return undefined;
+  }
+  return `${parentTrimmed}/`;
 }
 
 function truncateContent(content: string): {
@@ -107,6 +140,18 @@ export function MemoryBrowserPage() {
 
   const openDir = (uri: string) => {
     void loadTree(uri, { asDirPreview: true });
+  };
+
+  const goUp = () => {
+    if (!treeUri || isMemoryTreeRoot(treeUri)) {
+      return;
+    }
+    const parent = parentMemoryTreeUri(treeUri);
+    if (parent === undefined) {
+      void loadTree();
+      return;
+    }
+    void loadTree(parent, { asDirPreview: true });
   };
 
   const openFile = async (uri: string) => {
@@ -268,6 +313,16 @@ export function MemoryBrowserPage() {
 
       <div className="memory-browser-split">
         <nav className="memory-browser-tree" aria-label="记忆目录树">
+          {!isMemoryTreeRoot(treeUri) ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm memory-browser-tree-up"
+              onClick={goUp}
+              disabled={loading}
+            >
+              返回上级
+            </button>
+          ) : null}
           {treeUri ? (
             <div className="memory-browser-tree-path" title={treeUri}>
               {treeUri}
