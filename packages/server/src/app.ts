@@ -13,6 +13,7 @@ import {
 } from "./config/load-config.js";
 import { createCredentialStore } from "./credentials/store.js";
 import { createMcpSupervisor, type McpSupervisor } from "./mcp/supervisor.js";
+import { createMemoryBrowser } from "./memory/browse-openviking.js";
 import {
   createMemoryConsolidator,
   type MemoryConsolidator,
@@ -215,6 +216,11 @@ export async function createApp(
       getOpenVikingPort: () => mcp.getPort(OPENVIKING_SERVER_NAME),
     });
 
+  const memoryBrowser = createMemoryBrowser({
+    getOpenVikingStatus: () => openViking.getStatus(),
+    getOpenVikingPort: () => mcp.getPort(OPENVIKING_SERVER_NAME),
+  });
+
   const app = Fastify({ logger: false });
   app.addHook("onClose", async () => {
     unsubscribeConfig();
@@ -254,7 +260,12 @@ export async function createApp(
       return openViking.getStatus();
     },
   });
-  registerMemoryRoutes(app, { memory, memoryRecaller, sessionStore });
+  registerMemoryRoutes(app, {
+    memory,
+    memoryRecaller,
+    memoryBrowser,
+    sessionStore,
+  });
   registerCredentialRoutes(app, {
     store: credentials,
     getConfig: () => configService.get(),
