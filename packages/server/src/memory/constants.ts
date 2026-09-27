@@ -29,3 +29,9 @@ export const RECALL_REFRESH_CUES = [
   "don't use",
   "always use",
 ] as const;
+
+export const BROWSE_TIMEOUT_MS = 15_000;
+export const BROWSE_SEARCH_DEFAULT_LIMIT = 20;
+export const BROWSE_SEARCH_MAX_LIMIT = 50;
+export const BROWSE_QUERY_MAX_CHARS = 500;
+export const MEMORY_ROOT_URI = "viking://~/memories/";
