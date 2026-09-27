@@ -35,6 +35,16 @@ export {
   type DistillStatusView,
   type MemoryItem,
 } from "./memory-item.js";
+export type {
+  MemoryDeleteResult,
+  MemoryErrorBody,
+  MemoryItemView,
+  MemorySearchHit,
+  MemorySearchView,
+  MemoryTreeNode,
+  MemoryTreeNodeKind,
+  MemoryTreeView,
+} from "./memory-browser.js";
 export {
   type CreateSessionRequest,
   type CreateSessionResponse,
