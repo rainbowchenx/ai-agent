@@ -361,10 +361,13 @@ export function createMemoryBrowser(deps: MemoryBrowserDeps): MemoryBrowser {
         return { ok: false, status: 400, reason: "invalid_uri" };
       }
       try {
-        await withTimeout(
+        const content = await withTimeout(
           executeWhitelisted(g.port, FORGET_TOOL, { uri: target }),
           BROWSE_TIMEOUT_MS,
         );
+        if (/^error\b/i.test(content.trim())) {
+          return { ok: false, status: 502, reason: content.trim() };
+        }
         return { ok: true, uri: target };
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);

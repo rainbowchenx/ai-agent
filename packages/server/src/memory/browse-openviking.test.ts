@@ -119,6 +119,21 @@ describe("search + forget", () => {
     expect(r.ok).toBe(true);
   });
 
+  it("forget treats error text response as 502", async () => {
+    const uri = "viking://~/memories/agent2026/a.md";
+    const execute = vi.fn(async (name: string) => {
+      if (name === "openviking__forget") return "Error: not found";
+      throw new Error(`unexpected ${name}`);
+    });
+    const b = createMemoryBrowser(readyDeps(mockPort(execute)));
+    const r = await b.forget(uri);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.status).toBe(502);
+      expect(r.reason).toBe("Error: not found");
+    }
+  });
+
   it("rejects write tool even if port exposes it", async () => {
     const execute = vi.fn(async (name: string) => {
       if (name === "openviking__find") return "";
