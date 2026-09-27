@@ -88,3 +88,65 @@ describe("createMemoryBrowser list/read", () => {
     if (r.ok) expect(r.view.content).toContain("pnpm");
   });
 });
+
+describe("search + forget", () => {
+  it("uses find then search fallback", async () => {
+    const execute = vi.fn(async (name: string) => {
+      if (name === "openviking__find") return "";
+      if (name === "openviking__search") {
+        return "- viking://~/memories/agent2026/a.md: prefer pnpm\n";
+      }
+      throw new Error(name);
+    });
+    const b = createMemoryBrowser(readyDeps(mockPort(execute)));
+    const r = await b.search("pnpm");
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.view.source).toBe("search");
+      expect(r.view.hits[0]?.uri).toContain("a.md");
+    }
+  });
+
+  it("forget calls openviking__forget only", async () => {
+    const uri = "viking://~/memories/agent2026/a.md";
+    const execute = vi.fn(async (name: string, args: Record<string, unknown>) => {
+      expect(name).toBe("openviking__forget");
+      expect(args.uri).toBe(uri);
+      return "ok";
+    });
+    const b = createMemoryBrowser(readyDeps(mockPort(execute)));
+    const r = await b.forget(uri);
+    expect(r.ok).toBe(true);
+  });
+
+  it("rejects write tool even if port exposes it", async () => {
+    const execute = vi.fn(async (name: string) => {
+      if (name === "openviking__find") return "";
+      if (name === "openviking__search") return "";
+      if (name === "openviking__forget") return "ok";
+      if (name === "openviking__write") return "written";
+      if (name === "openviking__remember") return "remembered";
+      throw new Error(`unexpected ${name}`);
+    });
+    const port: ToolPort = {
+      list: () => [
+        { name: "openviking__write" },
+        { name: "openviking__remember" },
+        { name: "openviking__find" },
+        { name: "openviking__search" },
+        { name: "openviking__forget" },
+      ],
+      execute,
+    };
+    const b = createMemoryBrowser(readyDeps(port));
+    await b.search("x");
+    await b.forget("viking://~/memories/agent2026/a.md");
+    const names = execute.mock.calls.map((c) => c[0] as string);
+    expect(names.length).toBeGreaterThan(0);
+    expect(
+      names.every(
+        (n) => !n.endsWith("__write") && !n.endsWith("__remember"),
+      ),
+    ).toBe(true);
+  });
+});
