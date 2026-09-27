@@ -18,7 +18,7 @@ const NAV_ITEMS: Array<{
   { label: "工作台", icon: LayoutGrid, view: "workbench" },
   { label: "工具市场", icon: Puzzle },
   { label: "任务历史", icon: History },
-  { label: "记忆系统", icon: Brain },
+  { label: "记忆系统", icon: Brain, view: "memory" },
   { label: "设置", icon: Settings, view: "settings" },
   { label: "帮助/文档", icon: HelpCircle },
 ];

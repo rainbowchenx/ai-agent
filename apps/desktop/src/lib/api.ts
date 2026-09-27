@@ -10,6 +10,10 @@ import type {
   ListMcpStatusResponse,
   ListSessionRunsResponse,
   ListSessionsResponse,
+  MemoryDeleteResult,
+  MemoryItemView,
+  MemorySearchView,
+  MemoryTreeView,
   OpenVikingStatusView,
   RefreshMcpResponse,
   StopRunResponse,
@@ -221,4 +225,68 @@ export async function fetchDistillStatus(
     throw new Error(`distill status ${res.status}`);
   }
   return (await res.json()) as DistillStatusView;
+}
+
+export async function fetchMemoryTree(
+  baseUrl: string,
+  uri?: string,
+): Promise<MemoryTreeView> {
+  const q = uri ? `?uri=${encodeURIComponent(uri)}` : "";
+  const res = await fetch(`${baseUrl}/memory/tree${q}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw Object.assign(new Error(`memory tree ${res.status}`), {
+      status: res.status,
+      reason: (body as { reason?: string }).reason,
+    });
+  }
+  return (await res.json()) as MemoryTreeView;
+}
+
+export async function fetchMemoryItem(
+  baseUrl: string,
+  uri: string,
+): Promise<MemoryItemView> {
+  const res = await fetch(
+    `${baseUrl}/memory/item?uri=${encodeURIComponent(uri)}`,
+  );
+  if (!res.ok) {
+    throw new Error(`memory item ${res.status}`);
+  }
+  return (await res.json()) as MemoryItemView;
+}
+
+export async function searchMemory(
+  baseUrl: string,
+  query: string,
+  limit?: number,
+): Promise<MemorySearchView> {
+  const res = await fetch(`${baseUrl}/memory/search`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ query, limit }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw Object.assign(new Error(`memory search ${res.status}`), {
+      status: res.status,
+      reason: (body as { reason?: string }).reason,
+    });
+  }
+  return (await res.json()) as MemorySearchView;
+}
+
+export async function deleteMemoryItem(
+  baseUrl: string,
+  uri: string,
+): Promise<MemoryDeleteResult> {
+  const res = await fetch(`${baseUrl}/memory/item`, {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ uri }),
+  });
+  if (!res.ok) {
+    throw new Error(`memory delete ${res.status}`);
+  }
+  return (await res.json()) as MemoryDeleteResult;
 }

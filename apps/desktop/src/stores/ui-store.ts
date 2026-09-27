@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type AppView = "workbench" | "settings";
+export type AppView = "workbench" | "settings" | "memory";
 export type ThemeMode = "light" | "dark" | "system";
 
 const THEME_KEY = "agent2026.theme";

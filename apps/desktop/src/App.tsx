@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { AppShell } from "@/components/layout/app-shell";
+import { MemoryBrowserPage } from "@/components/memory/memory-browser-page";
 import { SettingsPage } from "@/components/settings/settings-page";
 import { Workbench } from "@/components/chat/workbench";
 import { useSessionStore } from "@/stores/session-store";
@@ -17,7 +18,13 @@ export function App() {
 
   return (
     <AppShell>
-      {view === "settings" ? <SettingsPage /> : <Workbench />}
+      {view === "settings" ? (
+        <SettingsPage />
+      ) : view === "memory" ? (
+        <MemoryBrowserPage />
+      ) : (
+        <Workbench />
+      )}
     </AppShell>
   );
 }

@@ -1930,3 +1930,261 @@ button.trace-node-summary:hover {
   line-height: 16.8px;
   color: var(--permission-muted-fg);
 }
+
+/* Memory browser */
+.memory-browser {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.memory-browser-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  height: 64px;
+  padding: 0 clamp(12px, 2vw, 28px);
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--background) 86%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+  min-width: 0;
+}
+
+.memory-browser-title {
+  margin: 0;
+  flex: 0 0 auto;
+  font-size: clamp(14px, 1.4vw, 18px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.memory-browser-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 420px;
+}
+
+.memory-browser-search .text-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+}
+
+.memory-browser-status {
+  flex: 0 1 auto;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.memory-browser-split {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+.memory-browser-tree {
+  width: 240px;
+  flex: 0 0 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-right: 1px solid var(--border);
+  background: var(--sidebar);
+  color: var(--sidebar-foreground);
+  overflow: auto;
+  min-height: 0;
+}
+
+.memory-browser-tree-path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+  word-break: break-all;
+}
+
+.memory-browser-tree-list,
+.memory-browser-child-list,
+.memory-browser-hit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.memory-browser-tree-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.memory-browser-tree-item:hover:not(:disabled) {
+  background: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+}
+
+.memory-browser-tree-item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.memory-browser-tree-kind {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted-foreground);
+  min-width: 2.2em;
+}
+
+.memory-browser-tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.memory-browser-tree-empty {
+  margin: 8px 2px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.memory-browser-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px clamp(16px, 2vw, 28px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.memory-browser-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  padding: 40px 24px;
+}
+
+.memory-browser-empty h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.memory-browser-empty p {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+
+.memory-browser-muted {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+.memory-browser-error {
+  margin: 0;
+  color: var(--destructive);
+  font-size: 13px;
+}
+
+.memory-browser-child-item,
+.memory-browser-hit-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+
+.memory-browser-child-item:hover:not(:disabled),
+.memory-browser-hit-item:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.memory-browser-child-item:disabled,
+.memory-browser-hit-item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.memory-browser-preview {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.memory-browser-item-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.memory-browser-item-uri {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.memory-browser-content {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: auto;
+  max-height: calc(100vh - 200px);
+}
