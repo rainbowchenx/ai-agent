@@ -47,7 +47,7 @@ async function writeLegacyImportMarker(markerPath: string): Promise<void> {
   await writeFile(markerPath, `${JSON.stringify({ done: true })}\n`, "utf8");
 }
 
-function mapLegacyProviderId(
+export function mapLegacyProviderId(
   entryKey: string,
   entry: AppConfig["providers"]["entries"][string],
 ): string {
@@ -61,6 +61,58 @@ function mapLegacyProviderId(
     return entryKey;
   }
   return entryKey;
+}
+
+/** Keep yaml UI cache, auth, and models.json on the same remapped provider ids. */
+export function remapConfigProviderIds(config: AppConfig): AppConfig {
+  const entries: AppConfig["providers"]["entries"] = {};
+  const idMap = new Map<string, string>();
+
+  for (const [entryKey, entry] of Object.entries(config.providers.entries)) {
+    const providerId = mapLegacyProviderId(entryKey, entry);
+    idMap.set(entryKey, providerId);
+    entries[providerId] = entry;
+  }
+
+  const defaultEntry = config.providers.entries[config.providers.default];
+  const defaultId = defaultEntry
+    ? mapLegacyProviderId(config.providers.default, defaultEntry)
+    : (idMap.get(config.providers.default) ?? config.providers.default);
+
+  const model = config.agents.default.model;
+  const slash = model.indexOf("/");
+  let nextModel = model;
+  if (slash >= 0) {
+    const prefix = model.slice(0, slash);
+    const mappedPrefix = idMap.get(prefix) ?? prefix;
+    nextModel = `${mappedPrefix}/${model.slice(slash + 1)}`;
+  }
+
+  return {
+    ...config,
+    providers: {
+      ...config.providers,
+      default: defaultId,
+      entries,
+    },
+    agents: {
+      ...config.agents,
+      default: {
+        ...config.agents.default,
+        model: nextModel,
+      },
+    },
+  };
+}
+
+export function providerCatalogChanged(
+  previous: AppConfig,
+  next: AppConfig,
+): boolean {
+  return (
+    JSON.stringify(remapConfigProviderIds(previous).providers) !==
+    JSON.stringify(remapConfigProviderIds(next).providers)
+  );
 }
 
 export async function importLegacyProviders(

@@ -36,7 +36,11 @@ import { PermissionBroker } from "./permissions/permission-broker.js";
 import { completeText } from "./pi/complete-text.js";
 import { createAppModels } from "./pi/create-models.js";
 import { createFileCredentialStore } from "./pi/file-credential-store.js";
-import { importLegacyProviders } from "./pi/import-legacy-providers.js";
+import {
+  importLegacyProviders,
+  providerCatalogChanged,
+  remapConfigProviderIds,
+} from "./pi/import-legacy-providers.js";
 import { JsonlPiSessionStore } from "./pi/jsonl-session-store.js";
 import { migrateSqliteSessions } from "./pi/migrate-sqlite-sessions.js";
 import {
@@ -150,6 +154,17 @@ export async function createApp(
   });
 
   const piCredentials = createFileCredentialStore(piAuthPath);
+
+  const importedConfig = remapConfigProviderIds(configService.get());
+  if (
+    JSON.stringify(importedConfig.providers) !==
+      JSON.stringify(configService.get().providers) ||
+    importedConfig.agents.default.model !==
+      configService.get().agents.default.model
+  ) {
+    configService.set(importedConfig);
+  }
+
   const modelsFile = await readModelsFile(piModelsPath);
   const piModels =
     options.piModels ??
@@ -169,8 +184,9 @@ export async function createApp(
   });
 
   function modelsFileFromConfig(config: AppConfig): ModelsFile {
+    const remapped = remapConfigProviderIds(config);
     const providers: ModelsFile["providers"] = {};
-    for (const [id, entry] of Object.entries(config.providers.entries)) {
+    for (const [id, entry] of Object.entries(remapped.providers.entries)) {
       providers[id] = {
         type: entry.type,
         baseUrl: entry.baseUrl,
@@ -191,6 +207,26 @@ export async function createApp(
     });
   }
 
+  async function resolvePiConversationCredential(
+    providerId: string,
+  ): Promise<string | undefined> {
+    const stored = await piCredentials.read(providerId);
+    if (
+      stored &&
+      stored.type === "api_key" &&
+      typeof stored.key === "string" &&
+      stored.key.length > 0
+    ) {
+      return stored.key;
+    }
+    const envName =
+      providerId === "anthropic" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY";
+    const envValue = process.env[envName];
+    return typeof envValue === "string" && envValue.length > 0
+      ? envValue
+      : undefined;
+  }
+
   const hub = new RunHub();
   const permissionBroker = new PermissionBroker();
   const mcp = options.mcp ?? createMcpSupervisor();
@@ -204,7 +240,14 @@ export async function createApp(
       paths,
       resolveCredential:
         options.openVikingDeps?.resolveCredential ??
-        ((ref) => credentials.resolve(ref)),
+        (async (ref) => {
+          const embeddingEnv =
+            configService.get().openviking?.embedding?.apiKeyEnv;
+          if (embeddingEnv && ref === embeddingEnv) {
+            return credentials.resolve(ref);
+          }
+          return resolvePiConversationCredential(ref);
+        }),
       ensureRuntime:
         options.openVikingDeps?.ensureRuntime ??
         createDefaultEnsureRuntime(paths.runtimeProjectDir),
@@ -348,8 +391,12 @@ export async function createApp(
   registerConfigRoutes(app, {
     getConfig: () => configService.get(),
     setConfig: async (next) => {
-      configService.set(next);
-      await persistPiModelsFromConfig(next);
+      const previous = configService.get();
+      const remapped = remapConfigProviderIds(next);
+      configService.set(remapped);
+      if (providerCatalogChanged(previous, remapped)) {
+        await persistPiModelsFromConfig(remapped);
+      }
     },
   });
   registerMcpRoutes(app, { mcp });

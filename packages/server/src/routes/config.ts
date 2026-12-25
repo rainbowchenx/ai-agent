@@ -21,7 +21,7 @@ export function registerConfigRoutes(
       const parsed = parseAppConfig(request.body);
       const merged = mergeConfigPreservingSecrets(deps.getConfig(), parsed);
       await deps.setConfig(merged);
-      return maskConfigSecrets(merged);
+      return maskConfigSecrets(deps.getConfig());
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "invalid config";

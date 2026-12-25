@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { spawn } from "node:child_process";
 import { promisify } from "node:util";
 import type { AppConfig, OpenVikingStatusView } from "@agent2026/shared";
+import { mapLegacyProviderId } from "../pi/import-legacy-providers.js";
 import { mapToOvConf, writeOvConf } from "./config-map.js";
 import {
   OPENVIKING_HOST,
@@ -17,7 +18,9 @@ export type ChildHandle = { pid: number; kill: () => Promise<void> };
 
 export type OpenVikingDeps = {
   paths: ReturnType<typeof defaultOpenVikingPaths>;
-  resolveCredential: (ref: string) => string | undefined;
+  resolveCredential: (
+    ref: string,
+  ) => string | undefined | Promise<string | undefined>;
   ensureRuntime: () => Promise<void>;
   healthCheck: () => Promise<boolean>;
   spawnServer: (args: { confPath: string; port: number }) => Promise<ChildHandle>;
@@ -199,12 +202,15 @@ export function createOpenVikingSupervisor(
 
     const defaultName = config.providers.default;
     const entry = config.providers.entries[defaultName];
-    const chatApiKey = entry
-      ? deps.resolveCredential(entry.apiKeyEnv)
+    const chatProviderId = entry
+      ? mapLegacyProviderId(defaultName, entry)
+      : undefined;
+    const chatApiKey = chatProviderId
+      ? await deps.resolveCredential(chatProviderId)
       : undefined;
     const embeddingApiKeyEnv = config.openviking?.embedding?.apiKeyEnv;
     const embeddingApiKey = embeddingApiKeyEnv
-      ? deps.resolveCredential(embeddingApiKeyEnv)
+      ? await deps.resolveCredential(embeddingApiKeyEnv)
       : undefined;
 
     const mapped = mapToOvConf({
