@@ -559,7 +559,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
 
       const trimmedKey = input.apiKey?.trim();
       if (trimmedKey) {
-        const info = await putCredential(baseUrl, input.apiKeyEnv, trimmedKey);
+        const info = await putCredential(baseUrl, input.providerId, trimmedKey);
         credentials = { ...credentials, [info.ref]: info };
       } else {
         try {

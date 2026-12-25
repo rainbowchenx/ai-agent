@@ -39,7 +39,11 @@ import { createFileCredentialStore } from "./pi/file-credential-store.js";
 import { importLegacyProviders } from "./pi/import-legacy-providers.js";
 import { JsonlPiSessionStore } from "./pi/jsonl-session-store.js";
 import { migrateSqliteSessions } from "./pi/migrate-sqlite-sessions.js";
-import { readModelsFile } from "./pi/models-file.js";
+import {
+  readModelsFile,
+  writeModelsFile,
+  type ModelsFile,
+} from "./pi/models-file.js";
 import {
   defaultLegacyImportMarkerPath,
   defaultMigrationMarkerPath,
@@ -153,6 +157,39 @@ export async function createApp(
       credentials: piCredentials,
       modelsFile,
     });
+  let liveModels = piModels;
+  const runtimeModels = new Proxy(piModels, {
+    get(_target, prop) {
+      const current = liveModels as unknown as Record<PropertyKey, unknown>;
+      const value = Reflect.get(current, prop, liveModels);
+      return typeof value === "function"
+        ? (value as (...args: unknown[]) => unknown).bind(liveModels)
+        : value;
+    },
+  });
+
+  function modelsFileFromConfig(config: AppConfig): ModelsFile {
+    const providers: ModelsFile["providers"] = {};
+    for (const [id, entry] of Object.entries(config.providers.entries)) {
+      providers[id] = {
+        type: entry.type,
+        baseUrl: entry.baseUrl,
+        models: entry.models ? [...entry.models] : [],
+      };
+    }
+    return { providers };
+  }
+
+  async function persistPiModelsFromConfig(config: AppConfig): Promise<void> {
+    await writeModelsFile(piModelsPath, modelsFileFromConfig(config));
+    if (options.piModels) {
+      return;
+    }
+    liveModels = createAppModels({
+      credentials: piCredentials,
+      modelsFile: await readModelsFile(piModelsPath),
+    });
+  }
 
   const hub = new RunHub();
   const permissionBroker = new PermissionBroker();
@@ -262,7 +299,7 @@ export async function createApp(
       getOpenVikingPort: () => mcp.getPort(OPENVIKING_SERVER_NAME),
       completeText: ({ system, user, signal }) =>
         completeText({
-          models: piModels,
+          models: runtimeModels,
           modelRef: configService.get().agents.default.model,
           system,
           user,
@@ -306,12 +343,13 @@ export async function createApp(
   registerSystemRoutes(app, {
     version,
     configPath: configService.path,
-    credentialsPath,
+    credentialsPath: piAuthPath,
   });
   registerConfigRoutes(app, {
     getConfig: () => configService.get(),
-    setConfig: (next) => {
+    setConfig: async (next) => {
       configService.set(next);
+      await persistPiModelsFromConfig(next);
     },
   });
   registerMcpRoutes(app, { mcp });
@@ -331,6 +369,7 @@ export async function createApp(
   });
   registerCredentialRoutes(app, {
     store: credentials,
+    piCredentials,
     getConfig: () => configService.get(),
   });
   registerSessionsRoutes(app, {
@@ -343,7 +382,7 @@ export async function createApp(
     tracePort,
     hub,
     permissionBroker,
-    models: piModels,
+    models: runtimeModels,
     workspaceRoot,
     migrationFailed: sessionMigrationFailed,
     mcp,

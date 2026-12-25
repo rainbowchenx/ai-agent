@@ -7,7 +7,7 @@ import {
 
 export type ConfigRouteDeps = {
   getConfig: () => AppConfig;
-  setConfig: (config: AppConfig) => void;
+  setConfig: (config: AppConfig) => void | Promise<void>;
 };
 
 export function registerConfigRoutes(
@@ -20,7 +20,7 @@ export function registerConfigRoutes(
     try {
       const parsed = parseAppConfig(request.body);
       const merged = mergeConfigPreservingSecrets(deps.getConfig(), parsed);
-      deps.setConfig(merged);
+      await deps.setConfig(merged);
       return maskConfigSecrets(merged);
     } catch (error) {
       const message =

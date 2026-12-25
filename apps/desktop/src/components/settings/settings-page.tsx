@@ -111,8 +111,8 @@ function isProviderConfigured(
   if (!entry) {
     return false;
   }
-  const cred = credentials[entry.apiKeyEnv];
-  return Boolean(cred?.configured);
+  const cred = credentials[providerId];
+  return Boolean(cred?.configured || cred?.set);
 }
 
 const SECTION_ID_SET = new Set<string>(SECTIONS.map((s) => s.id));
@@ -229,9 +229,9 @@ export function SettingsPage() {
     clearHints();
   };
 
-  const credential = credentials[apiKeyEnv];
+  const credential = credentials[providerId];
   const keyFromEnv = credential?.source === "env";
-  const keyConfigured = Boolean(credential?.configured);
+  const keyConfigured = Boolean(credential?.configured || credential?.set);
 
   const statusLine = error ?? saveHint ?? appearanceHint;
 
@@ -850,7 +850,7 @@ export function SettingsPage() {
                     <div className="about-row">
                       <dt>credentials 路径</dt>
                       <dd>
-                        {system?.credentialsPath ?? "~/.agent2026/credentials.yaml"}
+                        {system?.credentialsPath ?? "~/.agent2026/pi/auth.json"}
                       </dd>
                     </div>
                   </dl>

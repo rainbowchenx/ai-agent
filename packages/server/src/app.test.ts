@@ -150,13 +150,14 @@ describe("Fastify app", () => {
     const app = await freshApp();
     const put = await app.inject({
       method: "PUT",
-      url: "/credentials/OPENAI_API_KEY",
+      url: "/credentials/openai",
       payload: { value: "sk-secret-should-not-leak" },
     });
     expect(put.statusCode).toBe(200);
-    expect(put.json<CredentialInfo>()).toEqual({
-      ref: "OPENAI_API_KEY",
+    expect(put.json<CredentialInfo>()).toMatchObject({
+      ref: "openai",
       configured: true,
+      set: true,
       source: "credentials",
       writable: true,
     });
@@ -165,14 +166,14 @@ describe("Fastify app", () => {
     const listed = await app.inject({ method: "GET", url: "/credentials" });
     expect(listed.statusCode).toBe(200);
     const body = listed.json<ListCredentialsResponse>();
-    expect(body.items).toEqual([
-      {
-        ref: "OPENAI_API_KEY",
-        configured: true,
-        source: "credentials",
-        writable: true,
-      },
-    ]);
+    const openai = body.items.find((item) => item.ref === "openai");
+    expect(openai).toMatchObject({
+      ref: "openai",
+      configured: true,
+      set: true,
+      source: "credentials",
+      writable: true,
+    });
     expect(JSON.stringify(body)).not.toContain("sk-secret");
 
     const system = await app.inject({ method: "GET", url: "/system" });
@@ -180,10 +181,10 @@ describe("Fastify app", () => {
     expect(system.statusCode).toBe(200);
     const paths = system.json<SystemPathsResponse>();
     expect(paths.configPath).toBe(join(dir, "config.yaml"));
-    expect(paths.credentialsPath).toBe(join(dir, "credentials.yaml"));
+    expect(paths.credentialsPath).toBe(join(dir, "pi", "auth.json"));
     expect(paths.version).toEqual(expect.any(String));
 
-    const written = await readFile(join(dir, "credentials.yaml"), "utf8");
+    const written = await readFile(join(dir, "pi", "auth.json"), "utf8");
     expect(written).toContain("sk-secret-should-not-leak");
   });
 

@@ -3,6 +3,8 @@ import { z } from "zod";
 export const credentialInfoSchema = z.object({
   ref: z.string().min(1),
   configured: z.boolean(),
+  /** Alias of `configured` for Pi provider credential status. */
+  set: z.boolean().optional(),
   source: z.enum(["env", "credentials"]).optional(),
   writable: z.boolean(),
 });
