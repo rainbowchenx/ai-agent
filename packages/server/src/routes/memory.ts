@@ -3,7 +3,10 @@ import type { DistillStatusView } from "@agent2026/shared";
 import type { MemoryBrowser } from "../memory/browse-openviking.js";
 import type { MemoryConsolidator } from "../memory/consolidator.js";
 import type { MemoryRecaller } from "../memory/recaller.js";
-import type { JsonlPiSessionStore } from "../pi/jsonl-session-store.js";
+import {
+  isSafeSessionId,
+  type JsonlPiSessionStore,
+} from "../pi/jsonl-session-store.js";
 import { piMessageContent } from "../pi/project-message.js";
 import { rejectIfSessionMigrationFailed } from "./session-migration-guard.js";
 
@@ -94,6 +97,10 @@ export function registerMemoryRoutes(
       return;
     }
 
+    if (!isSafeSessionId(request.params.sessionId)) {
+      await reply.code(400).send({ ok: false, reason: "invalid_session_id" });
+      return;
+    }
     const session = await deps.sessionStore.get(request.params.sessionId);
     if (!session) {
       await reply.code(404).send({ ok: false, reason: "not_found" });

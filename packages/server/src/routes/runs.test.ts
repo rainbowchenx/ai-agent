@@ -741,6 +741,105 @@ describe("WebSocket run + stop", () => {
     expect(body.messages.some((m) => m.role === "tool")).toBe(true);
   });
 
+  it("after stop during tool-call streaming, GET session has no unpaired toolCalls", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent2026-runs-"));
+    const runtime = createFauxAppModels({ tokensPerSecond: 4 });
+    runtime.faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall(
+            "read_file",
+            { path: "note-with-a-very-long-name-to-slow-tool-call-streaming.txt" },
+            { id: "call_read_stream_stop" },
+          ),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("late"),
+    ]);
+    app = await createApp({
+      configPath: join(dir, "config.yaml"),
+      credentialsPath: join(dir, "credentials.yaml"),
+      dbPath: join(dir, "data.sqlite"),
+      workspaceRoot: dir,
+      piModels: runtime.models,
+      ...piTestPaths(dir),
+      skipMcpReconcile: true,
+      skipOpenVikingReconcile: true,
+    });
+    await app.ready();
+    await writeFile(
+      join(dir, "note-with-a-very-long-name-to-slow-tool-call-streaming.txt"),
+      "file-body",
+      "utf8",
+    );
+
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "stop streaming tools" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    const started = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("no run_start")), 3000);
+      ws.on("message", (data) => {
+        const event = JSON.parse(data.toString()) as RunEvent;
+        events.push(event);
+        if (event.type === "run_start") {
+          clearTimeout(timer);
+          resolve(event.runId);
+        }
+      });
+    });
+    const ended = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`no run_end: ${JSON.stringify(events)}`)),
+        5000,
+      );
+      ws.on("message", (data) => {
+        const event = JSON.parse(data.toString()) as RunEvent;
+        if (event.type === "run_end") {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+    });
+
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "read then stop mid stream",
+      } satisfies WsClientMessage),
+    );
+
+    const runId = await started;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    const stopped = await app.inject({
+      method: "POST",
+      url: `/runs/${runId}/stop`,
+    });
+    expect(stopped.statusCode).toBe(200);
+    await ended;
+    ws.terminate();
+
+    expect(events.at(-1)).toMatchObject({
+      type: "run_end",
+      runId,
+      reason: "stopped",
+    });
+
+    const session = await app.inject({
+      method: "GET",
+      url: `/sessions/${sessionId}`,
+    });
+    const body = session.json<GetSessionResponse>();
+    expect(unpairedToolCallAssistants(body.messages)).toEqual([]);
+  });
+
   it("ask_all: WS disconnect while waiting cancels without tool execution", async () => {
     const app = await appWithFaux(({ faux }) => {
       faux.setResponses([

@@ -8,6 +8,7 @@ const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
 
 export type LegacyCredentialResolver = {
   resolve(ref: string): string | undefined;
+  resolveStored?(ref: string): string | undefined;
 };
 
 export type ImportLegacyProvidersInput = {
@@ -129,7 +130,9 @@ export async function importLegacyProviders(
 
   for (const [entryKey, entry] of Object.entries(config.providers.entries)) {
     const providerId = mapLegacyProviderId(entryKey, entry);
-    const apiKey = credentials.resolve(entry.apiKeyEnv);
+    const apiKey = credentials.resolveStored
+      ? credentials.resolveStored(entry.apiKeyEnv)
+      : undefined;
     if (apiKey) {
       await authStore.modify(providerId, async () => ({
         type: "api_key",

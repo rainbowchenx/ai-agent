@@ -6,9 +6,10 @@ import type {
   ListSessionsResponse,
   SessionSummary,
 } from "@agent2026/shared";
-import type {
-  JsonlPiSessionStore,
-  PiSessionRecord,
+import {
+  isSafeSessionId,
+  type JsonlPiSessionStore,
+  type PiSessionRecord,
 } from "../pi/jsonl-session-store.js";
 import { projectPiMessageRow } from "../pi/project-message.js";
 import { rejectIfSessionMigrationFailed } from "./session-migration-guard.js";
@@ -47,6 +48,10 @@ export function registerSessionsRoutes(
     "/sessions/:id",
     async (request, reply): Promise<GetSessionResponse | undefined> => {
       if (await rejectIfSessionMigrationFailed(migrationFailed, reply)) {
+        return;
+      }
+      if (!isSafeSessionId(request.params.id)) {
+        await reply.code(400).send({ error: "invalid_session_id" });
         return;
       }
       const session = await sessionStore.get(request.params.id);

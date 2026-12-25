@@ -248,4 +248,17 @@ describe("Fastify app", () => {
     expect(body.messages[0]?.createdAt).toEqual(expect.any(String));
     expect(missing.statusCode).toBe(404);
   });
+
+  it("GET /sessions rejects path-escape ids", async () => {
+    const app = await freshApp();
+    const escaped = await app.inject({
+      method: "GET",
+      url: "/sessions/..%2F..%2Fconfig",
+    });
+    await app.close();
+
+    expect(escaped.statusCode).toBeGreaterThanOrEqual(400);
+    expect(escaped.statusCode).toBeLessThan(500);
+    expect(escaped.body).not.toContain("providers");
+  });
 });

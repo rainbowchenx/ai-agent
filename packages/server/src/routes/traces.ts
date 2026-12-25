@@ -3,7 +3,10 @@ import type {
   GetRunTraceResponse,
   ListSessionRunsResponse,
 } from "@agent2026/shared";
-import type { JsonlPiSessionStore } from "../pi/jsonl-session-store.js";
+import {
+  isSafeSessionId,
+  type JsonlPiSessionStore,
+} from "../pi/jsonl-session-store.js";
 import type { SqliteTracePort } from "../store/sqlite-trace-port.js";
 import { rejectIfSessionMigrationFailed } from "./session-migration-guard.js";
 
@@ -26,6 +29,10 @@ export function registerTraceRoutes(
     if (
       await rejectIfSessionMigrationFailed(deps.migrationFailed, reply)
     ) {
+      return;
+    }
+    if (!isSafeSessionId(request.params.sessionId)) {
+      await reply.code(400).send({ error: "invalid_session_id" });
       return;
     }
     const session = await deps.sessionStore.get(request.params.sessionId);

@@ -5,9 +5,12 @@ import {
   type CredentialStore,
   type Model,
   type MutableModels,
+  type Provider,
 } from "@earendil-works/pi-ai";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { openAIDecisionsApi } from "@earendil-works/pi-ai/api/openai-decisions.lazy";
+import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import {
@@ -25,6 +28,23 @@ const ZERO_COST = {
   cacheWrite: 0,
 } as const;
 
+export function normalizeProviderBaseUrl(
+  type: ModelsFileProvider["type"],
+  baseUrl: string,
+): string {
+  let normalized = baseUrl.trim().replace(/\/+$/, "");
+  if (type === "anthropic" && /\/v1$/i.test(normalized)) {
+    normalized = normalized.slice(0, -3).replace(/\/+$/, "");
+  }
+  return normalized;
+}
+
+function officialBaseUrl(entry: ModelsFileProvider): string {
+  return entry.type === "anthropic"
+    ? DEFAULT_ANTHROPIC_BASE_URL
+    : DEFAULT_OPENAI_BASE_URL;
+}
+
 function shouldRegisterCustomProvider(
   providerId: string,
   entry: ModelsFileProvider,
@@ -32,23 +52,22 @@ function shouldRegisterCustomProvider(
   if (providerId !== "openai" && providerId !== "anthropic") {
     return true;
   }
-  const defaultBaseUrl =
-    entry.type === "anthropic"
-      ? DEFAULT_ANTHROPIC_BASE_URL
-      : DEFAULT_OPENAI_BASE_URL;
-  return entry.baseUrl !== defaultBaseUrl;
+  return (
+    normalizeProviderBaseUrl(entry.type, entry.baseUrl) !== officialBaseUrl(entry)
+  );
 }
 
 function openAiCompatibleModels(
   providerId: string,
   entry: ModelsFileProvider,
 ): Model<"openai-completions">[] {
+  const baseUrl = entry.baseUrl.replace(/\/+$/, "");
   return entry.models.map((id) => ({
     id,
     name: id,
     api: "openai-completions",
     provider: providerId,
-    baseUrl: entry.baseUrl,
+    baseUrl,
     reasoning: false,
     input: ["text"],
     cost: { ...ZERO_COST },
@@ -61,18 +80,102 @@ function anthropicCustomModels(
   providerId: string,
   entry: ModelsFileProvider,
 ): Model<"anthropic-messages">[] {
+  const baseUrl = normalizeProviderBaseUrl("anthropic", entry.baseUrl);
   return entry.models.map((id) => ({
     id,
     name: id,
     api: "anthropic-messages",
     provider: providerId,
-    baseUrl: entry.baseUrl,
+    baseUrl,
     reasoning: true,
     input: ["text"],
     cost: { ...ZERO_COST },
     contextWindow: 200000,
     maxTokens: 64000,
   }));
+}
+
+function extraOfficialOpenAiModels(
+  builtin: Provider,
+  listed: string[],
+): Model<"openai-responses">[] {
+  const existing = new Set(builtin.getModels().map((model) => model.id));
+  const template = builtin.getModels()[0];
+  return listed
+    .filter((id) => !existing.has(id))
+    .map((id) => ({
+      id,
+      name: id,
+      api: "openai-responses" as const,
+      provider: "openai",
+      baseUrl: DEFAULT_OPENAI_BASE_URL,
+      reasoning: template?.reasoning ?? false,
+      input: template?.input ?? ["text"],
+      cost: template?.cost ?? { ...ZERO_COST },
+      contextWindow: template?.contextWindow ?? 128000,
+      maxTokens: template?.maxTokens ?? 32000,
+    }));
+}
+
+function extraOfficialAnthropicModels(
+  builtin: Provider,
+  listed: string[],
+): Model<"anthropic-messages">[] {
+  const existing = new Set(builtin.getModels().map((model) => model.id));
+  return listed
+    .filter((id) => !existing.has(id))
+    .map((id) => ({
+      id,
+      name: id,
+      api: "anthropic-messages" as const,
+      provider: "anthropic",
+      baseUrl: DEFAULT_ANTHROPIC_BASE_URL,
+      reasoning: true,
+      input: ["text"],
+      cost: { ...ZERO_COST },
+      contextWindow: 200000,
+      maxTokens: 64000,
+    }));
+}
+
+function mergeOfficialOpenAiProvider(
+  builtin: Provider,
+  listed: string[],
+): Provider {
+  const extras = extraOfficialOpenAiModels(builtin, listed);
+  if (extras.length === 0) {
+    return builtin;
+  }
+  return createProvider({
+    id: "openai",
+    name: builtin.name,
+    baseUrl: builtin.baseUrl,
+    auth: builtin.auth,
+    models: [...(builtin.getAllModels?.() ?? builtin.getModels()), ...extras],
+    api: openAIResponsesApi(),
+    classifiers: {
+      "openai-decisions": openAIDecisionsApi(),
+    },
+    filterAllModels: builtin.filterAllModels,
+  });
+}
+
+function mergeOfficialAnthropicProvider(
+  builtin: Provider,
+  listed: string[],
+): Provider {
+  const extras = extraOfficialAnthropicModels(builtin, listed);
+  if (extras.length === 0) {
+    return builtin;
+  }
+  return createProvider({
+    id: "anthropic",
+    name: builtin.name,
+    baseUrl: builtin.baseUrl,
+    auth: builtin.auth,
+    models: [...builtin.getModels(), ...extras],
+    api: anthropicMessagesApi(),
+  });
 }
 
 function authForProvider(
@@ -95,13 +198,14 @@ function registerCustomProvider(
   entry: ModelsFileProvider,
 ): void {
   if (entry.type === "anthropic") {
+    const baseUrl = normalizeProviderBaseUrl("anthropic", entry.baseUrl);
     models.setProvider(
       createProvider({
         id: providerId,
         name: providerId,
-        baseUrl: entry.baseUrl,
+        baseUrl,
         auth: authForProvider(providerId, entry),
-        models: anthropicCustomModels(providerId, entry),
+        models: anthropicCustomModels(providerId, { ...entry, baseUrl }),
         api: anthropicMessagesApi(),
       }),
     );
@@ -125,12 +229,21 @@ export function createAppModels(input: {
   modelsFile: ModelsFile;
 }): MutableModels {
   const models = createModels({ credentials: input.credentials });
-  models.setProvider(openaiProvider());
-  models.setProvider(anthropicProvider());
+  const openai = openaiProvider();
+  const anthropic = anthropicProvider();
+  models.setProvider(openai);
+  models.setProvider(anthropic);
 
   for (const [providerId, entry] of Object.entries(input.modelsFile.providers)) {
     if (shouldRegisterCustomProvider(providerId, entry)) {
       registerCustomProvider(models, providerId, entry);
+      continue;
+    }
+    if (providerId === "openai") {
+      models.setProvider(mergeOfficialOpenAiProvider(openai, entry.models));
+    }
+    if (providerId === "anthropic") {
+      models.setProvider(mergeOfficialAnthropicProvider(anthropic, entry.models));
     }
   }
 

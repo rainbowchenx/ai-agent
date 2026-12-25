@@ -224,7 +224,7 @@ describe("OpenVikingSupervisor", () => {
       httpSubtype: "streamable",
       enabled: true,
     });
-    expect(next.agents.default.tools.mcpServers).toContain("openviking");
+    expect(next.agents.default.tools.mcpServers).not.toContain("openviking");
     expect(supervisor.getStatus()).toMatchObject({
       status: "ready",
       enabled: true,
@@ -349,7 +349,7 @@ describe("OpenVikingSupervisor", () => {
     };
     const next = mutate(latest);
     expect(next.mcpServers?.openviking?.enabled).toBe(false);
-    expect(next.agents.default.tools.mcpServers).toContain("openviking");
+    expect(next.agents.default.tools.mcpServers).not.toContain("openviking");
   });
 });
 

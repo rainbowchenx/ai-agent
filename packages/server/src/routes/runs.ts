@@ -12,9 +12,13 @@ import type { MemoryConsolidator } from "../memory/consolidator.js";
 import type { MemoryRecaller } from "../memory/recaller.js";
 import type { PermissionBroker } from "../permissions/permission-broker.js";
 import type { GeneralMcpSupervisor } from "../pi/general-mcp-supervisor.js";
-import type { JsonlPiSessionStore } from "../pi/jsonl-session-store.js";
+import {
+  isSafeSessionId,
+  type JsonlPiSessionStore,
+} from "../pi/jsonl-session-store.js";
 import { projectPiMessageForDistill } from "../pi/project-message.js";
 import { runPiSession } from "../pi/run-session.js";
+import { dropUnpairedToolCalls } from "../pi/sanitize-messages.js";
 import type { SqliteTracePort } from "../store/sqlite-trace-port.js";
 import { createRunTraceRecorder } from "../trace/run-trace-recorder.js";
 import type { RunHub } from "../ws/run-hub.js";
@@ -150,6 +154,16 @@ async function startRun(
     return;
   }
 
+  if (!isSafeSessionId(request.sessionId)) {
+    send(socket, {
+      type: "error",
+      runId,
+      message: `Invalid session id: ${request.sessionId}`,
+    });
+    send(socket, { type: "run_end", runId, reason: "error" });
+    return;
+  }
+
   const session = await deps.sessionStore.get(request.sessionId);
   if (!session) {
     send(socket, {
@@ -234,7 +248,10 @@ async function startRun(
       },
     });
 
-    const newMessages = newlyProducedMessages(prior, result.messages);
+    const newMessages = dropUnpairedToolCalls(
+      newlyProducedMessages(prior, result.messages),
+      [...prior, ...result.messages],
+    );
     await deps.sessionStore.appendMessages(request.sessionId, newMessages);
 
     if (pendingEnd) {

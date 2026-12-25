@@ -5,6 +5,7 @@ import { defaultAppConfig } from "@agent2026/shared";
 import { OPENVIKING_SERVER_NAME } from "../openviking/constants.js";
 import {
   createGeneralMcpSupervisor,
+  stdioMcpSpawnEnv,
   type GeneralMcpClientFactory,
 } from "./general-mcp-supervisor.js";
 
@@ -127,5 +128,56 @@ describe("GeneralMcpSupervisor", () => {
     await supervisor.reconcile(config);
     expect(connect).toHaveBeenCalledOnce();
     expect(supervisor.getStatus()[0]?.status).toBe("error");
+  });
+
+  it("marks SSE HTTP servers as error without connecting", async () => {
+    const connect = vi.fn(async () => {
+      throw new Error("SSE servers must not connect");
+    });
+    const supervisor = createGeneralMcpSupervisor({ connect });
+    const config = baseConfig();
+    config.mcpServers = {
+      legacy: {
+        transport: "http",
+        url: "http://127.0.0.1:9/sse",
+        httpSubtype: "sse",
+        enabled: true,
+      },
+    };
+
+    await supervisor.reconcile(config);
+
+    expect(connect).not.toHaveBeenCalled();
+    expect(supervisor.getStatus()[0]).toMatchObject({
+      name: "legacy",
+      status: "error",
+    });
+    expect(supervisor.getStatus()[0]?.lastError).toMatch(/SSE/i);
+    expect(supervisor.getStatus()[0]?.lastError).toMatch(/unsupported/i);
+  });
+
+  it("builds a stdio child env from the SDK whitelist plus config env", () => {
+    const previousOpenAi = process.env.OPENAI_API_KEY;
+    const previousAnthropic = process.env.ANTHROPIC_API_KEY;
+    process.env.OPENAI_API_KEY = "sk-openai-must-not-leak";
+    process.env.ANTHROPIC_API_KEY = "sk-anthropic-must-not-leak";
+    try {
+      const env = stdioMcpSpawnEnv({ CUSTOM_FLAG: "1" });
+      expect(env.CUSTOM_FLAG).toBe("1");
+      expect(env.OPENAI_API_KEY).toBeUndefined();
+      expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+      expect(env.PATH ?? env.Path).toBeDefined();
+    } finally {
+      if (previousOpenAi === undefined) {
+        delete process.env.OPENAI_API_KEY;
+      } else {
+        process.env.OPENAI_API_KEY = previousOpenAi;
+      }
+      if (previousAnthropic === undefined) {
+        delete process.env.ANTHROPIC_API_KEY;
+      } else {
+        process.env.ANTHROPIC_API_KEY = previousAnthropic;
+      }
+    }
   });
 });

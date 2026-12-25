@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { mkdirSync } from "node:fs";
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export type PiSessionRecord = {
@@ -32,7 +32,20 @@ type MessageLine = {
   message: AgentMessage;
 };
 
+const SESSION_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+
+export function isSafeSessionId(id: string): boolean {
+  return SESSION_ID_PATTERN.test(id);
+}
+
+export function assertSafeSessionId(id: string): void {
+  if (!isSafeSessionId(id)) {
+    throw new Error(`Invalid session id: ${id}`);
+  }
+}
+
 function sessionFilePath(rootDir: string, id: string): string {
+  assertSafeSessionId(id);
   return join(rootDir, `${id}.jsonl`);
 }
 
@@ -90,25 +103,54 @@ async function readSessionFile(
   return parseJsonl(content);
 }
 
+async function atomicWriteFile(path: string, content: string): Promise<void> {
+  const tmp = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  await writeFile(tmp, content, "utf8");
+  try {
+    await rename(tmp, path);
+  } catch {
+    await unlink(path).catch(() => undefined);
+    await rename(tmp, path);
+  }
+}
+
 export class JsonlPiSessionStore {
+  private readonly locks = new Map<string, Promise<unknown>>();
+
   constructor(private readonly rootDir: string) {
     mkdirSync(rootDir, { recursive: true });
   }
 
+  private withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.locks.get(id) ?? Promise.resolve();
+    const next = previous.then(fn, fn);
+    this.locks.set(
+      id,
+      next.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return next;
+  }
+
   async create(input?: { title?: string; id?: string }): Promise<{ id: string }> {
     const id = input?.id ?? crypto.randomUUID();
-    const now = new Date().toISOString();
-    const header: SessionLine = {
-      type: "session",
-      id,
-      ...(input?.title !== undefined ? { title: input.title } : {}),
-      createdAt: now,
-      updatedAt: now,
-      cwd: process.cwd(),
-    };
-    const path = sessionFilePath(this.rootDir, id);
-    await writeFile(path, serializeSessionFile(header, []), "utf8");
-    return { id };
+    assertSafeSessionId(id);
+    return this.withLock(id, async () => {
+      const now = new Date().toISOString();
+      const header: SessionLine = {
+        type: "session",
+        id,
+        ...(input?.title !== undefined ? { title: input.title } : {}),
+        createdAt: now,
+        updatedAt: now,
+        cwd: process.cwd(),
+      };
+      const path = sessionFilePath(this.rootDir, id);
+      await atomicWriteFile(path, serializeSessionFile(header, []));
+      return { id };
+    });
   }
 
   async list(): Promise<PiSessionRecord[]> {
@@ -123,9 +165,21 @@ export class JsonlPiSessionStore {
       if (!name.endsWith(".jsonl")) {
         continue;
       }
+      const id = name.slice(0, -".jsonl".length);
+      if (!isSafeSessionId(id)) {
+        console.warn(`[sessions] skipping unsafe session file name: ${name}`);
+        continue;
+      }
       const path = join(this.rootDir, name);
-      const { header } = await readSessionFile(path);
-      records.push(toSessionRecord(header));
+      try {
+        const { header } = await readSessionFile(path);
+        records.push(toSessionRecord(header));
+      } catch (error) {
+        console.warn(
+          `[sessions] skipping unreadable session file ${name}:`,
+          error instanceof Error ? error.message : error,
+        );
+      }
     }
     records.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
     return records;
@@ -168,37 +222,42 @@ export class JsonlPiSessionStore {
     id: string,
     messages: AgentMessage[],
   ): Promise<void> {
-    const path = sessionFilePath(this.rootDir, id);
-    const { header } = await readSessionFile(path);
-    const now = new Date().toISOString();
-    header.updatedAt = now;
-    const messageLines = messages.map((message) => ({
-      type: "message" as const,
-      id: crypto.randomUUID(),
-      createdAt: now,
-      message,
-    }));
-    await writeFile(path, serializeSessionFile(header, messageLines), "utf8");
+    assertSafeSessionId(id);
+    await this.withLock(id, async () => {
+      const path = sessionFilePath(this.rootDir, id);
+      const { header } = await readSessionFile(path);
+      const now = new Date().toISOString();
+      header.updatedAt = now;
+      const messageLines = messages.map((message) => ({
+        type: "message" as const,
+        id: crypto.randomUUID(),
+        createdAt: now,
+        message,
+      }));
+      await atomicWriteFile(path, serializeSessionFile(header, messageLines));
+    });
   }
 
   async appendMessages(id: string, messages: AgentMessage[]): Promise<void> {
     if (messages.length === 0) {
       return;
     }
-    const path = sessionFilePath(this.rootDir, id);
-    const { header, messages: existing } = await readSessionFile(path);
-    const now = new Date().toISOString();
-    header.updatedAt = now;
-    const newLines = messages.map((message) => ({
-      type: "message" as const,
-      id: crypto.randomUUID(),
-      createdAt: now,
-      message,
-    }));
-    await writeFile(
-      path,
-      serializeSessionFile(header, [...existing, ...newLines]),
-      "utf8",
-    );
+    assertSafeSessionId(id);
+    await this.withLock(id, async () => {
+      const path = sessionFilePath(this.rootDir, id);
+      const { header, messages: existing } = await readSessionFile(path);
+      const now = new Date().toISOString();
+      header.updatedAt = now;
+      const newLines = messages.map((message) => ({
+        type: "message" as const,
+        id: crypto.randomUUID(),
+        createdAt: now,
+        message,
+      }));
+      await atomicWriteFile(
+        path,
+        serializeSessionFile(header, [...existing, ...newLines]),
+      );
+    });
   }
 }

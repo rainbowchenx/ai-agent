@@ -20,7 +20,7 @@
    Desktop 仍只走 HTTP/WS；`RunEvent` 联合类型不变。权限模式仍是 `default` | `ask_all` | `allowlist`。`tool_start` 只在权限允许之后发出。
 
 5. **工具边界**  
-   内置工具仍只有 `read_file` 与 `http_fetch`。通用 MCP 工具名保持 `{server}__{tool}`。OpenViking 仍走现有 supervisor + `packages/mcp`；记忆门面绕过 PermissionBroker。
+   内置工具仍只有 `read_file` 与 `http_fetch`。通用 MCP 工具名保持 `{server}__{tool}`。Agent 对话工具只装配内置工具与用户 MCP；即使配置里仍挂着 `openviking`，也不会把 `openviking__*` 交给对话循环。OpenViking 继续走现有 supervisor + `packages/mcp`，只服务记忆门面（蒸馏、召回、浏览器）；这些门面绕过 PermissionBroker。
 
 ```text
 Desktop WS { type: "run", sessionId, content }

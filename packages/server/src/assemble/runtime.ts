@@ -7,6 +7,7 @@ import {
   type BuiltinToolName,
 } from "../pi/builtin-tools.js";
 import type { GeneralMcpSupervisor } from "../pi/general-mcp-supervisor.js";
+import { OPENVIKING_SERVER_NAME } from "../openviking/constants.js";
 
 export const DEFAULT_MAX_TURNS = 8;
 
@@ -44,7 +45,9 @@ export function assembleRuntime(input: AssembleRuntimeInput): AssembledRuntime {
     ),
   ];
 
-  const mounted = agent.tools.mcpServers;
+  const mounted = agent.tools.mcpServers.filter(
+    (name) => name !== OPENVIKING_SERVER_NAME,
+  );
   if (input.generalMcp && mounted.length > 0) {
     const mcpTools = input.generalMcp.listAgentTools(mounted);
     tools.push(...mcpTools);

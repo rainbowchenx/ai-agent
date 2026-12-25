@@ -236,4 +236,51 @@ describe("assembleRuntime", () => {
       "read_file",
     ]);
   });
+
+  it("excludes openviking conversation tools even when mounted", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent2026-runtime-"));
+    const config = defaultAppConfig();
+    config.agents.default.tools.mcpServers = ["openviking", "svc"];
+
+    const { models } = createFauxAppModels();
+    const runtime = assembleRuntime({
+      config,
+      workspaceRoot: dir,
+      models,
+      generalMcp: fakeGeneralMcp({
+        listAgentTools: (mounted) =>
+          mounted.flatMap((name) =>
+            name === "svc"
+              ? [fakeAgentTool("svc__x")]
+              : name === "openviking"
+                ? [fakeAgentTool("openviking__find")]
+                : [],
+          ),
+        getStatus: () => [
+          {
+            name: "svc",
+            enabled: true,
+            transport: "stdio",
+            status: "ready",
+            toolCount: 1,
+            tools: [{ name: "svc__x" }],
+          },
+          {
+            name: "openviking",
+            enabled: true,
+            transport: "http",
+            status: "ready",
+            toolCount: 1,
+            tools: [{ name: "openviking__find" }],
+          },
+        ],
+      }),
+    });
+
+    expect(runtime.tools.map((tool) => tool.name)).toEqual([
+      "http_fetch",
+      "read_file",
+      "svc__x",
+    ]);
+  });
 });

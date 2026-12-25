@@ -45,6 +45,45 @@ type Entry = {
   statusTools: StatusTool[];
 };
 
+const DEFAULT_INHERITED_ENV_VARS =
+  process.platform === "win32"
+    ? [
+        "APPDATA",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "LOCALAPPDATA",
+        "PATH",
+        "PROCESSOR_ARCHITECTURE",
+        "SYSTEMDRIVE",
+        "SYSTEMROOT",
+        "TEMP",
+        "USERNAME",
+        "USERPROFILE",
+        "PROGRAMFILES",
+      ]
+    : ["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER"];
+
+export const SSE_UNSUPPORTED_MESSAGE =
+  "SSE transport is unsupported; user HTTP MCP accepts Streamable HTTP only";
+
+/** SDK-equivalent whitelist plus per-server config env. Does not inherit process secrets. */
+export function stdioMcpSpawnEnv(
+  configEnv?: Record<string, string>,
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const key of DEFAULT_INHERITED_ENV_VARS) {
+    const value = process.env[key];
+    if (value === undefined || value.startsWith("()")) {
+      continue;
+    }
+    env[key] = value;
+  }
+  if (configEnv) {
+    Object.assign(env, configEnv);
+  }
+  return env;
+}
+
 const defaultFactory: GeneralMcpClientFactory = {
   async connect(name, config) {
     const client = new McpClient({
@@ -56,11 +95,15 @@ const defaultFactory: GeneralMcpClientFactory = {
         new StdioTransport({
           command: config.command,
           args: config.args,
-          env: config.env,
+          env: stdioMcpSpawnEnv(config.env),
+          inheritEnv: false,
           cwd: config.cwd ?? undefined,
         }),
       );
     } else {
+      if (config.httpSubtype === "sse") {
+        throw new Error(SSE_UNSUPPORTED_MESSAGE);
+      }
       await client.connect(
         new StreamableHttpTransport({
           url: config.url,
@@ -246,6 +289,9 @@ async function openEntry(
 > {
   let client: McpClient | null = null;
   try {
+    if (config.transport === "http" && config.httpSubtype === "sse") {
+      throw new Error(SSE_UNSUPPORTED_MESSAGE);
+    }
     client = await factory.connect(name, config);
     const listed = await client.listTools();
     const agentTools = await mcpToolsToAgentTools(name, client, listed);

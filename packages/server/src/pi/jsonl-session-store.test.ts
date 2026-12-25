@@ -1,5 +1,4 @@
-// packages/server/src/pi/jsonl-session-store.test.ts
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -23,5 +22,46 @@ describe("JsonlPiSessionStore", () => {
     const messages = await store.getMessages(id);
     expect(messages).toHaveLength(1);
     expect(messages[0]).toMatchObject({ role: "user", content: "hi" });
+  });
+
+  it("lists remaining sessions when one JSONL file is corrupt", async () => {
+    dir = await mkdtemp(join(tmpdir(), "pi-sess-corrupt-"));
+    const store = new JsonlPiSessionStore(dir);
+    const good = await store.create({ title: "good" });
+    await writeFile(join(dir, "broken.jsonl"), "{not-json\n", "utf8");
+
+    const listed = await store.list();
+    expect(listed.map((session) => session.id)).toEqual([good.id]);
+  });
+
+  it("does not lose messages when appends run concurrently", async () => {
+    dir = await mkdtemp(join(tmpdir(), "pi-sess-lock-"));
+    const store = new JsonlPiSessionStore(dir);
+    const { id } = await store.create({ title: "concurrent" });
+
+    await Promise.all(
+      Array.from({ length: 20 }, (_, index) =>
+        store.appendMessages(id, [
+          { role: "user", content: `msg-${index}`, timestamp: Date.now() },
+        ]),
+      ),
+    );
+
+    const messages = await store.getMessages(id);
+    expect(messages).toHaveLength(20);
+    expect(messages.map((message) => message.content).sort()).toEqual(
+      Array.from({ length: 20 }, (_, index) => `msg-${index}`).sort(),
+    );
+  });
+
+  it("rejects session ids that are not safe filesystem tokens", async () => {
+    dir = await mkdtemp(join(tmpdir(), "pi-sess-id-"));
+    const store = new JsonlPiSessionStore(dir);
+
+    await expect(store.get("../../config")).rejects.toThrow(/session id/i);
+    await expect(store.get("..%2F..%2Fconfig")).rejects.toThrow(/session id/i);
+    await expect(
+      store.create({ id: "../escape" }),
+    ).rejects.toThrow(/session id/i);
   });
 });

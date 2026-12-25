@@ -71,9 +71,7 @@ function applyOpenVikingPreset(
     };
 
     const mounted = config.agents.default.tools.mcpServers;
-    const mcpMount = mounted.includes(OPENVIKING_SERVER_NAME)
-      ? mounted
-      : [...mounted, OPENVIKING_SERVER_NAME];
+    const mcpMount = mounted.filter((name) => name !== OPENVIKING_SERVER_NAME);
 
     return {
       ...config,

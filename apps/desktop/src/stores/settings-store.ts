@@ -301,12 +301,9 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
         };
       }
 
-      let mounted = [...current.agents.default.tools.mcpServers];
-      if (enabled) {
-        if (!mounted.includes(OPENVIKING_SERVER_NAME)) {
-          mounted = [...mounted, OPENVIKING_SERVER_NAME];
-        }
-      }
+      const mounted = current.agents.default.tools.mcpServers.filter(
+        (name) => name !== OPENVIKING_SERVER_NAME,
+      );
 
       const next: AppConfig = {
         ...current,
