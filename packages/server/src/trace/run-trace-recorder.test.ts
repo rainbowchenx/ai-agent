@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { RunnerEvent } from "@agent2026/core";
+import type { RunEvent } from "@agent2026/shared";
 import type { TraceRunStatus } from "../store/sqlite-trace-port.js";
 import {
   createRunTraceRecorder,
@@ -64,7 +64,7 @@ describe("createRunTraceRecorder", () => {
       createFakePort();
     const recorder = createRunTraceRecorder(port);
 
-    const events: RunnerEvent[] = [
+    const events: RunEvent[] = [
       {
         type: "run_start",
         runId: "run-1",

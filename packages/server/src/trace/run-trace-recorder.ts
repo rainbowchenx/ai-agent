@@ -1,4 +1,4 @@
-import type { RunnerEvent } from "@agent2026/core";
+import type { RunEvent } from "@agent2026/shared";
 import type { TraceRunStatus } from "../store/sqlite-trace-port.js";
 
 export type RunTraceRecorderPort = {
@@ -30,13 +30,13 @@ type RecorderState = {
 };
 
 function terminalSpanStatus(
-  reason: Extract<RunnerEvent, { type: "run_end" }>["reason"],
+  reason: Extract<RunEvent, { type: "run_end" }>["reason"],
 ): "ok" | "error" {
   return reason === "error" ? "error" : "ok";
 }
 
 export function createRunTraceRecorder(port: RunTraceRecorderPort): {
-  onEvent(event: RunnerEvent): void;
+  onEvent(event: RunEvent): void;
   /** Wait for queued span writes (for tests / post-run consistency). */
   flush(): Promise<void>;
 } {
@@ -60,7 +60,7 @@ export function createRunTraceRecorder(port: RunTraceRecorderPort): {
     }
   }
 
-  async function handleEvent(event: RunnerEvent): Promise<void> {
+  async function handleEvent(event: RunEvent): Promise<void> {
     switch (event.type) {
       case "run_start":
         state.traceId = event.traceId;
@@ -137,7 +137,7 @@ export function createRunTraceRecorder(port: RunTraceRecorderPort): {
   let chain = Promise.resolve();
 
   return {
-    onEvent(event: RunnerEvent): void {
+    onEvent(event: RunEvent): void {
       chain = chain
         .then(() => handleEvent(event))
         .catch(() => {
