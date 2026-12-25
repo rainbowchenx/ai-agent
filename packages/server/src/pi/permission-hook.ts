@@ -80,6 +80,14 @@ export function createBeforeToolCall(
       };
     }
 
+    opts.onEvent({
+      type: "tool_start",
+      runId: opts.runId,
+      toolCallId: context.toolCall.id,
+      name: toolName,
+      arguments: args,
+    });
+
     return undefined;
   };
 }

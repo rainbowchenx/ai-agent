@@ -1,7 +1,9 @@
+import type { AgentTool } from "@earendil-works/pi-agent-core";
 import {
   createModels,
   fauxAssistantMessage,
   fauxProvider,
+  fauxToolCall,
 } from "@earendil-works/pi-ai";
 import type { RunEvent } from "@agent2026/shared";
 import { describe, expect, it } from "vitest";
@@ -14,6 +16,21 @@ function createFauxRuntime() {
   models.setProvider(faux.provider);
   return { faux, models, model: faux.getModel() };
 }
+
+const echoTool: AgentTool = {
+  name: "echo",
+  label: "Echo",
+  description: "Echo text back.",
+  parameters: {
+    type: "object",
+    properties: { text: { type: "string" } },
+    required: ["text"],
+  },
+  execute: async (_toolCallId, params) => ({
+    content: [{ type: "text", text: String((params as { text?: string }).text ?? "") }],
+    details: undefined,
+  }),
+};
 
 describe("runPiSession", () => {
   it("completes a faux hi/ok prompt and emits message_delta", async () => {
@@ -82,6 +99,76 @@ describe("runPiSession", () => {
       runId: "run-1",
       reason: "stopped",
     });
+  });
+
+  it("emits tool_start only after permission allows a tool call", async () => {
+    const { faux, models, model } = createFauxRuntime();
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("echo", { text: "hi" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("done"),
+    ]);
+
+    const events: RunEvent[] = [];
+    const result = await runPiSession({
+      models,
+      model,
+      systemPrompt: "You are helpful.",
+      messages: [],
+      userText: "use echo",
+      tools: [echoTool],
+      permissions: { mode: "default", allowlist: [] },
+      broker: new PermissionBroker(),
+      sessionId: "session-1",
+      runId: "run-1",
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+
+    expect(result.reason).toBe("completed");
+    const toolStart = events.find((event) => event.type === "tool_start");
+    expect(toolStart).toMatchObject({
+      type: "tool_start",
+      runId: "run-1",
+      name: "echo",
+      arguments: { text: "hi" },
+    });
+    expect(
+      events.some(
+        (event) => event.type === "tool_end" && event.name === "echo",
+      ),
+    ).toBe(true);
+  });
+
+  it("does not emit tool_start when permission denies the tool", async () => {
+    const { faux, models, model } = createFauxRuntime();
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("echo", { text: "hi" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("sorry"),
+    ]);
+
+    const events: RunEvent[] = [];
+    await runPiSession({
+      models,
+      model,
+      systemPrompt: "You are helpful.",
+      messages: [],
+      userText: "use echo",
+      tools: [echoTool],
+      permissions: { mode: "allowlist", allowlist: [] },
+      broker: new PermissionBroker(),
+      sessionId: "session-1",
+      runId: "run-1",
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+
+    expect(events.some((event) => event.type === "tool_start")).toBe(false);
   });
 
   it("aborts an in-flight prompt and returns stopped", async () => {

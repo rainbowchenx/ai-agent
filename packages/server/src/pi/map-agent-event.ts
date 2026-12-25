@@ -36,13 +36,7 @@ export function mapAgentEvent(
       }
       return undefined;
     case "tool_execution_start":
-      return {
-        type: "tool_start",
-        runId: ids.runId,
-        toolCallId: event.toolCallId,
-        name: event.toolName,
-        arguments: event.args,
-      };
+      return undefined;
     case "tool_execution_end":
       return {
         type: "tool_end",

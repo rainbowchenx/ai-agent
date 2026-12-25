@@ -32,12 +32,15 @@ function toolContext(
 
 describe("createBeforeToolCall", () => {
   it("blocks allowlist misses with a deny reason", async () => {
+    const events: RunEvent[] = [];
     const beforeToolCall = createBeforeToolCall({
       policy: { mode: "allowlist", allowlist: ["http_fetch"] },
       broker: new PermissionBroker(),
       sessionId: "session-1",
       runId: "run-1",
-      onEvent: () => undefined,
+      onEvent: (event) => {
+        events.push(event);
+      },
     });
 
     await expect(
@@ -46,6 +49,7 @@ describe("createBeforeToolCall", () => {
       block: true,
       reason: "Permission denied for tool: read_file",
     });
+    expect(events.some((event) => event.type === "tool_start")).toBe(false);
   });
 
   it("emits permission_request and waits for the broker in ask_all", async () => {
@@ -80,27 +84,74 @@ describe("createBeforeToolCall", () => {
       true,
     );
     await expect(pending).resolves.toBeUndefined();
+    expect(events).toContainEqual({
+      type: "tool_start",
+      runId: "run-1",
+      toolCallId: "call-1",
+      name: "read_file",
+      arguments: { path: "a.txt" },
+    });
   });
 
   it("blocks further calls after maxToolCalls with Tool call limit exceeded", async () => {
+    const events: RunEvent[] = [];
     const beforeToolCall = createBeforeToolCall({
       policy: { mode: "default", allowlist: [] },
       broker: new PermissionBroker(),
       sessionId: "session-1",
       runId: "run-1",
       maxToolCalls: 1,
-      onEvent: () => undefined,
+      onEvent: (event) => {
+        events.push(event);
+      },
     });
 
     await expect(
       beforeToolCall(toolContext("read_file", { path: "a.txt" })),
     ).resolves.toBeUndefined();
+    expect(events).toContainEqual({
+      type: "tool_start",
+      runId: "run-1",
+      toolCallId: "call-1",
+      name: "read_file",
+      arguments: { path: "a.txt" },
+    });
+
+    const toolStartCount = events.filter(
+      (event) => event.type === "tool_start",
+    ).length;
     await expect(
       beforeToolCall(toolContext("read_file", { path: "b.txt" })),
     ).resolves.toEqual({
       block: true,
       reason: "Tool call limit exceeded",
     });
+    expect(
+      events.filter((event) => event.type === "tool_start"),
+    ).toHaveLength(toolStartCount);
+  });
+
+  it("does not emit tool_start when the signal is already aborted", async () => {
+    const events: RunEvent[] = [];
+    const beforeToolCall = createBeforeToolCall({
+      policy: { mode: "default", allowlist: [] },
+      broker: new PermissionBroker(),
+      sessionId: "session-1",
+      runId: "run-1",
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      beforeToolCall(toolContext("read_file", { path: "a.txt" }), controller.signal),
+    ).resolves.toEqual({
+      block: true,
+      reason: "Operation aborted",
+    });
+    expect(events.some((event) => event.type === "tool_start")).toBe(false);
   });
 });
 

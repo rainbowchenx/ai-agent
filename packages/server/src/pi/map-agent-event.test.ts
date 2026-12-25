@@ -48,7 +48,7 @@ describe("mapAgentEvent", () => {
     });
   });
 
-  it("maps tool_execution_start to tool_start", () => {
+  it("does not emit tool_start on tool_execution_start", () => {
     const event: AgentEvent = {
       type: "tool_execution_start",
       toolCallId: "call-1",
@@ -56,13 +56,7 @@ describe("mapAgentEvent", () => {
       args: { path: "a.txt" },
     };
 
-    expect(mapAgentEvent(event, ids)).toEqual({
-      type: "tool_start",
-      runId: "run-1",
-      toolCallId: "call-1",
-      name: "read_file",
-      arguments: { path: "a.txt" },
-    });
+    expect(mapAgentEvent(event, ids)).toBeUndefined();
   });
 
   it("does not emit run_end on agent_end", () => {
