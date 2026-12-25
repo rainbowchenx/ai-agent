@@ -37,6 +37,7 @@ type Entry = {
   fingerprint: string;
   enabled: boolean;
   transport: "stdio" | "http";
+  config: McpServerConfig;
   status: McpSessionStatus;
   lastError?: string;
   client: McpClient | null;
@@ -119,6 +120,7 @@ export function createGeneralMcpSupervisor(
             existing.enabled = false;
             existing.fingerprint = fingerprint;
             existing.transport = serverConfig.transport;
+            existing.config = serverConfig;
             existing.status = "disabled";
             existing.lastError = undefined;
             existing.client = null;
@@ -130,6 +132,7 @@ export function createGeneralMcpSupervisor(
               fingerprint,
               enabled: false,
               transport: serverConfig.transport,
+              config: serverConfig,
               status: "disabled",
               client: null,
               agentTools: [],
@@ -143,11 +146,11 @@ export function createGeneralMcpSupervisor(
           existing &&
           existing.enabled &&
           existing.fingerprint === fingerprint &&
-          existing.client &&
           (existing.status === "ready" ||
             existing.status === "connecting" ||
             existing.status === "error")
         ) {
+          existing.config = serverConfig;
           continue;
         }
 
@@ -161,6 +164,7 @@ export function createGeneralMcpSupervisor(
           fingerprint,
           enabled: true,
           transport: serverConfig.transport,
+          config: serverConfig,
           ...opened,
         });
       }
@@ -181,7 +185,18 @@ export function createGeneralMcpSupervisor(
         throw new Error(`MCP server "${serverName}" is disabled`);
       }
       if (!entry.client) {
-        throw new Error(`MCP server "${serverName}" has no client`);
+        const reopened = await openEntry(serverName, entry.config, factory);
+        entry.client = reopened.client;
+        entry.status = reopened.status;
+        entry.lastError = reopened.lastError;
+        entry.agentTools = reopened.agentTools;
+        entry.statusTools = reopened.statusTools;
+        if (!entry.client) {
+          const message = entry.lastError ?? "connection failed";
+          throw new Error(
+            `Failed to refresh MCP tools for "${serverName}": ${message}`,
+          );
+        }
       }
       try {
         const listed = await entry.client.listTools();

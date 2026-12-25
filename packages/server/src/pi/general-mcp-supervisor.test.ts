@@ -101,4 +101,31 @@ describe("GeneralMcpSupervisor", () => {
     expect(byName.get("good")?.status).toBe("ready");
     expect(supervisor.listAgentTools(["good"])[0]?.name).toBe("good__ok_tool");
   });
+
+  it("keeps error session on second reconcile without reconnecting", async () => {
+    const connect = vi.fn(async (name: string) => {
+      if (name === "bad") {
+        throw new Error("connect failed");
+      }
+      throw new Error(`unexpected server ${name}`);
+    });
+    const supervisor = createGeneralMcpSupervisor({ connect });
+    const config = baseConfig();
+    config.mcpServers = {
+      bad: {
+        transport: "stdio",
+        command: "npx",
+        args: [],
+        enabled: true,
+      },
+    };
+
+    await supervisor.reconcile(config);
+    expect(connect).toHaveBeenCalledOnce();
+    expect(supervisor.getStatus()[0]?.status).toBe("error");
+
+    await supervisor.reconcile(config);
+    expect(connect).toHaveBeenCalledOnce();
+    expect(supervisor.getStatus()[0]?.status).toBe("error");
+  });
 });
