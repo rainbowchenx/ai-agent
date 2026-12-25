@@ -1,3 +1,6 @@
+import { assertNodeVersion } from "./pi/node-version.js";
+assertNodeVersion();
+
 import { createApp } from "./app.js";
 
 const HOST = "127.0.0.1";

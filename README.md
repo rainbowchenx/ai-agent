@@ -13,7 +13,7 @@
 
 ## 前置条件
 
-- Node.js 18+
+- Node.js 22.19+
 - [pnpm](https://pnpm.io/) 9.x（仓库锁定 `pnpm@9.15.0`）
 
 ```bash
