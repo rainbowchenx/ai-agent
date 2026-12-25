@@ -1,7 +1,7 @@
 # 以 Pi 替换 Agent 内核 — 设计规格
 
 **日期：** 2026-12-25  
-**状态：** 已确认  
+**状态：** 已实现  
 **关联：**  
 - `2026-09-05-agent-runtime-design.md`（原自研 Runner / Port 架构；本规格替换其内核主路径）  
 - `2026-09-26-mcp-toolport-design.md`（通用 MCP；本规格改为 Pi MCP 接入）  
