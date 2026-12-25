@@ -16,6 +16,7 @@ describe("Pi auth credentials HTTP", () => {
   const envSnapshot = {
     OPENAI_API_KEY: process.env.OPENAI_API_KEY,
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+    WORK_OPENAI_KEY: process.env.WORK_OPENAI_KEY,
   };
 
   afterEach(async () => {
@@ -28,6 +29,11 @@ describe("Pi auth credentials HTTP", () => {
       delete process.env.ANTHROPIC_API_KEY;
     } else {
       process.env.ANTHROPIC_API_KEY = envSnapshot.ANTHROPIC_API_KEY;
+    }
+    if (envSnapshot.WORK_OPENAI_KEY === undefined) {
+      delete process.env.WORK_OPENAI_KEY;
+    } else {
+      process.env.WORK_OPENAI_KEY = envSnapshot.WORK_OPENAI_KEY;
     }
     if (dir) {
       await rm(dir, { recursive: true, force: true });
@@ -362,6 +368,82 @@ describe("Pi auth credentials HTTP", () => {
       } else {
         process.env.DEEPSEEK_API_KEY = previousDeepseek;
       }
+    }
+  });
+
+  it("GET /credentials/openai is configured from OPENAI_API_KEY when apiKeyEnv is WORK_OPENAI_KEY", async () => {
+    delete process.env.WORK_OPENAI_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    process.env.OPENAI_API_KEY = "sk-openai-status-fallback";
+
+    const { app } = await freshApp();
+    try {
+      const next = defaultAppConfig();
+      next.providers.entries.openai = {
+        type: "openai_compatible",
+        baseUrl: "https://api.openai.com/v1",
+        apiKeyEnv: "WORK_OPENAI_KEY",
+        models: ["gpt-4.1"],
+      };
+
+      const putConfig = await app.inject({
+        method: "PUT",
+        url: "/config",
+        payload: next,
+      });
+      expect(putConfig.statusCode).toBe(200);
+
+      const got = await app.inject({
+        method: "GET",
+        url: "/credentials/openai",
+      });
+      expect(got.statusCode).toBe(200);
+      expect(got.json<CredentialInfo>()).toMatchObject({
+        ref: "openai",
+        configured: true,
+        source: "env",
+      });
+      expect(JSON.stringify(got.json())).not.toContain("sk-openai-status-fallback");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("GET /credentials/openai is configured from WORK_OPENAI_KEY when that is the only key", async () => {
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    process.env.WORK_OPENAI_KEY = "sk-work-openai-status";
+
+    const { app } = await freshApp();
+    try {
+      const next = defaultAppConfig();
+      next.providers.entries.openai = {
+        type: "openai_compatible",
+        baseUrl: "https://api.openai.com/v1",
+        apiKeyEnv: "WORK_OPENAI_KEY",
+        models: ["gpt-4.1"],
+      };
+
+      const putConfig = await app.inject({
+        method: "PUT",
+        url: "/config",
+        payload: next,
+      });
+      expect(putConfig.statusCode).toBe(200);
+
+      const got = await app.inject({
+        method: "GET",
+        url: "/credentials/openai",
+      });
+      expect(got.statusCode).toBe(200);
+      expect(got.json<CredentialInfo>()).toMatchObject({
+        ref: "openai",
+        configured: true,
+        source: "env",
+      });
+      expect(JSON.stringify(got.json())).not.toContain("sk-work-openai-status");
+    } finally {
+      await app.close();
     }
   });
 });

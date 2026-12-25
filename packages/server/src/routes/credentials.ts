@@ -8,6 +8,10 @@ import {
 } from "@agent2026/shared";
 import type { CredentialStore } from "../credentials/store.js";
 import { mapLegacyProviderId } from "../pi/import-legacy-providers.js";
+import {
+  envNamesForProviderAuth,
+  firstEnvValue,
+} from "../pi/provider-env.js";
 
 export type CredentialRouteDeps = {
   store: CredentialStore;
@@ -17,21 +21,17 @@ export type CredentialRouteDeps = {
 
 const BUILTIN_PROVIDER_IDS = new Set(["openai", "anthropic", "custom"]);
 
-function envNameForProvider(
+function envNamesForProvider(
   providerId: string,
   config: AppConfig,
-): string | undefined {
+): string[] {
   const entry = config.providers.entries[providerId];
-  if (typeof entry?.apiKeyEnv === "string" && entry.apiKeyEnv.length > 0) {
-    return entry.apiKeyEnv;
-  }
-  if (providerId === "openai") {
-    return "OPENAI_API_KEY";
-  }
-  if (providerId === "anthropic") {
-    return "ANTHROPIC_API_KEY";
-  }
-  return undefined;
+  return envNamesForProviderAuth({
+    providerId,
+    type: entry?.type,
+    baseUrl: entry?.baseUrl,
+    apiKeyEnv: entry?.apiKeyEnv,
+  });
 }
 
 function isPiProviderRef(ref: string, config: AppConfig): boolean {
@@ -99,9 +99,8 @@ async function describePiProvider(
   if (key && key.length > 0) {
     return piInfo(providerId, true, "credentials");
   }
-  const envName = envNameForProvider(providerId, config);
-  const envValue = envName ? env[envName] : undefined;
-  if (typeof envValue === "string" && envValue.length > 0) {
+  const envValue = firstEnvValue(envNamesForProvider(providerId, config), env);
+  if (envValue) {
     return piInfo(providerId, true, "env");
   }
   return piInfo(providerId, false);

@@ -196,6 +196,7 @@ describe("createAppModels", () => {
     OPENAI_API_KEY: process.env.OPENAI_API_KEY,
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
     DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY,
+    WORK_OPENAI_KEY: process.env.WORK_OPENAI_KEY,
   };
 
   afterEach(() => {
@@ -418,6 +419,147 @@ describe("createAppModels", () => {
       try {
         const body = JSON.parse(raw) as { max_tokens?: number };
         return typeof body.max_tokens === "number" ? [body.max_tokens] : [];
+      } catch {
+        return [];
+      }
+    });
+    expect(maxTokens.length).toBeGreaterThan(0);
+    expect(maxTokens.every((value) => value <= 8192)).toBe(true);
+  });
+
+  it("official openai with apiKeyEnv WORK_OPENAI_KEY authenticates from WORK_OPENAI_KEY", async () => {
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    process.env.WORK_OPENAI_KEY = "sk-work-openai-runtime";
+
+    const modelsFile: ModelsFile = {
+      providers: {
+        openai: {
+          type: "openai_compatible",
+          baseUrl: "https://api.openai.com/v1",
+          apiKeyEnv: "WORK_OPENAI_KEY",
+          models: ["gpt-4.1"],
+        },
+      },
+    };
+    const models = createAppModels({
+      credentials: memoryCredentials(),
+      modelsFile,
+    });
+
+    const captured = captureFetch();
+    await completeWithRuntimeAuth(models, "openai", "gpt-4.1", captured.fetch);
+
+    expect(captured.authorizations.length).toBeGreaterThan(0);
+    expect(
+      captured.authorizations.some((value) =>
+        value.includes("sk-work-openai-runtime"),
+      ),
+    ).toBe(true);
+  });
+
+  it("official openai with apiKeyEnv WORK_OPENAI_KEY falls back to OPENAI_API_KEY", async () => {
+    delete process.env.WORK_OPENAI_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    process.env.OPENAI_API_KEY = "sk-openai-standard-fallback";
+
+    const modelsFile: ModelsFile = {
+      providers: {
+        openai: {
+          type: "openai_compatible",
+          baseUrl: "https://api.openai.com/v1",
+          apiKeyEnv: "WORK_OPENAI_KEY",
+          models: ["gpt-4.1"],
+        },
+      },
+    };
+    const models = createAppModels({
+      credentials: memoryCredentials(),
+      modelsFile,
+    });
+
+    const captured = captureFetch();
+    await completeWithRuntimeAuth(models, "openai", "gpt-4.1", captured.fetch);
+
+    expect(captured.authorizations.length).toBeGreaterThan(0);
+    expect(
+      captured.authorizations.some((value) =>
+        value.includes("sk-openai-standard-fallback"),
+      ),
+    ).toBe(true);
+  });
+
+  it("openai at a custom baseUrl without apiKeyEnv does not send ANTHROPIC_API_KEY", async () => {
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.WORK_OPENAI_KEY;
+    process.env.ANTHROPIC_API_KEY = "sk-anthropic-must-not-leak";
+
+    const modelsFile: ModelsFile = {
+      providers: {
+        openai: {
+          type: "openai_compatible",
+          baseUrl: "https://gateway.example.invalid/v1",
+          models: ["local-model"],
+        },
+      },
+    };
+    const models = createAppModels({
+      credentials: memoryCredentials(),
+      modelsFile,
+    });
+
+    const captured = captureFetch();
+    await completeWithRuntimeAuth(
+      models,
+      "openai",
+      "local-model",
+      captured.fetch,
+    );
+
+    expect(
+      captured.authorizations.some((value) =>
+        value.includes("sk-anthropic-must-not-leak"),
+      ),
+    ).toBe(false);
+  });
+
+  it("custom provider model request stays within an 8192 output limit", async () => {
+    const modelsFile: ModelsFile = {
+      providers: {
+        custom: {
+          type: "openai_compatible",
+          baseUrl: "http://127.0.0.1:11434/v1",
+          apiKeyEnv: "OPENAI_API_KEY",
+          models: ["local-model"],
+        },
+      },
+    };
+    const models = createAppModels({
+      credentials: memoryCredentials({ custom: "sk-local-test" }),
+      modelsFile,
+    });
+
+    const captured = captureFetch();
+    await completeIgnoringErrors(
+      models,
+      "custom",
+      "local-model",
+      captured.fetch,
+    );
+
+    expect(captured.bodies.length).toBeGreaterThan(0);
+    const maxTokens = captured.bodies.flatMap((raw) => {
+      try {
+        const body = JSON.parse(raw) as {
+          max_tokens?: number;
+          max_completion_tokens?: number;
+          max_output_tokens?: number;
+        };
+        return [
+          body.max_tokens,
+          body.max_completion_tokens,
+          body.max_output_tokens,
+        ].filter((value): value is number => typeof value === "number");
       } catch {
         return [];
       }

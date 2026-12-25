@@ -2,6 +2,7 @@ import {
   createModels,
   createProvider,
   envApiKeyAuth,
+  type ApiKeyAuth,
   type CredentialStore,
   type Model,
   type MutableModels,
@@ -17,6 +18,7 @@ import {
   type ModelsFile,
   type ModelsFileProvider,
 } from "./models-file.js";
+import { envNamesForProviderAuth } from "./provider-env.js";
 
 const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com";
@@ -27,6 +29,8 @@ const ZERO_COST = {
   cacheRead: 0,
   cacheWrite: 0,
 } as const;
+
+const EXTRA_OFFICIAL_MAX_TOKENS = 8192;
 
 export function normalizeProviderBaseUrl(
   type: ModelsFileProvider["type"],
@@ -72,7 +76,7 @@ function openAiCompatibleModels(
     input: ["text"],
     cost: { ...ZERO_COST },
     contextWindow: 128000,
-    maxTokens: 32000,
+    maxTokens: EXTRA_OFFICIAL_MAX_TOKENS,
   }));
 }
 
@@ -87,15 +91,13 @@ function anthropicCustomModels(
     api: "anthropic-messages",
     provider: providerId,
     baseUrl,
-    reasoning: true,
+    reasoning: false,
     input: ["text"],
     cost: { ...ZERO_COST },
     contextWindow: 200000,
-    maxTokens: 64000,
+    maxTokens: EXTRA_OFFICIAL_MAX_TOKENS,
   }));
 }
-
-const EXTRA_OFFICIAL_MAX_TOKENS = 8192;
 
 function extraOfficialOpenAiModels(
   builtin: Provider,
@@ -139,19 +141,71 @@ function extraOfficialAnthropicModels(
     }));
 }
 
+function officialOpenAiAuth(apiKeyEnv: string | undefined, builtin: Provider) {
+  return {
+    apiKey: envApiKeyAuth(
+      "OpenAI API key",
+      envNamesForProviderAuth({
+        providerId: "openai",
+        type: "openai_compatible",
+        baseUrl: DEFAULT_OPENAI_BASE_URL,
+        apiKeyEnv,
+      }),
+    ),
+    oauth: builtin.auth.oauth,
+  };
+}
+
+function prependConfiguredApiKeyEnv(
+  builtin: ApiKeyAuth,
+  apiKeyEnv: string | undefined,
+): ApiKeyAuth {
+  if (typeof apiKeyEnv !== "string" || apiKeyEnv.length === 0) {
+    return builtin;
+  }
+  return {
+    name: builtin.name,
+    login: builtin.login,
+    check: builtin.check,
+    resolve: async (input) => {
+      input.signal.throwIfAborted();
+      if (input.credential?.key) {
+        return builtin.resolve(input);
+      }
+      const value = await input.ctx.env(apiKeyEnv);
+      input.signal.throwIfAborted();
+      if (value) {
+        return { auth: { apiKey: value }, source: apiKeyEnv };
+      }
+      return builtin.resolve(input);
+    },
+  };
+}
+
+function officialAnthropicAuth(
+  apiKeyEnv: string | undefined,
+  builtin: Provider,
+) {
+  const apiKey = builtin.auth.apiKey
+    ? prependConfiguredApiKeyEnv(builtin.auth.apiKey, apiKeyEnv)
+    : builtin.auth.apiKey;
+  return {
+    apiKey,
+    oauth: builtin.auth.oauth,
+  };
+}
+
 function mergeOfficialOpenAiProvider(
   builtin: Provider,
   listed: string[],
+  apiKeyEnv: string | undefined,
 ): Provider {
   const extras = extraOfficialOpenAiModels(builtin, listed);
-  if (extras.length === 0) {
-    return builtin;
-  }
   return createProvider({
     id: "openai",
     name: builtin.name,
     baseUrl: builtin.baseUrl,
-    auth: builtin.auth,
+    auth: officialOpenAiAuth(apiKeyEnv, builtin),
     models: [...(builtin.getAllModels?.() ?? builtin.getModels()), ...extras],
     api: openAIResponsesApi(),
     classifiers: {
@@ -164,35 +218,17 @@ function mergeOfficialOpenAiProvider(
 function mergeOfficialAnthropicProvider(
   builtin: Provider,
   listed: string[],
+  apiKeyEnv: string | undefined,
 ): Provider {
   const extras = extraOfficialAnthropicModels(builtin, listed);
-  if (extras.length === 0) {
-    return builtin;
-  }
   return createProvider({
     id: "anthropic",
     name: builtin.name,
     baseUrl: builtin.baseUrl,
-    auth: builtin.auth,
+    auth: officialAnthropicAuth(apiKeyEnv, builtin),
     models: [...builtin.getModels(), ...extras],
     api: anthropicMessagesApi(),
   });
-}
-
-function envVarsForProvider(
-  providerId: string,
-  entry: ModelsFileProvider,
-): string[] {
-  if (typeof entry.apiKeyEnv === "string" && entry.apiKeyEnv.length > 0) {
-    return [entry.apiKeyEnv];
-  }
-  if (providerId === "openai") {
-    return ["OPENAI_API_KEY"];
-  }
-  if (providerId === "anthropic") {
-    return ["ANTHROPIC_API_KEY"];
-  }
-  return [];
 }
 
 function authForProvider(
@@ -202,7 +238,12 @@ function authForProvider(
   return {
     apiKey: envApiKeyAuth(
       `${providerId} API key`,
-      envVarsForProvider(providerId, entry),
+      envNamesForProviderAuth({
+        providerId,
+        type: entry.type,
+        baseUrl: entry.baseUrl,
+        apiKeyEnv: entry.apiKeyEnv,
+      }),
     ),
   };
 }
@@ -255,10 +296,14 @@ export function createAppModels(input: {
       continue;
     }
     if (providerId === "openai") {
-      models.setProvider(mergeOfficialOpenAiProvider(openai, entry.models));
+      models.setProvider(
+        mergeOfficialOpenAiProvider(openai, entry.models, entry.apiKeyEnv),
+      );
     }
     if (providerId === "anthropic") {
-      models.setProvider(mergeOfficialAnthropicProvider(anthropic, entry.models));
+      models.setProvider(
+        mergeOfficialAnthropicProvider(anthropic, entry.models, entry.apiKeyEnv),
+      );
     }
   }
 

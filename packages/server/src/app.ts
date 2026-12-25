@@ -39,6 +39,10 @@ import { defaultOpenVikingPaths } from "./openviking/paths.js";
 import { PermissionBroker } from "./permissions/permission-broker.js";
 import { completeText } from "./pi/complete-text.js";
 import { createAppModels } from "./pi/create-models.js";
+import {
+  envNamesForProviderAuth,
+  firstEnvValue,
+} from "./pi/provider-env.js";
 import { createFileCredentialStore } from "./pi/file-credential-store.js";
 import {
   importLegacyProviders,
@@ -76,21 +80,17 @@ import { RunHub } from "./ws/run-hub.js";
 const require = createRequire(import.meta.url);
 const { version } = require("../package.json") as { version: string };
 
-function conversationEnvNameForProvider(
+function conversationEnvNamesForProvider(
   providerId: string,
   config: AppConfig,
-): string | undefined {
+): string[] {
   const entry = config.providers.entries[providerId];
-  if (typeof entry?.apiKeyEnv === "string" && entry.apiKeyEnv.length > 0) {
-    return entry.apiKeyEnv;
-  }
-  if (providerId === "anthropic") {
-    return "ANTHROPIC_API_KEY";
-  }
-  if (providerId === "openai") {
-    return "OPENAI_API_KEY";
-  }
-  return undefined;
+  return envNamesForProviderAuth({
+    providerId,
+    type: entry?.type,
+    baseUrl: entry?.baseUrl,
+    apiKeyEnv: entry?.apiKeyEnv,
+  });
 }
 
 function hydrateModelsFileApiKeyEnv(
@@ -273,17 +273,12 @@ export async function createApp(
     ) {
       return stored.key;
     }
-    const envName = conversationEnvNameForProvider(
-      providerId,
-      remapConfigProviderIds(configService.get()),
+    return firstEnvValue(
+      conversationEnvNamesForProvider(
+        providerId,
+        remapConfigProviderIds(configService.get()),
+      ),
     );
-    if (!envName) {
-      return undefined;
-    }
-    const envValue = process.env[envName];
-    return typeof envValue === "string" && envValue.length > 0
-      ? envValue
-      : undefined;
   }
 
   const hub = new RunHub();

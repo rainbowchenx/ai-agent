@@ -13,6 +13,7 @@ describe("Pi credential and remapped models review fixes", () => {
     OPENAI_API_KEY: process.env.OPENAI_API_KEY,
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
     DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY,
+    WORK_OPENAI_KEY: process.env.WORK_OPENAI_KEY,
   };
 
   afterEach(async () => {
@@ -30,6 +31,11 @@ describe("Pi credential and remapped models review fixes", () => {
       delete process.env.DEEPSEEK_API_KEY;
     } else {
       process.env.DEEPSEEK_API_KEY = envSnapshot.DEEPSEEK_API_KEY;
+    }
+    if (envSnapshot.WORK_OPENAI_KEY === undefined) {
+      delete process.env.WORK_OPENAI_KEY;
+    } else {
+      process.env.WORK_OPENAI_KEY = envSnapshot.WORK_OPENAI_KEY;
     }
     if (dir) {
       await rm(dir, { recursive: true, force: true });
@@ -276,6 +282,122 @@ describe("Pi credential and remapped models review fixes", () => {
       };
       expect(conf.vlm?.api_key).toBe("sk-deepseek-ov-chat");
       expect(conf.vlm?.api_key).not.toBe("sk-openai-must-not-leak");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("OpenViking chat credential for official openai with WORK_OPENAI_KEY falls back to OPENAI_API_KEY", async () => {
+    delete process.env.WORK_OPENAI_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    process.env.OPENAI_API_KEY = "sk-openai-ov-fallback";
+
+    dir = await mkdtemp(join(tmpdir(), "agent2026-ov-work-openai-"));
+    const paths = piTestPaths(dir);
+    const ovRoot = join(dir, "openviking");
+    const ovPaths = {
+      rootDir: ovRoot,
+      confPath: join(ovRoot, "ov.conf"),
+      dataDir: join(ovRoot, "data"),
+      runtimeProjectDir: join(ovRoot, "runtime"),
+    };
+
+    const embedSecret = "sk-yaml-embed-only";
+    const config = defaultAppConfig();
+    config.providers.entries.openai = {
+      type: "openai_compatible",
+      baseUrl: "https://api.openai.com/v1",
+      apiKeyEnv: "WORK_OPENAI_KEY",
+      models: ["gpt-4.1"],
+    };
+    config.openviking = {
+      embedding: {
+        baseUrl: "https://example.invalid/v1",
+        model: "embed-model",
+        apiKeyEnv: "OV_EMBEDDING_API_KEY",
+      },
+    };
+    await writeFile(join(dir, "config.yaml"), stringifyYaml(config), "utf8");
+    await writeFile(
+      join(dir, "credentials.yaml"),
+      stringifyYaml({ OV_EMBEDDING_API_KEY: embedSecret }),
+      "utf8",
+    );
+    await mkdir(join(dir, "pi"), { recursive: true });
+    await writeFile(
+      join(dir, "pi", ".imported-legacy.json"),
+      `${JSON.stringify({ done: true })}\n`,
+      "utf8",
+    );
+
+    const app = await createApp({
+      configPath: join(dir, "config.yaml"),
+      credentialsPath: join(dir, "credentials.yaml"),
+      dbPath: join(dir, "data.sqlite"),
+      ...paths,
+      skipMcpReconcile: true,
+      skipOpenVikingReconcile: true,
+      openVikingDeps: {
+        paths: ovPaths,
+        ensureRuntime: async () => undefined,
+        healthCheck: async () => true,
+        spawnServer: async () => ({
+          pid: 1,
+          kill: async () => undefined,
+        }),
+      },
+    });
+
+    try {
+      const enabled = {
+        ...config,
+        mcpServers: {
+          openviking: {
+            transport: "http" as const,
+            url: "http://127.0.0.1:1933/mcp",
+            httpSubtype: "streamable" as const,
+            enabled: true,
+          },
+        },
+        agents: {
+          ...config.agents,
+          default: {
+            ...config.agents.default,
+            tools: {
+              ...config.agents.default.tools,
+              mcpServers: ["openviking"],
+            },
+          },
+        },
+      };
+
+      const put = await app.inject({
+        method: "PUT",
+        url: "/config",
+        payload: enabled,
+      });
+      expect(put.statusCode).toBe(200);
+
+      await vi.waitFor(async () => {
+        const status = await app.inject({
+          method: "GET",
+          url: "/openviking/status",
+        });
+        expect(status.json<{ status: string }>().status).not.toBe("starting");
+      });
+
+      const ovStatus = await app.inject({
+        method: "GET",
+        url: "/openviking/status",
+      });
+      expect(ovStatus.json<{ status: string; lastError?: string }>()).toMatchObject({
+        status: "ready",
+      });
+
+      const conf = JSON.parse(await readFile(ovPaths.confPath, "utf8")) as {
+        vlm?: { api_key?: string };
+      };
+      expect(conf.vlm?.api_key).toBe("sk-openai-ov-fallback");
     } finally {
       await app.close();
     }
