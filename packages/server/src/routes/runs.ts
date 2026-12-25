@@ -74,7 +74,12 @@ export function registerRunRoutes(
     });
 
     ws.on("message", (raw) => {
-      void handleClientMessage(ws, raw, deps, socketRuns);
+      void handleClientMessage(ws, raw, deps, socketRuns).catch((err) => {
+        const runId = crypto.randomUUID();
+        const message = err instanceof Error ? err.message : String(err);
+        send(ws, { type: "error", runId, message });
+        send(ws, { type: "run_end", runId, reason: "error" });
+      });
     });
   });
 }
@@ -164,135 +169,141 @@ async function startRun(
     return;
   }
 
-  const session = await deps.sessionStore.get(request.sessionId);
-  if (!session) {
-    send(socket, {
-      type: "error",
-      runId,
-      message: `Session not found: ${request.sessionId}`,
-    });
-    send(socket, { type: "run_end", runId, reason: "error" });
-    return;
-  }
-
-  const { traceId } = await deps.tracePort.startTrace({
-    runId,
-    sessionId: request.sessionId,
-  });
-  const recorder = createRunTraceRecorder(deps.tracePort);
-
   try {
-    const controller = deps.hub.create(runId);
-    socketRuns.add(runId);
-
-    const prior = await deps.sessionStore.getMessages(request.sessionId);
-    await deps.sessionStore.appendMessages(request.sessionId, [
-      {
-        role: "user",
-        content: request.content,
-        timestamp: Date.now(),
-      },
-    ]);
-
-    const runtime = assembleRuntime({
-      config: deps.getConfig(),
-      workspaceRoot: deps.workspaceRoot,
-      models: deps.models,
-      generalMcp: deps.generalMcp,
-    });
-
-    let recallBlock = "";
-    if (deps.memoryRecaller) {
-      try {
-        recallBlock = await deps.memoryRecaller.resolveForRun({
-          sessionId: request.sessionId,
-          userText: request.content,
-          runId,
-        });
-      } catch (err) {
-        console.warn(
-          "[memory-recall] resolve failed:",
-          err instanceof Error ? err.message : err,
-        );
-      }
+    const session = await deps.sessionStore.get(request.sessionId);
+    if (!session) {
+      send(socket, {
+        type: "error",
+        runId,
+        message: `Session not found: ${request.sessionId}`,
+      });
+      send(socket, { type: "run_end", runId, reason: "error" });
+      return;
     }
 
-    const systemContent = [runtime.systemPrompt, recallBlock]
-      .filter((part) => typeof part === "string" && part.trim().length > 0)
-      .join("\n\n");
-
-    const sessionId = request.sessionId;
-    let pendingEnd: Extract<RunEvent, { type: "run_end" }> | undefined;
-    const result = await runPiSession({
-      models: runtime.models,
-      modelRef: runtime.modelRef,
-      systemPrompt: systemContent,
-      messages: prior,
-      userText: request.content,
-      tools: runtime.tools,
-      permissions: runtime.permissions,
-      broker: deps.permissionBroker,
-      sessionId,
+    const { traceId } = await deps.tracePort.startTrace({
       runId,
-      traceId,
-      maxTurns: runtime.maxTurns,
-      maxToolCalls: runtime.maxToolCalls,
-      signal: controller.signal,
-      onEvent: (event: RunEvent) => {
-        if (event.type === "run_end") {
-          pendingEnd = event;
-          return;
-        }
-        recorder.onEvent(event);
-        send(socket, event);
-      },
+      sessionId: request.sessionId,
     });
+    const recorder = createRunTraceRecorder(deps.tracePort);
 
-    const newMessages = dropUnpairedToolCalls(
-      newlyProducedMessages(prior, result.messages),
-      [...prior, ...result.messages],
-    );
-    await deps.sessionStore.appendMessages(request.sessionId, newMessages);
+    try {
+      const controller = deps.hub.create(runId);
+      socketRuns.add(runId);
 
-    if (pendingEnd) {
-      recorder.onEvent(pendingEnd);
-      await recorder.flush();
-      send(socket, pendingEnd);
-    } else {
-      await recorder.flush();
-    }
+      const prior = await deps.sessionStore.getMessages(request.sessionId);
+      await deps.sessionStore.appendMessages(request.sessionId, [
+        {
+          role: "user",
+          content: request.content,
+          timestamp: Date.now(),
+        },
+      ]);
 
-    if (pendingEnd?.reason === "completed" && deps.memory) {
-      try {
-        const distillMessages = [
-          { role: "user", content: request.content },
-          ...newMessages
-            .map(projectPiMessageForDistill)
-            .filter((m): m is NonNullable<typeof m> => m !== undefined),
-        ];
-        deps.memory.enqueue({
-          runId,
-          sessionId: request.sessionId,
-          traceId,
-          messages: distillMessages,
-        });
-      } catch (err) {
-        console.warn(
-          "[memory] enqueue failed:",
-          err instanceof Error ? err.message : err,
-        );
+      const runtime = assembleRuntime({
+        config: deps.getConfig(),
+        workspaceRoot: deps.workspaceRoot,
+        models: deps.models,
+        generalMcp: deps.generalMcp,
+      });
+
+      let recallBlock = "";
+      if (deps.memoryRecaller) {
+        try {
+          recallBlock = await deps.memoryRecaller.resolveForRun({
+            sessionId: request.sessionId,
+            userText: request.content,
+            runId,
+          });
+        } catch (err) {
+          console.warn(
+            "[memory-recall] resolve failed:",
+            err instanceof Error ? err.message : err,
+          );
+        }
       }
+
+      const systemContent = [runtime.systemPrompt, recallBlock]
+        .filter((part) => typeof part === "string" && part.trim().length > 0)
+        .join("\n\n");
+
+      const sessionId = request.sessionId;
+      let pendingEnd: Extract<RunEvent, { type: "run_end" }> | undefined;
+      const result = await runPiSession({
+        models: runtime.models,
+        modelRef: runtime.modelRef,
+        systemPrompt: systemContent,
+        messages: prior,
+        userText: request.content,
+        tools: runtime.tools,
+        permissions: runtime.permissions,
+        broker: deps.permissionBroker,
+        sessionId,
+        runId,
+        traceId,
+        maxTurns: runtime.maxTurns,
+        maxToolCalls: runtime.maxToolCalls,
+        signal: controller.signal,
+        onEvent: (event: RunEvent) => {
+          if (event.type === "run_end") {
+            pendingEnd = event;
+            return;
+          }
+          recorder.onEvent(event);
+          send(socket, event);
+        },
+      });
+
+      const newMessages = dropUnpairedToolCalls(
+        newlyProducedMessages(prior, result.messages),
+        [...prior, ...result.messages],
+      );
+      await deps.sessionStore.appendMessages(request.sessionId, newMessages);
+
+      if (pendingEnd) {
+        recorder.onEvent(pendingEnd);
+        await recorder.flush();
+        send(socket, pendingEnd);
+      } else {
+        await recorder.flush();
+      }
+
+      if (pendingEnd?.reason === "completed" && deps.memory) {
+        try {
+          const distillMessages = [
+            { role: "user", content: request.content },
+            ...newMessages
+              .map(projectPiMessageForDistill)
+              .filter((m): m is NonNullable<typeof m> => m !== undefined),
+          ];
+          deps.memory.enqueue({
+            runId,
+            sessionId: request.sessionId,
+            traceId,
+            messages: distillMessages,
+          });
+        } catch (err) {
+          console.warn(
+            "[memory] enqueue failed:",
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      recorder.onEvent({ type: "error", runId, message });
+      recorder.onEvent({ type: "run_end", runId, reason: "error" });
+      await recorder.flush().catch(() => undefined);
+      send(socket, { type: "error", runId, message });
+      send(socket, { type: "run_end", runId, reason: "error" });
+    } finally {
+      deps.hub.forget(runId);
+      socketRuns.delete(runId);
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    recorder.onEvent({ type: "error", runId, message });
-    recorder.onEvent({ type: "run_end", runId, reason: "error" });
-    await recorder.flush().catch(() => undefined);
     send(socket, { type: "error", runId, message });
     send(socket, { type: "run_end", runId, reason: "error" });
-  } finally {
-    deps.hub.forget(runId);
-    socketRuns.delete(runId);
   }
 }
 

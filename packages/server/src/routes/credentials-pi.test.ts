@@ -308,4 +308,60 @@ describe("Pi auth credentials HTTP", () => {
       await app.close();
     }
   });
+
+  it("GET /credentials/deepseek is configured from DEEPSEEK_API_KEY and models.json stores apiKeyEnv", async () => {
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    const previousDeepseek = process.env.DEEPSEEK_API_KEY;
+    process.env.DEEPSEEK_API_KEY = "sk-deepseek-env-only";
+    process.env.OPENAI_API_KEY = "sk-openai-must-not-count";
+
+    const { app, paths } = await freshApp();
+    try {
+      const next = defaultAppConfig();
+      next.providers.default = "deepseek";
+      next.providers.entries = {
+        deepseek: {
+          type: "openai_compatible",
+          baseUrl: "https://api.deepseek.com/v1",
+          apiKeyEnv: "DEEPSEEK_API_KEY",
+          models: ["deepseek-chat"],
+        },
+      };
+      next.agents.default.model = "deepseek/deepseek-chat";
+
+      const putConfig = await app.inject({
+        method: "PUT",
+        url: "/config",
+        payload: next,
+      });
+      expect(putConfig.statusCode).toBe(200);
+
+      const modelsRaw = await readFile(paths.piModelsPath, "utf8");
+      const modelsJson = JSON.parse(modelsRaw) as {
+        providers?: Record<string, { apiKeyEnv?: string }>;
+      };
+      expect(modelsJson.providers?.deepseek?.apiKeyEnv).toBe("DEEPSEEK_API_KEY");
+
+      const got = await app.inject({
+        method: "GET",
+        url: "/credentials/deepseek",
+      });
+      expect(got.statusCode).toBe(200);
+      expect(got.json<CredentialInfo>()).toMatchObject({
+        ref: "deepseek",
+        configured: true,
+        source: "env",
+      });
+      expect(JSON.stringify(got.json())).not.toContain("sk-deepseek-env-only");
+      expect(JSON.stringify(got.json())).not.toContain("sk-openai-must-not-count");
+    } finally {
+      await app.close();
+      if (previousDeepseek === undefined) {
+        delete process.env.DEEPSEEK_API_KEY;
+      } else {
+        process.env.DEEPSEEK_API_KEY = previousDeepseek;
+      }
+    }
+  });
 });

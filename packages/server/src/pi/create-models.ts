@@ -95,12 +95,13 @@ function anthropicCustomModels(
   }));
 }
 
+const EXTRA_OFFICIAL_MAX_TOKENS = 8192;
+
 function extraOfficialOpenAiModels(
   builtin: Provider,
   listed: string[],
 ): Model<"openai-responses">[] {
   const existing = new Set(builtin.getModels().map((model) => model.id));
-  const template = builtin.getModels()[0];
   return listed
     .filter((id) => !existing.has(id))
     .map((id) => ({
@@ -109,11 +110,11 @@ function extraOfficialOpenAiModels(
       api: "openai-responses" as const,
       provider: "openai",
       baseUrl: DEFAULT_OPENAI_BASE_URL,
-      reasoning: template?.reasoning ?? false,
-      input: template?.input ?? ["text"],
-      cost: template?.cost ?? { ...ZERO_COST },
-      contextWindow: template?.contextWindow ?? 128000,
-      maxTokens: template?.maxTokens ?? 32000,
+      reasoning: false,
+      input: ["text"],
+      cost: { ...ZERO_COST },
+      contextWindow: 128000,
+      maxTokens: EXTRA_OFFICIAL_MAX_TOKENS,
     }));
 }
 
@@ -130,11 +131,11 @@ function extraOfficialAnthropicModels(
       api: "anthropic-messages" as const,
       provider: "anthropic",
       baseUrl: DEFAULT_ANTHROPIC_BASE_URL,
-      reasoning: true,
+      reasoning: false,
       input: ["text"],
       cost: { ...ZERO_COST },
       contextWindow: 200000,
-      maxTokens: 64000,
+      maxTokens: EXTRA_OFFICIAL_MAX_TOKENS,
     }));
 }
 
@@ -178,17 +179,31 @@ function mergeOfficialAnthropicProvider(
   });
 }
 
+function envVarsForProvider(
+  providerId: string,
+  entry: ModelsFileProvider,
+): string[] {
+  if (typeof entry.apiKeyEnv === "string" && entry.apiKeyEnv.length > 0) {
+    return [entry.apiKeyEnv];
+  }
+  if (providerId === "openai") {
+    return ["OPENAI_API_KEY"];
+  }
+  if (providerId === "anthropic") {
+    return ["ANTHROPIC_API_KEY"];
+  }
+  return [];
+}
+
 function authForProvider(
   providerId: string,
   entry: ModelsFileProvider,
 ) {
-  if (entry.type === "anthropic") {
-    return {
-      apiKey: envApiKeyAuth(`${providerId} API key`, ["ANTHROPIC_API_KEY"]),
-    };
-  }
   return {
-    apiKey: envApiKeyAuth(`${providerId} API key`, ["OPENAI_API_KEY"]),
+    apiKey: envApiKeyAuth(
+      `${providerId} API key`,
+      envVarsForProvider(providerId, entry),
+    ),
   };
 }
 

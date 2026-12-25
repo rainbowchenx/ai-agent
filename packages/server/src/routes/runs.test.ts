@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -952,6 +952,63 @@ describe("WebSocket run + stop", () => {
 
     const messages = await store.getMessages(sessionId);
     expect(messages).toHaveLength(0);
+  });
+
+  it("WS run against a corrupt session emits error and does not persist", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent2026-runs-corrupt-"));
+    const paths = piTestPaths(dir);
+    await mkdir(paths.piSessionsDir, { recursive: true });
+    const store = new JsonlPiSessionStore(paths.piSessionsDir);
+    const { id: sessionId } = await store.create({ title: "corrupt" });
+    const sessionPath = join(paths.piSessionsDir, `${sessionId}.jsonl`);
+    await writeFile(sessionPath, "{not-json\n", "utf8");
+
+    const runtime = createFauxAppModels();
+    runtime.faux.setResponses([fauxAssistantMessage("never")]);
+    app = await createApp({
+      configPath: join(dir, "config.yaml"),
+      credentialsPath: join(dir, "credentials.yaml"),
+      dbPath: join(dir, "data.sqlite"),
+      workspaceRoot: dir,
+      piModels: runtime.models,
+      ...paths,
+      skipMcpReconcile: true,
+      skipOpenVikingReconcile: true,
+    });
+    await app.ready();
+
+    const rejections: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      rejections.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      const ws = await app.injectWS("/ws");
+      const pending = collectUntilEnd(ws, 3000);
+      ws.send(
+        JSON.stringify({
+          type: "run",
+          sessionId,
+          content: "must not persist",
+        } satisfies WsClientMessage),
+      );
+      const events = await pending;
+      ws.terminate();
+
+      expect(events.some((e) => e.type === "error")).toBe(true);
+      expect(events.at(-1)).toMatchObject({
+        type: "run_end",
+        reason: "error",
+      });
+      expect(rejections).toEqual([]);
+
+      const raw = await readFile(sessionPath, "utf8");
+      expect(raw).toBe("{not-json\n");
+      expect(raw).not.toContain("must not persist");
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 });
 

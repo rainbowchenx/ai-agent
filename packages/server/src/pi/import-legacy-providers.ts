@@ -144,6 +144,7 @@ export async function importLegacyProviders(
       type: entry.type,
       baseUrl: entry.baseUrl,
       models: entry.models ? [...entry.models] : [],
+      apiKeyEnv: entry.apiKeyEnv,
     };
   }
 

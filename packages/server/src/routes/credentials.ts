@@ -17,10 +17,22 @@ export type CredentialRouteDeps = {
 
 const BUILTIN_PROVIDER_IDS = new Set(["openai", "anthropic", "custom"]);
 
-const ENV_FALLBACK: Record<string, string> = {
-  openai: "OPENAI_API_KEY",
-  anthropic: "ANTHROPIC_API_KEY",
-};
+function envNameForProvider(
+  providerId: string,
+  config: AppConfig,
+): string | undefined {
+  const entry = config.providers.entries[providerId];
+  if (typeof entry?.apiKeyEnv === "string" && entry.apiKeyEnv.length > 0) {
+    return entry.apiKeyEnv;
+  }
+  if (providerId === "openai") {
+    return "OPENAI_API_KEY";
+  }
+  if (providerId === "anthropic") {
+    return "ANTHROPIC_API_KEY";
+  }
+  return undefined;
+}
 
 function isPiProviderRef(ref: string, config: AppConfig): boolean {
   return BUILTIN_PROVIDER_IDS.has(ref) || ref in config.providers.entries;
@@ -76,6 +88,7 @@ function piInfo(
 async function describePiProvider(
   piCredentials: PiCredentialStore,
   providerId: string,
+  config: AppConfig,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<CredentialInfo> {
   const stored = await piCredentials.read(providerId);
@@ -86,7 +99,7 @@ async function describePiProvider(
   if (key && key.length > 0) {
     return piInfo(providerId, true, "credentials");
   }
-  const envName = ENV_FALLBACK[providerId];
+  const envName = envNameForProvider(providerId, config);
   const envValue = envName ? env[envName] : undefined;
   if (typeof envValue === "string" && envValue.length > 0) {
     return piInfo(providerId, true, "env");
@@ -107,7 +120,9 @@ export function registerCredentialRoutes(
     const config = deps.getConfig();
     const items: CredentialInfo[] = [];
     for (const providerId of providerIdsFromConfig(config)) {
-      items.push(await describePiProvider(deps.piCredentials, providerId));
+      items.push(
+        await describePiProvider(deps.piCredentials, providerId, config),
+      );
     }
     for (const ref of yamlRefsFromConfig(config)) {
       items.push(describeYaml(deps.store, ref));
@@ -120,7 +135,7 @@ export function registerCredentialRoutes(
     async (request): Promise<CredentialInfo> => {
       const ref = decodeURIComponent(request.params.ref);
       if (isPiProviderRef(ref, deps.getConfig())) {
-        return describePiProvider(deps.piCredentials, ref);
+        return describePiProvider(deps.piCredentials, ref, deps.getConfig());
       }
       return describeYaml(deps.store, ref);
     },
@@ -155,7 +170,11 @@ export function registerCredentialRoutes(
             await deps.piCredentials.delete(ref);
           }
         }
-        return describePiProvider(deps.piCredentials, providerId);
+        return describePiProvider(
+          deps.piCredentials,
+          providerId,
+          deps.getConfig(),
+        );
       }
 
       const current = deps.store.describe(ref);

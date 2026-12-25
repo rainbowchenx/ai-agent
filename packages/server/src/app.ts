@@ -76,6 +76,46 @@ import { RunHub } from "./ws/run-hub.js";
 const require = createRequire(import.meta.url);
 const { version } = require("../package.json") as { version: string };
 
+function conversationEnvNameForProvider(
+  providerId: string,
+  config: AppConfig,
+): string | undefined {
+  const entry = config.providers.entries[providerId];
+  if (typeof entry?.apiKeyEnv === "string" && entry.apiKeyEnv.length > 0) {
+    return entry.apiKeyEnv;
+  }
+  if (providerId === "anthropic") {
+    return "ANTHROPIC_API_KEY";
+  }
+  if (providerId === "openai") {
+    return "OPENAI_API_KEY";
+  }
+  return undefined;
+}
+
+function hydrateModelsFileApiKeyEnv(
+  modelsFile: ModelsFile,
+  config: AppConfig,
+): ModelsFile {
+  const remapped = remapConfigProviderIds(config);
+  const providers: ModelsFile["providers"] = {};
+  for (const [id, entry] of Object.entries(modelsFile.providers)) {
+    const fromConfig = remapped.providers.entries[id]?.apiKeyEnv;
+    const apiKeyEnv =
+      typeof entry.apiKeyEnv === "string" && entry.apiKeyEnv.length > 0
+        ? entry.apiKeyEnv
+        : fromConfig;
+    providers[id] = {
+      ...entry,
+      models: [...entry.models],
+      ...(typeof apiKeyEnv === "string" && apiKeyEnv.length > 0
+        ? { apiKeyEnv }
+        : {}),
+    };
+  }
+  return { providers };
+}
+
 export type CreateAppOptions = {
   configPath?: string;
   credentialsPath?: string;
@@ -171,7 +211,11 @@ export async function createApp(
     configService.set(importedConfig);
   }
 
-  const modelsFile = await readModelsFile(piModelsPath);
+  const rawModelsFile = await readModelsFile(piModelsPath);
+  const modelsFile = hydrateModelsFileApiKeyEnv(rawModelsFile, importedConfig);
+  if (JSON.stringify(modelsFile) !== JSON.stringify(rawModelsFile)) {
+    await writeModelsFile(piModelsPath, modelsFile);
+  }
   const piModels =
     options.piModels ??
     createAppModels({
@@ -197,6 +241,7 @@ export async function createApp(
         type: entry.type,
         baseUrl: entry.baseUrl,
         models: entry.models ? [...entry.models] : [],
+        apiKeyEnv: entry.apiKeyEnv,
       };
     }
     return { providers };
@@ -209,7 +254,10 @@ export async function createApp(
     }
     liveModels = createAppModels({
       credentials: piCredentials,
-      modelsFile: await readModelsFile(piModelsPath),
+      modelsFile: hydrateModelsFileApiKeyEnv(
+        await readModelsFile(piModelsPath),
+        remapConfigProviderIds(config),
+      ),
     });
   }
 
@@ -225,8 +273,13 @@ export async function createApp(
     ) {
       return stored.key;
     }
-    const envName =
-      providerId === "anthropic" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY";
+    const envName = conversationEnvNameForProvider(
+      providerId,
+      remapConfigProviderIds(configService.get()),
+    );
+    if (!envName) {
+      return undefined;
+    }
     const envValue = process.env[envName];
     return typeof envValue === "string" && envValue.length > 0
       ? envValue

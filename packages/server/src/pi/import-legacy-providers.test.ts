@@ -70,6 +70,11 @@ describe("importLegacyProviders", () => {
     const stored = await piStore.read("openai");
     expect(stored).toEqual({ type: "api_key", key: secret });
 
+    const modelsJson = JSON.parse(await readFile(modelsPath, "utf8")) as {
+      providers?: Record<string, { apiKeyEnv?: string }>;
+    };
+    expect(modelsJson.providers?.openai?.apiKeyEnv).toBe("OPENAI_API_KEY");
+
     const marker = JSON.parse(await readFile(markerPath, "utf8")) as {
       done?: boolean;
     };

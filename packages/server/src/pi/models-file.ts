@@ -5,6 +5,7 @@ export type ModelsFileProvider = {
   type: "openai_compatible" | "anthropic";
   baseUrl: string;
   models: string[];
+  apiKeyEnv?: string;
 };
 
 export type ModelsFile = {
@@ -19,6 +20,7 @@ function isModelsFileProvider(value: unknown): value is ModelsFileProvider {
     type?: unknown;
     baseUrl?: unknown;
     models?: unknown;
+    apiKeyEnv?: unknown;
   };
   if (record.type !== "openai_compatible" && record.type !== "anthropic") {
     return false;
@@ -27,6 +29,12 @@ function isModelsFileProvider(value: unknown): value is ModelsFileProvider {
     return false;
   }
   if (!Array.isArray(record.models)) {
+    return false;
+  }
+  if (
+    record.apiKeyEnv !== undefined &&
+    (typeof record.apiKeyEnv !== "string" || record.apiKeyEnv.length === 0)
+  ) {
     return false;
   }
   return record.models.every((m) => typeof m === "string");
@@ -52,6 +60,9 @@ export async function readModelsFile(path: string): Promise<ModelsFile> {
             type: entry.type,
             baseUrl: entry.baseUrl,
             models: [...entry.models],
+            ...(typeof entry.apiKeyEnv === "string" && entry.apiKeyEnv.length > 0
+              ? { apiKeyEnv: entry.apiKeyEnv }
+              : {}),
           };
         }
       }
