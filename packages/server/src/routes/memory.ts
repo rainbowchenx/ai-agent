@@ -5,12 +5,14 @@ import type { MemoryConsolidator } from "../memory/consolidator.js";
 import type { MemoryRecaller } from "../memory/recaller.js";
 import type { JsonlPiSessionStore } from "../pi/jsonl-session-store.js";
 import { piMessageContent } from "../pi/project-message.js";
+import { rejectIfSessionMigrationFailed } from "./session-migration-guard.js";
 
 export type MemoryRouteDeps = {
   memory: MemoryConsolidator;
   memoryRecaller?: MemoryRecaller;
   memoryBrowser?: MemoryBrowser;
   sessionStore?: JsonlPiSessionStore;
+  migrationFailed?: boolean;
 };
 
 type BrowseFail = { ok: false; status: number; reason: string };
@@ -84,6 +86,11 @@ export function registerMemoryRoutes(
   }>("/sessions/:sessionId/memory/refresh", async (request, reply) => {
     if (!deps.memoryRecaller || !deps.sessionStore) {
       await reply.code(503).send({ ok: false, reason: "recall_unavailable" });
+      return;
+    }
+    if (
+      await rejectIfSessionMigrationFailed(deps.migrationFailed, reply)
+    ) {
       return;
     }
 

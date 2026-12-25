@@ -18,6 +18,7 @@ import { runPiSession } from "../pi/run-session.js";
 import type { SqliteTracePort } from "../store/sqlite-trace-port.js";
 import { createRunTraceRecorder } from "../trace/run-trace-recorder.js";
 import type { RunHub } from "../ws/run-hub.js";
+import { SESSION_MIGRATION_FAILED_MESSAGE } from "./session-migration-guard.js";
 
 export type RunRouteDeps = {
   getConfig: () => AppConfig;
@@ -27,6 +28,7 @@ export type RunRouteDeps = {
   permissionBroker: PermissionBroker;
   models: Models;
   workspaceRoot: string;
+  migrationFailed?: boolean;
   mcp?: McpSupervisor;
   memory?: MemoryConsolidator;
   memoryRecaller?: MemoryRecaller;
@@ -133,6 +135,16 @@ async function startRun(
   socketRuns: Set<string>,
 ): Promise<void> {
   const runId = crypto.randomUUID();
+  if (deps.migrationFailed) {
+    send(socket, {
+      type: "error",
+      runId,
+      message: SESSION_MIGRATION_FAILED_MESSAGE,
+    });
+    send(socket, { type: "run_end", runId, reason: "error" });
+    return;
+  }
+
   const session = await deps.sessionStore.get(request.sessionId);
   if (!session) {
     send(socket, {

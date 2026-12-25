@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,6 +17,7 @@ import type {
   WsClientMessage,
 } from "@agent2026/shared";
 import { createApp } from "../app.js";
+import { JsonlPiSessionStore } from "../pi/jsonl-session-store.js";
 import { createFauxAppModels, piTestPaths } from "../pi/test-runtime.js";
 
 function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
@@ -743,6 +744,54 @@ describe("WebSocket run + stop", () => {
     });
     const body = session.json<GetSessionResponse>();
     expect(body.messages.some((m) => m.role === "tool")).toBe(false);
+  });
+
+  it("does not persist user message on /ws when session migration failed", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent2026-runs-mig-fail-"));
+    const paths = piTestPaths(dir);
+    await mkdir(paths.piSessionsDir, { recursive: true });
+    await mkdir(join(paths.piSessionsDir, ".migrated-from-sqlite.json"), {
+      recursive: true,
+    });
+    const store = new JsonlPiSessionStore(paths.piSessionsDir);
+    const { id: sessionId } = await store.create({ title: "pre-migration" });
+
+    const runtime = createFauxAppModels();
+    runtime.faux.setResponses([fauxAssistantMessage("never")]);
+    app = await createApp({
+      configPath: join(dir, "config.yaml"),
+      credentialsPath: join(dir, "credentials.yaml"),
+      dbPath: join(dir, "data.sqlite"),
+      workspaceRoot: dir,
+      piModels: runtime.models,
+      ...paths,
+      skipMcpReconcile: true,
+      skipOpenVikingReconcile: true,
+    });
+    await app.ready();
+
+    const ws = await app.injectWS("/ws");
+    const pending = collectUntilEnd(ws, 3000);
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "must not persist",
+      } satisfies WsClientMessage),
+    );
+    const events = await pending;
+    ws.terminate();
+
+    expect(events.some((e) => e.type === "error")).toBe(true);
+    const err = events.find((e) => e.type === "error");
+    expect(err?.type === "error" && err.message).toMatch(/migration/i);
+    expect(events.at(-1)).toMatchObject({
+      type: "run_end",
+      reason: "error",
+    });
+
+    const messages = await store.getMessages(sessionId);
+    expect(messages).toHaveLength(0);
   });
 });
 

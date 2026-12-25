@@ -327,6 +327,7 @@ export async function createApp(
     memoryRecaller,
     memoryBrowser,
     sessionStore,
+    migrationFailed: sessionMigrationFailed,
   });
   registerCredentialRoutes(app, {
     store: credentials,
@@ -344,11 +345,16 @@ export async function createApp(
     permissionBroker,
     models: piModels,
     workspaceRoot,
+    migrationFailed: sessionMigrationFailed,
     mcp,
     memory,
     memoryRecaller,
   });
-  registerTraceRoutes(app, { sessionStore, tracePort });
+  registerTraceRoutes(app, {
+    sessionStore,
+    tracePort,
+    migrationFailed: sessionMigrationFailed,
+  });
 
   // Expose for status routes and tests.
   app.decorate("mcpSupervisor", mcp);

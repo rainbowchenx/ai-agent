@@ -11,6 +11,7 @@ import type {
   PiSessionRecord,
 } from "../pi/jsonl-session-store.js";
 import { projectPiMessageRow } from "../pi/project-message.js";
+import { rejectIfSessionMigrationFailed } from "./session-migration-guard.js";
 
 export type SessionsRouteDeps = {
   sessionStore: JsonlPiSessionStore;
@@ -21,22 +22,12 @@ export function registerSessionsRoutes(
   app: FastifyInstance,
   deps: SessionsRouteDeps,
 ): void {
-  const { sessionStore } = deps;
-
-  async function rejectIfMigrationFailed(
-    reply: { code: (status: number) => { send: (body: unknown) => unknown } },
-  ): Promise<boolean> {
-    if (!deps.migrationFailed) {
-      return false;
-    }
-    await reply.code(503).send({ error: "session_migration_failed" });
-    return true;
-  }
+  const { sessionStore, migrationFailed } = deps;
 
   app.post<{ Body: CreateSessionRequest | undefined }>(
     "/sessions",
     async (request, reply): Promise<CreateSessionResponse | undefined> => {
-      if (await rejectIfMigrationFailed(reply)) {
+      if (await rejectIfSessionMigrationFailed(migrationFailed, reply)) {
         return;
       }
       const title = request.body?.title;
@@ -45,7 +36,7 @@ export function registerSessionsRoutes(
   );
 
   app.get("/sessions", async (_request, reply): Promise<ListSessionsResponse | undefined> => {
-    if (await rejectIfMigrationFailed(reply)) {
+    if (await rejectIfSessionMigrationFailed(migrationFailed, reply)) {
       return;
     }
     const sessions = await sessionStore.list();
@@ -55,7 +46,7 @@ export function registerSessionsRoutes(
   app.get<{ Params: { id: string } }>(
     "/sessions/:id",
     async (request, reply): Promise<GetSessionResponse | undefined> => {
-      if (await rejectIfMigrationFailed(reply)) {
+      if (await rejectIfSessionMigrationFailed(migrationFailed, reply)) {
         return;
       }
       const session = await sessionStore.get(request.params.id);
