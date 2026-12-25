@@ -2,12 +2,11 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Models } from "@earendil-works/pi-ai";
 import type { PermissionPolicy } from "@agent2026/core";
 import type { AppConfig } from "@agent2026/shared";
-import type { McpSupervisor } from "../mcp/supervisor.js";
 import {
   createBuiltinAgentTools,
   type BuiltinToolName,
 } from "../pi/builtin-tools.js";
-import { toolPortToAgentTools } from "../pi/tool-port-adapter.js";
+import type { GeneralMcpSupervisor } from "../pi/general-mcp-supervisor.js";
 
 export const DEFAULT_MAX_TURNS = 8;
 
@@ -15,10 +14,8 @@ export type AssembleRuntimeInput = {
   config: AppConfig;
   workspaceRoot: string;
   models: Models;
-  mcp?: McpSupervisor;
+  generalMcp?: GeneralMcpSupervisor;
   extraTools?: AgentTool[];
-  sessionId?: string;
-  runId?: string;
 };
 
 export type AssembledRuntime = {
@@ -48,21 +45,22 @@ export function assembleRuntime(input: AssembleRuntimeInput): AssembledRuntime {
   ];
 
   const mounted = agent.tools.mcpServers;
-  if (input.mcp && mounted.length > 0) {
-    let anyReady = false;
+  if (input.generalMcp && mounted.length > 0) {
+    const mcpTools = input.generalMcp.listAgentTools(mounted);
+    tools.push(...mcpTools);
+
+    const readyNames = new Set(
+      input.generalMcp
+        .getStatus()
+        .filter((entry) => entry.status === "ready")
+        .map((entry) => entry.name),
+    );
     let anyError = false;
-    const ctx = {
-      sessionId: input.sessionId ?? "",
-      runId: input.runId ?? "",
-    };
     for (const serverName of mounted) {
-      const port = input.mcp.getPort(serverName);
-      if (port) {
-        tools.push(...toolPortToAgentTools(port, ctx));
-        anyReady = true;
+      if (readyNames.has(serverName)) {
         continue;
       }
-      const status = input.mcp
+      const status = input.generalMcp
         .getStatus()
         .find((entry) => entry.name === serverName);
       if (status?.status === "error" || status?.enabled) {
@@ -72,7 +70,7 @@ export function assembleRuntime(input: AssembleRuntimeInput): AssembledRuntime {
         );
       }
     }
-    if (!anyReady && anyError) {
+    if (mcpTools.length === 0 && anyError) {
       console.warn(
         "[mcp] all mounted MCP servers failed; run continues with builtin tools only",
       );

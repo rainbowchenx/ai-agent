@@ -13,6 +13,10 @@ import {
 } from "./config/load-config.js";
 import { createCredentialStore } from "./credentials/store.js";
 import { createMcpSupervisor, type McpSupervisor } from "./mcp/supervisor.js";
+import {
+  createGeneralMcpSupervisor,
+  type GeneralMcpSupervisor,
+} from "./pi/general-mcp-supervisor.js";
 import { createMemoryBrowser } from "./memory/browse-openviking.js";
 import {
   createMemoryConsolidator,
@@ -82,8 +86,10 @@ export type CreateAppOptions = {
   piAuthPath?: string;
   piModelsPath?: string;
   workspaceRoot?: string;
-  /** Injected MCP supervisor (tests); default creates a real one. */
+  /** Injected OpenViking MCP supervisor (tests); default creates a real one. */
   mcp?: McpSupervisor;
+  /** Injected user MCP supervisor (tests); default creates a real Pi MCP one. */
+  generalMcp?: GeneralMcpSupervisor;
   /** Skip initial MCP reconcile (tests that do not need MCP). */
   skipMcpReconcile?: boolean;
   /** Injected OpenViking supervisor (tests); default creates a real one. */
@@ -230,6 +236,20 @@ export async function createApp(
   const hub = new RunHub();
   const permissionBroker = new PermissionBroker();
   const mcp = options.mcp ?? createMcpSupervisor();
+  const generalMcp = options.generalMcp ?? createGeneralMcpSupervisor();
+
+  function ovOnlyMcpConfig(config: AppConfig): AppConfig {
+    const ov = config.mcpServers?.[OPENVIKING_SERVER_NAME];
+    return {
+      ...config,
+      mcpServers: ov ? { [OPENVIKING_SERVER_NAME]: ov } : {},
+    };
+  }
+
+  async function reconcileMcp(config: AppConfig): Promise<void> {
+    await generalMcp.reconcile(config);
+    await mcp.reconcile(ovOnlyMcpConfig(config));
+  }
 
   const paths = options.openVikingDeps?.paths ?? defaultOpenVikingPaths();
   /** Skip onChange → reconcile while writeConfigPreset persists MCP URL. */
@@ -288,7 +308,7 @@ export async function createApp(
         const next = pendingConfig;
         pendingConfig = null;
         await openViking.reconcile(next);
-        await mcp.reconcile(configService.get());
+        await reconcileMcp(configService.get());
       }
     } finally {
       reconciling = false;
@@ -313,7 +333,7 @@ export async function createApp(
         } else if (!options.skipOpenVikingReconcile) {
           await openViking.reconcile(configService.get());
         } else {
-          await mcp.reconcile(configService.get());
+          await reconcileMcp(configService.get());
         }
       } catch (error) {
         console.warn(
@@ -368,6 +388,7 @@ export async function createApp(
     unsubscribeConfig();
     await memory.shutdown().catch(() => undefined);
     await openViking.shutdown().catch(() => undefined);
+    await generalMcp.shutdown().catch(() => undefined);
     await mcp.shutdown().catch(() => undefined);
     db.close();
   });
@@ -399,7 +420,7 @@ export async function createApp(
       }
     },
   });
-  registerMcpRoutes(app, { mcp });
+  registerMcpRoutes(app, { generalMcp, mcp });
   registerOpenVikingRoutes(app, {
     openViking,
     retry: async () => {
@@ -432,7 +453,7 @@ export async function createApp(
     models: runtimeModels,
     workspaceRoot,
     migrationFailed: sessionMigrationFailed,
-    mcp,
+    generalMcp,
     memory,
     memoryRecaller,
   });
@@ -444,6 +465,7 @@ export async function createApp(
 
   // Expose for status routes and tests.
   app.decorate("mcpSupervisor", mcp);
+  app.decorate("generalMcpSupervisor", generalMcp);
   app.decorate("openVikingSupervisor", openViking);
 
   return app;
@@ -452,6 +474,7 @@ export async function createApp(
 declare module "fastify" {
   interface FastifyInstance {
     mcpSupervisor: McpSupervisor;
+    generalMcpSupervisor: GeneralMcpSupervisor;
     openVikingSupervisor: OpenVikingSupervisor;
   }
 }

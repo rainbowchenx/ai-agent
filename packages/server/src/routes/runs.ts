@@ -11,7 +11,7 @@ import { assembleRuntime } from "../assemble/runtime.js";
 import type { MemoryConsolidator } from "../memory/consolidator.js";
 import type { MemoryRecaller } from "../memory/recaller.js";
 import type { PermissionBroker } from "../permissions/permission-broker.js";
-import type { McpSupervisor } from "../mcp/supervisor.js";
+import type { GeneralMcpSupervisor } from "../pi/general-mcp-supervisor.js";
 import type { JsonlPiSessionStore } from "../pi/jsonl-session-store.js";
 import { projectPiMessageForDistill } from "../pi/project-message.js";
 import { runPiSession } from "../pi/run-session.js";
@@ -29,7 +29,7 @@ export type RunRouteDeps = {
   models: Models;
   workspaceRoot: string;
   migrationFailed?: boolean;
-  mcp?: McpSupervisor;
+  generalMcp?: GeneralMcpSupervisor;
   memory?: MemoryConsolidator;
   memoryRecaller?: MemoryRecaller;
 };
@@ -184,9 +184,7 @@ async function startRun(
       config: deps.getConfig(),
       workspaceRoot: deps.workspaceRoot,
       models: deps.models,
-      mcp: deps.mcp,
-      sessionId: request.sessionId,
-      runId,
+      generalMcp: deps.generalMcp,
     });
 
     let recallBlock = "";
