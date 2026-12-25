@@ -120,7 +120,12 @@ function newlyProducedMessages(
   prior: AgentMessage[],
   resultMessages: AgentMessage[],
 ): AgentMessage[] {
-  const produced = resultMessages.slice(prior.length);
+  // Pi Agent 1.11.0 unshifts a system message when the transcript does not
+  // already start with one. JSONL `prior` has no system prefix, so the
+  // returned transcript is `[system, ...prior, user, ...this-turn]`.
+  const systemPrefix =
+    resultMessages[0]?.role === "system" && prior[0]?.role !== "system" ? 1 : 0;
+  const produced = resultMessages.slice(systemPrefix + prior.length);
   const withoutPromptUser =
     produced[0]?.role === "user" ? produced.slice(1) : produced;
   return withoutPromptUser.filter(

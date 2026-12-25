@@ -55,4 +55,27 @@ describe("session migration failure", () => {
     expect(res.statusCode).toBe(503);
     expect(res.json()).toEqual({ error: SESSION_MIGRATION_FAILED_ERROR });
   });
+
+  it("GET /sessions/:id/runs returns 503 when migration failed", async () => {
+    const app = await appWithBrokenMigrationMarker();
+    const res = await app.inject({
+      method: "GET",
+      url: "/sessions/any-session/runs",
+    });
+    await app.close();
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ error: SESSION_MIGRATION_FAILED_ERROR });
+  });
+
+  it("POST /sessions/:id/memory/refresh returns 503 when migration failed", async () => {
+    const app = await appWithBrokenMigrationMarker();
+    const res = await app.inject({
+      method: "POST",
+      url: "/sessions/any-session/memory/refresh",
+      payload: { query: "blocked" },
+    });
+    await app.close();
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ error: SESSION_MIGRATION_FAILED_ERROR });
+  });
 });

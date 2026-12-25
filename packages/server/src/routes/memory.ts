@@ -84,13 +84,13 @@ export function registerMemoryRoutes(
     Params: { sessionId: string };
     Body: { query?: string } | undefined;
   }>("/sessions/:sessionId/memory/refresh", async (request, reply) => {
-    if (!deps.memoryRecaller || !deps.sessionStore) {
-      await reply.code(503).send({ ok: false, reason: "recall_unavailable" });
-      return;
-    }
     if (
       await rejectIfSessionMigrationFailed(deps.migrationFailed, reply)
     ) {
+      return;
+    }
+    if (!deps.memoryRecaller || !deps.sessionStore) {
+      await reply.code(503).send({ ok: false, reason: "recall_unavailable" });
       return;
     }
 

@@ -151,6 +151,22 @@ describe("POST /sessions/:id/memory/refresh", () => {
       cached: true,
     });
   });
+
+  it("returns 503 session_migration_failed even when recaller is missing", async () => {
+    const app = Fastify();
+    registerMemoryRoutes(app, {
+      memory: stubMemory(),
+      migrationFailed: true,
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/sessions/s1/memory/refresh",
+      payload: { query: "blocked" },
+    });
+    await app.close();
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ error: "session_migration_failed" });
+  });
 });
 
 describe("Memory browser routes", () => {

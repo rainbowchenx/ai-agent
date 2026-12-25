@@ -147,6 +147,67 @@ describe("WebSocket run + stop", () => {
     ]);
   });
 
+  it("second run on the same session appends only the new turn", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        fauxAssistantMessage("hello-1"),
+        fauxAssistantMessage("hello-2"),
+      ]);
+    });
+
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "continuation" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+
+    const firstWs = await app.injectWS("/ws");
+    const firstPending = collectUntilEnd(firstWs);
+    firstWs.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "first",
+      } satisfies WsClientMessage),
+    );
+    const firstEvents = await firstPending;
+    firstWs.terminate();
+    expect(firstEvents.at(-1)).toMatchObject({
+      type: "run_end",
+      reason: "completed",
+    });
+
+    const secondWs = await app.injectWS("/ws");
+    const secondPending = collectUntilEnd(secondWs);
+    secondWs.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "second",
+      } satisfies WsClientMessage),
+    );
+    const secondEvents = await secondPending;
+    secondWs.terminate();
+    expect(secondEvents.at(-1)).toMatchObject({
+      type: "run_end",
+      reason: "completed",
+    });
+
+    const session = await app.inject({
+      method: "GET",
+      url: `/sessions/${sessionId}`,
+    });
+    const body = session.json<GetSessionResponse>();
+    expect(body.messages.map((m) => ({ role: m.role, content: m.content }))).toEqual([
+      { role: "user", content: "first" },
+      { role: "assistant", content: "hello-1" },
+      { role: "user", content: "second" },
+      { role: "assistant", content: "hello-2" },
+    ]);
+    expect(body.messages.some((m) => m.role === "system")).toBe(false);
+  });
+
   it("POST /runs/:runId/stop aborts the in-flight mock stream", async () => {
     const app = await appWithFaux(({ faux }) => {
       faux.setResponses([
