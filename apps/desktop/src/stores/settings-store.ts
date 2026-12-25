@@ -25,6 +25,16 @@ import { useSessionStore } from "@/stores/session-store";
 const OPENVIKING_SERVER_NAME = "openviking";
 const OPENVIKING_MCP_URL = "http://127.0.0.1:1933/mcp";
 
+function credentialProviderIdAfterSave(
+  requestedId: string,
+  saved: AppConfig,
+): string {
+  if (requestedId in saved.providers.entries) {
+    return requestedId;
+  }
+  return saved.providers.default || requestedId;
+}
+
 export type ProviderSaveInput = {
   providerId: string;
   format: "openai_compatible" | "anthropic";
@@ -559,7 +569,15 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
 
       const trimmedKey = input.apiKey?.trim();
       if (trimmedKey) {
-        const info = await putCredential(baseUrl, input.providerId, trimmedKey);
+        const credentialProviderId = credentialProviderIdAfterSave(
+          input.providerId,
+          saved,
+        );
+        const info = await putCredential(
+          baseUrl,
+          credentialProviderId,
+          trimmedKey,
+        );
         credentials = { ...credentials, [info.ref]: info };
       } else {
         try {

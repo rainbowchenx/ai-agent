@@ -13,8 +13,22 @@ import { piTestPaths } from "../pi/test-runtime.js";
 
 describe("Pi auth credentials HTTP", () => {
   let dir = "";
+  const envSnapshot = {
+    OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+  };
 
   afterEach(async () => {
+    if (envSnapshot.OPENAI_API_KEY === undefined) {
+      delete process.env.OPENAI_API_KEY;
+    } else {
+      process.env.OPENAI_API_KEY = envSnapshot.OPENAI_API_KEY;
+    }
+    if (envSnapshot.ANTHROPIC_API_KEY === undefined) {
+      delete process.env.ANTHROPIC_API_KEY;
+    } else {
+      process.env.ANTHROPIC_API_KEY = envSnapshot.ANTHROPIC_API_KEY;
+    }
     if (dir) {
       await rm(dir, { recursive: true, force: true });
       dir = "";
@@ -164,6 +178,132 @@ describe("Pi auth credentials HTTP", () => {
         baseUrl: "http://127.0.0.1:11434/v1",
         models: ["local-model"],
       });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("PUT /config remap of custom official OpenAI URL then PUT /credentials/custom stores the key under openai", async () => {
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+
+    const { app, paths } = await freshApp();
+    const secret = "sk-remapped-custom-openai-key";
+    try {
+      const next = defaultAppConfig();
+      next.providers.default = "custom";
+      next.providers.entries = {
+        custom: {
+          type: "openai_compatible",
+          baseUrl: "https://api.openai.com/v1",
+          apiKeyEnv: "OPENAI_API_KEY",
+          models: ["gpt-4.1"],
+        },
+      };
+      next.agents.default.model = "custom/gpt-4.1";
+
+      const putConfig = await app.inject({
+        method: "PUT",
+        url: "/config",
+        payload: next,
+      });
+      expect(putConfig.statusCode).toBe(200);
+      expect(
+        putConfig.json<GetConfigResponse>().providers.default,
+      ).toBe("openai");
+      expect(
+        putConfig.json<GetConfigResponse>().providers.entries.openai,
+      ).toBeDefined();
+      expect(
+        putConfig.json<GetConfigResponse>().providers.entries.custom,
+      ).toBeUndefined();
+
+      const putCredential = await app.inject({
+        method: "PUT",
+        url: "/credentials/custom",
+        payload: { value: secret },
+      });
+      expect(putCredential.statusCode).toBe(200);
+      expect(JSON.stringify(putCredential.json())).not.toContain(secret);
+
+      const gotOpenai = await app.inject({
+        method: "GET",
+        url: "/credentials/openai",
+      });
+      expect(gotOpenai.statusCode).toBe(200);
+      const openaiInfo = gotOpenai.json<CredentialInfo & { set?: boolean }>();
+      expect(openaiInfo.ref).toBe("openai");
+      expect(
+        openaiInfo.set === true || openaiInfo.configured === true,
+      ).toBe(true);
+      expect(JSON.stringify(gotOpenai.json())).not.toContain(secret);
+
+      const authRaw = await readFile(paths.piAuthPath, "utf8");
+      const authJson = JSON.parse(authRaw) as Record<
+        string,
+        { type?: string; key?: string }
+      >;
+      expect(authJson.openai).toEqual({ type: "api_key", key: secret });
+      expect(authJson.custom).toBeUndefined();
+
+      const listed = await app.inject({ method: "GET", url: "/credentials" });
+      expect(JSON.stringify(listed.json())).not.toContain(secret);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("PUT /credentials/custom keeps a non-default OpenAI-compatible provider id", async () => {
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+
+    const { app, paths } = await freshApp();
+    const secret = "sk-custom-local-key";
+    try {
+      const next = defaultAppConfig();
+      next.providers.default = "custom";
+      next.providers.entries = {
+        custom: {
+          type: "openai_compatible",
+          baseUrl: "http://127.0.0.1:11434/v1",
+          apiKeyEnv: "OPENAI_API_KEY",
+          models: ["local-model"],
+        },
+      };
+      next.agents.default.model = "custom/local-model";
+
+      const putConfig = await app.inject({
+        method: "PUT",
+        url: "/config",
+        payload: next,
+      });
+      expect(putConfig.statusCode).toBe(200);
+      expect(
+        putConfig.json<GetConfigResponse>().providers.entries.custom?.baseUrl,
+      ).toBe("http://127.0.0.1:11434/v1");
+
+      const putCredential = await app.inject({
+        method: "PUT",
+        url: "/credentials/custom",
+        payload: { value: secret },
+      });
+      expect(putCredential.statusCode).toBe(200);
+      expect(putCredential.json<CredentialInfo>().ref).toBe("custom");
+      expect(JSON.stringify(putCredential.json())).not.toContain(secret);
+
+      const gotCustom = await app.inject({
+        method: "GET",
+        url: "/credentials/custom",
+      });
+      expect(gotCustom.json<CredentialInfo>().configured).toBe(true);
+
+      const authRaw = await readFile(paths.piAuthPath, "utf8");
+      const authJson = JSON.parse(authRaw) as Record<
+        string,
+        { type?: string; key?: string }
+      >;
+      expect(authJson.custom).toEqual({ type: "api_key", key: secret });
+      expect(authJson.openai).toBeUndefined();
     } finally {
       await app.close();
     }

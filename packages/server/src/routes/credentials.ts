@@ -7,6 +7,7 @@ import {
   type ListCredentialsResponse,
 } from "@agent2026/shared";
 import type { CredentialStore } from "../credentials/store.js";
+import { mapLegacyProviderId } from "../pi/import-legacy-providers.js";
 
 export type CredentialRouteDeps = {
   store: CredentialStore;
@@ -23,6 +24,22 @@ const ENV_FALLBACK: Record<string, string> = {
 
 function isPiProviderRef(ref: string, config: AppConfig): boolean {
   return BUILTIN_PROVIDER_IDS.has(ref) || ref in config.providers.entries;
+}
+
+/** Keep conversation keys on the same remapped id as yaml / models.json. */
+function resolvePiCredentialProviderId(ref: string, config: AppConfig): string {
+  const entry = config.providers.entries[ref];
+  if (entry) {
+    return mapLegacyProviderId(ref, entry);
+  }
+  if (ref !== "custom") {
+    return ref;
+  }
+  const openai = config.providers.entries.openai;
+  if (openai && mapLegacyProviderId("custom", openai) === "openai") {
+    return "openai";
+  }
+  return ref;
 }
 
 function yamlRefsFromConfig(config: AppConfig): string[] {
@@ -122,16 +139,23 @@ export function registerCredentialRoutes(
       }
 
       if (isPiProviderRef(ref, deps.getConfig())) {
+        const providerId = resolvePiCredentialProviderId(ref, deps.getConfig());
         const value = parsed.data.value;
         if (value.length === 0) {
-          await deps.piCredentials.delete(ref);
+          await deps.piCredentials.delete(providerId);
+          if (providerId !== ref) {
+            await deps.piCredentials.delete(ref);
+          }
         } else {
-          await deps.piCredentials.modify(ref, async () => ({
+          await deps.piCredentials.modify(providerId, async () => ({
             type: "api_key",
             key: value,
           }));
+          if (providerId !== ref) {
+            await deps.piCredentials.delete(ref);
+          }
         }
-        return describePiProvider(deps.piCredentials, ref);
+        return describePiProvider(deps.piCredentials, providerId);
       }
 
       const current = deps.store.describe(ref);
