@@ -7,6 +7,7 @@ import { defaultAppConfig, type AppConfig, type OpenVikingStatusView } from "@ag
 import type { McpSupervisor } from "../mcp/supervisor.js";
 import type { OpenVikingSupervisor } from "../openviking/supervisor.js";
 import { createApp } from "../app.js";
+import { piTestPaths } from "../pi/test-runtime.js";
 import { registerOpenVikingRoutes } from "./openviking.js";
 
 const stoppedStatus: OpenVikingStatusView = {
@@ -109,6 +110,7 @@ describe("OpenViking app wiring", () => {
       configPath: join(dir, "config.yaml"),
       credentialsPath: join(dir, "credentials.yaml"),
       dbPath: join(dir, "data.sqlite"),
+      ...piTestPaths(dir),
       openViking,
       mcp,
     });
@@ -140,6 +142,7 @@ describe("OpenViking app wiring", () => {
       configPath: join(dir, "config.yaml"),
       credentialsPath: join(dir, "credentials.yaml"),
       dbPath: join(dir, "data.sqlite"),
+      ...piTestPaths(dir),
       openViking,
       mcp,
       skipOpenVikingReconcile: true,
@@ -176,6 +179,7 @@ describe("OpenViking app wiring", () => {
       configPath: join(dir, "config.yaml"),
       credentialsPath: join(dir, "credentials.yaml"),
       dbPath: join(dir, "data.sqlite"),
+      ...piTestPaths(dir),
       mcp,
       skipOpenVikingReconcile: true,
       skipMcpReconcile: true,
@@ -238,6 +242,7 @@ describe("OpenViking app wiring", () => {
       configPath: join(dir, "config.yaml"),
       credentialsPath: join(dir, "credentials.yaml"),
       dbPath: join(dir, "data.sqlite"),
+      ...piTestPaths(dir),
       mcp,
       skipOpenVikingReconcile: true,
       skipMcpReconcile: true,
@@ -326,6 +331,7 @@ describe("OpenViking app wiring", () => {
       configPath: join(dir, "config.yaml"),
       credentialsPath: join(dir, "credentials.yaml"),
       dbPath: join(dir, "data.sqlite"),
+      ...piTestPaths(dir),
       openViking,
       mcp,
       skipOpenVikingReconcile: true,

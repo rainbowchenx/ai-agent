@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ModelPort } from "@agent2026/core";
+import { contentText, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type {
   CreateSessionResponse,
   RunEvent,
@@ -10,6 +10,7 @@ import type {
 } from "@agent2026/shared";
 import { createApp } from "../app.js";
 import type { MemoryRecaller } from "../memory/recaller.js";
+import { createFauxAppModels, piTestPaths } from "../pi/test-runtime.js";
 
 async function collectUntilEnd(
   ws: { on: (event: string, listener: (data: Buffer) => void) => void },
@@ -52,17 +53,7 @@ describe("run injects recall block into model system context", () => {
   });
 
   it("passes system prompt containing recall block to model", async () => {
-    const seen: Array<{ role: string; content: string }> = [];
-    const model: ModelPort = {
-      id: "mock",
-      async *stream(req) {
-        for (const m of req.messages) {
-          seen.push({ role: m.role, content: m.content });
-        }
-        yield { type: "text_delta" as const, text: "ok" };
-      },
-    };
-
+    const seen: string[] = [];
     const resolveForRun = vi.fn(async () => "## 相关长期记忆（自动召回）\n1. 用 pnpm");
     const memoryRecaller: MemoryRecaller = {
       resolveForRun,
@@ -78,11 +69,23 @@ describe("run injects recall block into model system context", () => {
     };
 
     dir = await mkdtemp(join(tmpdir(), "agent2026-runs-recall-"));
+    const runtime = createFauxAppModels();
+    runtime.faux.setResponses([
+      async (context) => {
+        const system = context.messages.find((m) => m.role === "system");
+        if (system && system.role === "system") {
+          seen.push(contentText(system.content));
+        }
+        return fauxAssistantMessage("ok");
+      },
+    ]);
+
     app = await createApp({
       configPath: join(dir, "config.yaml"),
       credentialsPath: join(dir, "credentials.yaml"),
       dbPath: join(dir, "data.sqlite"),
-      model,
+      piModels: runtime.models,
+      ...piTestPaths(dir),
       memoryRecaller,
       skipMcpReconcile: true,
       skipOpenVikingReconcile: true,
@@ -106,9 +109,9 @@ describe("run injects recall block into model system context", () => {
     ws.terminate();
 
     expect(resolveForRun).toHaveBeenCalledOnce();
-    const system = seen.find((m) => m.role === "system");
-    expect(system?.content).toMatch(/相关长期记忆/);
-    expect(system?.content).toMatch(/pnpm/);
+    const system = seen[0] ?? "";
+    expect(system).toMatch(/相关长期记忆/);
+    expect(system).toMatch(/pnpm/);
 
     const stored = await app.inject({
       method: "GET",

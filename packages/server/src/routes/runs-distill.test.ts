@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ModelPort } from "@agent2026/core";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type {
   CreateSessionResponse,
   DistillStatusView,
@@ -11,6 +11,7 @@ import type {
   WsClientMessage,
 } from "@agent2026/shared";
 import { createApp } from "../app.js";
+import { createFauxAppModels, piTestPaths } from "../pi/test-runtime.js";
 import type {
   DistillJob,
   MemoryConsolidator,
@@ -93,15 +94,19 @@ describe("run completed enqueues memory distill", () => {
   });
 
   async function appWith(
-    model: ModelPort,
+    setup: (runtime: ReturnType<typeof createFauxAppModels>) => void,
     memory: MemoryConsolidator,
   ) {
     dir = await mkdtemp(join(tmpdir(), "agent2026-runs-distill-"));
+    const runtime = createFauxAppModels();
+    setup(runtime);
     app = await createApp({
       configPath: join(dir, "config.yaml"),
+      credentialsPath: join(dir, "credentials.yaml"),
       dbPath: join(dir, "data.sqlite"),
       workspaceRoot: dir,
-      model,
+      piModels: runtime.models,
+      ...piTestPaths(dir),
       memory,
       skipMcpReconcile: true,
       skipOpenVikingReconcile: true,
@@ -112,13 +117,9 @@ describe("run completed enqueues memory distill", () => {
 
   it("enqueues once after completed run with new messages", async () => {
     const memory = mockMemory();
-    const model: ModelPort = {
-      id: "mock",
-      async *stream() {
-        yield { type: "text_delta", text: "hello" };
-      },
-    };
-    const app = await appWith(model, memory);
+    const app = await appWith(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("hello")]);
+    }, memory);
 
     const created = await app.inject({
       method: "POST",
@@ -162,15 +163,14 @@ describe("run completed enqueues memory distill", () => {
 
   it("does not enqueue after stop", async () => {
     const memory = mockMemory();
-    const model: ModelPort = {
-      id: "mock-slow",
-      async *stream({ signal }) {
-        yield { type: "text_delta", text: "tick" };
-        await abortableDelay(10_000, signal);
-        yield { type: "text_delta", text: "should-not-appear" };
-      },
-    };
-    const app = await appWith(model, memory);
+    const app = await appWith(({ faux }) => {
+      faux.setResponses([
+        async (_context, options) => {
+          await abortableDelay(10_000, options?.signal);
+          return fauxAssistantMessage("should-not-appear");
+        },
+      ]);
+    }, memory);
 
     const created = await app.inject({
       method: "POST",
@@ -234,13 +234,11 @@ describe("run completed enqueues memory distill", () => {
 
   it("does not enqueue after model error", async () => {
     const memory = mockMemory();
-    const model: ModelPort = {
-      id: "mock-error",
-      async *stream() {
-        throw new Error("boom");
-      },
-    };
-    const app = await appWith(model, memory);
+    const app = await appWith(({ faux }) => {
+      faux.setResponses([
+        fauxAssistantMessage("", { stopReason: "error", errorMessage: "boom" }),
+      ]);
+    }, memory);
 
     const created = await app.inject({
       method: "POST",
@@ -280,13 +278,9 @@ describe("run completed enqueues memory distill", () => {
     const memory = mockMemory({
       getLastResult: () => status,
     });
-    const model: ModelPort = {
-      id: "mock",
-      async *stream() {
-        yield { type: "text_delta", text: "x" };
-      },
-    };
-    const app = await appWith(model, memory);
+    const app = await appWith(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("x")]);
+    }, memory);
 
     const res = await app.inject({
       method: "GET",

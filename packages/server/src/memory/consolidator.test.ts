@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ModelPort, ModelStreamEvent, ToolPort } from "@agent2026/core";
+import type { ToolPort } from "@agent2026/core";
 import { defaultAppConfig, type AppConfig } from "@agent2026/shared";
 import {
   createMemoryConsolidator,
+  type DistillCompleteText,
   type DistillJob,
   type MemoryConsolidatorDeps,
 } from "./consolidator.js";
@@ -34,40 +35,24 @@ function configWith(ov?: AppConfig["openviking"]): AppConfig {
   return cfg;
 }
 
-function textModel(chunks: string[]): ModelPort {
-  return {
-    id: "mock-distill",
-    async *stream(): AsyncIterable<ModelStreamEvent> {
-      for (const text of chunks) {
-        yield { type: "text_delta", text };
-      }
-    },
+function textComplete(chunks: string[]): DistillCompleteText {
+  return async () => chunks.join("");
+}
+
+function jsonComplete(payload: unknown): DistillCompleteText {
+  return textComplete([JSON.stringify(payload)]);
+}
+
+function hangComplete(gate: Promise<void>): DistillCompleteText {
+  return async () => {
+    await gate;
+    return JSON.stringify({ items: [VALID_ITEM] });
   };
 }
 
-function jsonModel(payload: unknown): ModelPort {
-  return textModel([JSON.stringify(payload)]);
-}
-
-function hangModel(gate: Promise<void>): ModelPort {
-  return {
-    id: "mock-hang",
-    async *stream(): AsyncIterable<ModelStreamEvent> {
-      await gate;
-      yield {
-        type: "text_delta",
-        text: JSON.stringify({ items: [VALID_ITEM] }),
-      };
-    },
-  };
-}
-
-function throwModel(err: Error): ModelPort {
-  return {
-    id: "mock-throw",
-    async *stream(): AsyncIterable<ModelStreamEvent> {
-      throw err;
-    },
+function throwComplete(err: Error): DistillCompleteText {
+  return async () => {
+    throw err;
   };
 }
 
@@ -87,7 +72,7 @@ function makeDeps(
     config: AppConfig;
     ovStatus: { status: string; enabled: boolean };
     port: ToolPort | undefined;
-    model: ModelPort;
+    completeText: DistillCompleteText;
   }> = {},
 ): MemoryConsolidatorDeps & {
   modelCalls: number;
@@ -106,13 +91,10 @@ function makeDeps(
 
   let modelCalls = 0;
   const inner =
-    overrides.model ?? jsonModel({ items: [VALID_ITEM] });
-  const model: ModelPort = {
-    id: inner.id,
-    async *stream(input) {
-      modelCalls += 1;
-      yield* inner.stream(input);
-    },
+    overrides.completeText ?? jsonComplete({ items: [VALID_ITEM] });
+  const completeText: DistillCompleteText = async (input) => {
+    modelCalls += 1;
+    return inner(input);
   };
 
   const deps: MemoryConsolidatorDeps & {
@@ -123,7 +105,7 @@ function makeDeps(
     getOpenVikingStatus: () =>
       overrides.ovStatus ?? { status: "ready", enabled: true },
     getOpenVikingPort: () => port,
-    getModel: () => model,
+    completeText,
     modelCalls: 0,
     portExecute,
   };
@@ -199,7 +181,7 @@ describe("createMemoryConsolidator", () => {
 
   it("writes one valid item and sets lastStatus ok", async () => {
     const deps = makeDeps({
-      model: jsonModel({ items: [VALID_ITEM] }),
+      completeText: jsonComplete({ items: [VALID_ITEM] }),
     });
     const c = createMemoryConsolidator(deps);
     c.enqueue(baseJob());
@@ -214,7 +196,7 @@ describe("createMemoryConsolidator", () => {
 
   it("sets error on bad JSON and does not write", async () => {
     const deps = makeDeps({
-      model: textModel(["not-json{{{"]),
+      completeText: textComplete(["not-json{{{"]),
     });
     const c = createMemoryConsolidator(deps);
     c.enqueue(baseJob());
@@ -225,7 +207,7 @@ describe("createMemoryConsolidator", () => {
 
   it("returns ok with written 0 when confidence is too low", async () => {
     const deps = makeDeps({
-      model: jsonModel({
+      completeText: jsonComplete({
         items: [{ ...VALID_ITEM, confidence: 0.2 }],
       }),
     });
@@ -244,7 +226,7 @@ describe("createMemoryConsolidator", () => {
     const hang = new Promise<void>((r) => {
       resolveHang = r;
     });
-    const deps = makeDeps({ model: hangModel(hang) });
+    const deps = makeDeps({ completeText: hangComplete(hang) });
     const c = createMemoryConsolidator(deps);
 
     let returned = false;
@@ -265,7 +247,7 @@ describe("createMemoryConsolidator", () => {
     const hang = new Promise<void>((r) => {
       resolveHang = r;
     });
-    const deps = makeDeps({ model: hangModel(hang) });
+    const deps = makeDeps({ completeText: hangComplete(hang) });
     const c = createMemoryConsolidator(deps);
 
     for (let i = 0; i < DISTILL_QUEUE_MAX; i++) {
@@ -284,7 +266,7 @@ describe("createMemoryConsolidator", () => {
 
   it("model throw sets error without bubbling to enqueue caller", async () => {
     const deps = makeDeps({
-      model: throwModel(new Error("boom")),
+      completeText: throwComplete(new Error("boom")),
     });
     const c = createMemoryConsolidator(deps);
     expect(() => c.enqueue(baseJob())).not.toThrow();

@@ -10,6 +10,12 @@ export type PiSessionRecord = {
   updatedAt: Date;
 };
 
+export type PiStoredMessageRow = {
+  id: string;
+  createdAt: string;
+  message: AgentMessage;
+};
+
 type SessionLine = {
   type: "session";
   id: string;
@@ -144,9 +150,18 @@ export class JsonlPiSessionStore {
   }
 
   async getMessages(id: string): Promise<AgentMessage[]> {
+    const rows = await this.getMessageRows(id);
+    return rows.map((row) => row.message);
+  }
+
+  async getMessageRows(id: string): Promise<PiStoredMessageRow[]> {
     const path = sessionFilePath(this.rootDir, id);
     const { messages } = await readSessionFile(path);
-    return messages.map((line) => line.message);
+    return messages.map((line) => ({
+      id: line.id,
+      createdAt: line.createdAt,
+      message: line.message,
+    }));
   }
 
   async replaceMessages(

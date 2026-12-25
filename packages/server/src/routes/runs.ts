@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
-import type { AgentMessage, ModelPort, RunnerEvent } from "@agent2026/core";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { Models } from "@earendil-works/pi-ai";
 import type {
   AppConfig,
   RunEvent,
@@ -11,23 +12,21 @@ import type { MemoryConsolidator } from "../memory/consolidator.js";
 import type { MemoryRecaller } from "../memory/recaller.js";
 import type { PermissionBroker } from "../permissions/permission-broker.js";
 import type { McpSupervisor } from "../mcp/supervisor.js";
-import type {
-  SqliteSessionStore,
-} from "../store/sqlite-session-store.js";
+import type { JsonlPiSessionStore } from "../pi/jsonl-session-store.js";
+import { projectPiMessageForDistill } from "../pi/project-message.js";
+import { runPiSession } from "../pi/run-session.js";
 import type { SqliteTracePort } from "../store/sqlite-trace-port.js";
 import { createRunTraceRecorder } from "../trace/run-trace-recorder.js";
-import { toRunEvent } from "../ws/map-run-event.js";
 import type { RunHub } from "../ws/run-hub.js";
 
 export type RunRouteDeps = {
   getConfig: () => AppConfig;
-  sessionStore: SqliteSessionStore;
+  sessionStore: JsonlPiSessionStore;
   tracePort: SqliteTracePort;
   hub: RunHub;
   permissionBroker: PermissionBroker;
-  model?: ModelPort;
+  models: Models;
   workspaceRoot: string;
-  resolveCredential?: (ref: string) => string | undefined;
   mcp?: McpSupervisor;
   memory?: MemoryConsolidator;
   memoryRecaller?: MemoryRecaller;
@@ -115,6 +114,18 @@ async function handleClientMessage(
   await startRun(socket, parsed, deps, socketRuns);
 }
 
+function newlyProducedMessages(
+  prior: AgentMessage[],
+  resultMessages: AgentMessage[],
+): AgentMessage[] {
+  const produced = resultMessages.slice(prior.length);
+  const withoutPromptUser =
+    produced[0]?.role === "user" ? produced.slice(1) : produced;
+  return withoutPromptUser.filter(
+    (message) => message.role === "assistant" || message.role === "toolResult",
+  );
+}
+
 async function startRun(
   socket: WsSocket,
   request: Extract<WsClientMessage, { type: "run" }>,
@@ -143,19 +154,22 @@ async function startRun(
     const controller = deps.hub.create(runId);
     socketRuns.add(runId);
 
-    const userMessage: Extract<AgentMessage, { role: "user" }> = {
-      role: "user",
-      content: request.content,
-    };
     const prior = await deps.sessionStore.getMessages(request.sessionId);
-    await deps.sessionStore.appendMessage(request.sessionId, userMessage);
+    await deps.sessionStore.appendMessages(request.sessionId, [
+      {
+        role: "user",
+        content: request.content,
+        timestamp: Date.now(),
+      },
+    ]);
 
     const runtime = assembleRuntime({
       config: deps.getConfig(),
       workspaceRoot: deps.workspaceRoot,
-      model: deps.model,
-      resolveCredential: deps.resolveCredential,
+      models: deps.models,
       mcp: deps.mcp,
+      sessionId: request.sessionId,
+      runId,
     });
 
     let recallBlock = "";
@@ -178,72 +192,57 @@ async function startRun(
       .filter((part) => typeof part === "string" && part.trim().length > 0)
       .join("\n\n");
 
-    const history: AgentMessage[] = systemContent
-      ? [{ role: "system", content: systemContent }, ...prior]
-      : prior;
-
     const sessionId = request.sessionId;
-    let pendingEnd: Extract<RunnerEvent, { type: "run_end" }> | undefined;
-    const result = await runtime.runner.run({
-      messages: history,
-      userMessage,
-      model: runtime.model,
+    let pendingEnd: Extract<RunEvent, { type: "run_end" }> | undefined;
+    const result = await runPiSession({
+      models: runtime.models,
+      modelRef: runtime.modelRef,
+      systemPrompt: systemContent,
+      messages: prior,
+      userText: request.content,
       tools: runtime.tools,
       permissions: runtime.permissions,
-      isPreAllowed: (toolName) =>
-        deps.permissionBroker.isSessionAllowed(sessionId, toolName),
-      onPermissionRequest: (req) =>
-        deps.permissionBroker.wait(
-          {
-            requestId: req.requestId,
-            sessionId,
-            toolName: req.toolName,
-            runId,
-          },
-          controller.signal,
-        ),
-      onEvent: (event: RunnerEvent) => {
+      broker: deps.permissionBroker,
+      sessionId,
+      runId,
+      traceId,
+      maxTurns: runtime.maxTurns,
+      maxToolCalls: runtime.maxToolCalls,
+      signal: controller.signal,
+      onEvent: (event: RunEvent) => {
         if (event.type === "run_end") {
           pendingEnd = event;
           return;
         }
         recorder.onEvent(event);
-        send(socket, toRunEvent(event));
+        send(socket, event);
       },
-      signal: controller.signal,
-      sessionId,
-      runId,
-      traceId,
     });
 
-    const skip = (systemContent ? 1 : 0) + prior.length + 1;
-    await deps.sessionStore.appendMessagesBatch(
-      request.sessionId,
-      result.messages.slice(skip),
-    );
+    const newMessages = newlyProducedMessages(prior, result.messages);
+    await deps.sessionStore.appendMessages(request.sessionId, newMessages);
 
     if (pendingEnd) {
       recorder.onEvent(pendingEnd);
       await recorder.flush();
-      send(socket, toRunEvent(pendingEnd));
+      send(socket, pendingEnd);
     } else {
       await recorder.flush();
     }
 
     if (pendingEnd?.reason === "completed" && deps.memory) {
       try {
-        const newMessages = result.messages.slice(skip);
+        const distillMessages = [
+          { role: "user", content: request.content },
+          ...newMessages
+            .map(projectPiMessageForDistill)
+            .filter((m): m is NonNullable<typeof m> => m !== undefined),
+        ];
         deps.memory.enqueue({
           runId,
           sessionId: request.sessionId,
           traceId,
-          messages: [
-            { role: "user", content: userMessage.content },
-            ...newMessages.map((m) => ({
-              role: m.role,
-              content: m.content,
-            })),
-          ],
+          messages: distillMessages,
         });
       } catch (err) {
         console.warn(

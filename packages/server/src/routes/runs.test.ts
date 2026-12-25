@@ -2,7 +2,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ModelPort } from "@agent2026/core";
+import {
+  fauxAssistantMessage,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
 import type {
   AppConfig,
   CreateSessionResponse,
@@ -14,6 +17,7 @@ import type {
   WsClientMessage,
 } from "@agent2026/shared";
 import { createApp } from "../app.js";
+import { createFauxAppModels, piTestPaths } from "../pi/test-runtime.js";
 
 function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -74,13 +78,19 @@ describe("WebSocket run + stop", () => {
     }
   });
 
-  async function appWithModel(model: ModelPort) {
+  async function appWithFaux(
+    setup: (runtime: ReturnType<typeof createFauxAppModels>) => void,
+  ) {
     dir = await mkdtemp(join(tmpdir(), "agent2026-runs-"));
+    const runtime = createFauxAppModels();
+    setup(runtime);
     app = await createApp({
       configPath: join(dir, "config.yaml"),
+      credentialsPath: join(dir, "credentials.yaml"),
       dbPath: join(dir, "data.sqlite"),
       workspaceRoot: dir,
-      model,
+      piModels: runtime.models,
+      ...piTestPaths(dir),
       skipMcpReconcile: true,
       skipOpenVikingReconcile: true,
     });
@@ -89,14 +99,9 @@ describe("WebSocket run + stop", () => {
   }
 
   it("streams mock model deltas over /ws and persists user + assistant", async () => {
-    const model: ModelPort = {
-      id: "mock",
-      async *stream() {
-        yield { type: "text_delta", text: "hel" };
-        yield { type: "text_delta", text: "lo" };
-      },
-    };
-    const app = await appWithModel(model);
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("hello")]);
+    });
 
     const created = await app.inject({
       method: "POST",
@@ -126,10 +131,11 @@ describe("WebSocket run + stop", () => {
     expect(events[0]?.type === "run_start" && events[0].traceId).toEqual(
       expect.any(String),
     );
-    expect(events.filter((e) => e.type === "message_delta")).toEqual([
-      { type: "message_delta", runId: events[0] && "runId" in events[0] ? events[0].runId : "", delta: "hel" },
-      { type: "message_delta", runId: events[0] && "runId" in events[0] ? events[0].runId : "", delta: "lo" },
-    ]);
+    const deltas = events.filter((e) => e.type === "message_delta");
+    expect(deltas.length).toBeGreaterThan(0);
+    expect(deltas.map((e) => (e.type === "message_delta" ? e.delta : "")).join("")).toBe(
+      "hello",
+    );
     expect(events.at(-1)).toMatchObject({ type: "run_end", reason: "completed" });
 
     const session = await app.inject({ method: "GET", url: `/sessions/${sessionId}` });
@@ -141,15 +147,14 @@ describe("WebSocket run + stop", () => {
   });
 
   it("POST /runs/:runId/stop aborts the in-flight mock stream", async () => {
-    const model: ModelPort = {
-      id: "mock-slow",
-      async *stream({ signal }) {
-        yield { type: "text_delta", text: "tick" };
-        await abortableDelay(10_000, signal);
-        yield { type: "text_delta", text: "should-not-appear" };
-      },
-    };
-    const app = await appWithModel(model);
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        async (_context, options) => {
+          await abortableDelay(10_000, options?.signal);
+          return fauxAssistantMessage("should-not-appear");
+        },
+      ]);
+    });
 
     const created = await app.inject({
       method: "POST",
@@ -204,9 +209,6 @@ describe("WebSocket run + stop", () => {
     await ended;
     ws.terminate();
 
-    expect(events.some((e) => e.type === "message_delta" && e.delta === "tick")).toBe(
-      true,
-    );
     expect(
       events.some((e) => e.type === "message_delta" && e.delta === "should-not-appear"),
     ).toBe(false);
@@ -218,24 +220,15 @@ describe("WebSocket run + stop", () => {
   });
 
   it("after run_end, GET session shows paired assistant(toolCalls)+tool", async () => {
-    let turn = 0;
-    const model: ModelPort = {
-      id: "mock-tools",
-      async *stream() {
-        turn += 1;
-        if (turn === 1) {
-          yield {
-            type: "tool_call",
-            id: "call_read_1",
-            name: "read_file",
-            arguments: { path: "note.txt" },
-          };
-          return;
-        }
-        yield { type: "text_delta", text: "done reading" };
-      },
-    };
-    const app = await appWithModel(model);
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        fauxAssistantMessage(
+          [fauxToolCall("read_file", { path: "note.txt" }, { id: "call_read_1" })],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("done reading"),
+      ]);
+    });
     await writeFile(join(dir, "note.txt"), "file-body", "utf8");
 
     const created = await app.inject({
@@ -299,13 +292,9 @@ describe("WebSocket run + stop", () => {
   });
 
   it("GET /runs/nope/trace returns 404 for unknown runId", async () => {
-    const model: ModelPort = {
-      id: "mock",
-      async *stream() {
-        yield { type: "text_delta", text: "x" };
-      },
-    };
-    const app = await appWithModel(model);
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("x")]);
+    });
     const trace = await app.inject({
       method: "GET",
       url: "/runs/nope/trace",
@@ -314,13 +303,9 @@ describe("WebSocket run + stop", () => {
   });
 
   it("GET /sessions/:sessionId/runs returns 404 for missing session", async () => {
-    const model: ModelPort = {
-      id: "mock",
-      async *stream() {
-        yield { type: "text_delta", text: "x" };
-      },
-    };
-    const app = await appWithModel(model);
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("x")]);
+    });
     const runs = await app.inject({
       method: "GET",
       url: "/sessions/missing-session/runs",
@@ -329,24 +314,15 @@ describe("WebSocket run + stop", () => {
   });
 
   it("ask_all allow once: permission_response runs tool then completes", async () => {
-    let turn = 0;
-    const model: ModelPort = {
-      id: "mock-ask-once",
-      async *stream() {
-        turn += 1;
-        if (turn === 1) {
-          yield {
-            type: "tool_call",
-            id: "call_read_once",
-            name: "read_file",
-            arguments: { path: "note.txt" },
-          };
-          return;
-        }
-        yield { type: "text_delta", text: "allowed once" };
-      },
-    };
-    const app = await appWithModel(model);
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        fauxAssistantMessage(
+          [fauxToolCall("read_file", { path: "note.txt" }, { id: "call_read_once" })],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("allowed once"),
+      ]);
+    });
     await writeFile(join(dir, "note.txt"), "file-body", "utf8");
     await setAskAll(app);
 
@@ -390,24 +366,20 @@ describe("WebSocket run + stop", () => {
   });
 
   it("ask_all session scope: second run skips permission_request", async () => {
-    let turn = 0;
-    const model: ModelPort = {
-      id: "mock-ask-session",
-      async *stream() {
-        turn += 1;
-        if (turn % 2 === 1) {
-          yield {
-            type: "tool_call",
-            id: `call_read_${turn}`,
-            name: "read_file",
-            arguments: { path: "note.txt" },
-          };
-          return;
-        }
-        yield { type: "text_delta", text: `done-${turn}` };
-      },
-    };
-    const app = await appWithModel(model);
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        fauxAssistantMessage(
+          [fauxToolCall("read_file", { path: "note.txt" }, { id: "call_read_1" })],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("done-1"),
+        fauxAssistantMessage(
+          [fauxToolCall("read_file", { path: "note.txt" }, { id: "call_read_2" })],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("done-2"),
+      ]);
+    });
     await writeFile(join(dir, "note.txt"), "file-body", "utf8");
     await setAskAll(app);
 
@@ -484,24 +456,15 @@ describe("WebSocket run + stop", () => {
   });
 
   it("ask_all deny: Permission denied tool result, run still completes", async () => {
-    let turn = 0;
-    const model: ModelPort = {
-      id: "mock-ask-deny",
-      async *stream() {
-        turn += 1;
-        if (turn === 1) {
-          yield {
-            type: "tool_call",
-            id: "call_read_deny",
-            name: "read_file",
-            arguments: { path: "note.txt" },
-          };
-          return;
-        }
-        yield { type: "text_delta", text: "denied then continued" };
-      },
-    };
-    const app = await appWithModel(model);
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        fauxAssistantMessage(
+          [fauxToolCall("read_file", { path: "note.txt" }, { id: "call_read_deny" })],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("denied then continued"),
+      ]);
+    });
     await writeFile(join(dir, "note.txt"), "file-body", "utf8");
     await setAskAll(app);
 
@@ -550,18 +513,20 @@ describe("WebSocket run + stop", () => {
   });
 
   it("ask_all stop while waiting: stopped without successful tool execution", async () => {
-    const model: ModelPort = {
-      id: "mock-ask-stop",
-      async *stream() {
-        yield {
-          type: "tool_call",
-          id: "call_read_stop_perm",
-          name: "read_file",
-          arguments: { path: "note.txt" },
-        };
-      },
-    };
-    const app = await appWithModel(model);
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        fauxAssistantMessage(
+          [
+            fauxToolCall(
+              "read_file",
+              { path: "note.txt" },
+              { id: "call_read_stop_perm" },
+            ),
+          ],
+          { stopReason: "toolUse" },
+        ),
+      ]);
+    });
     await writeFile(join(dir, "note.txt"), "file-body", "utf8");
     await setAskAll(app);
 
@@ -633,19 +598,18 @@ describe("WebSocket run + stop", () => {
   });
 
   it("after stop-during-tools, GET session has no unpaired toolCalls", async () => {
-    const model: ModelPort = {
-      id: "mock-stop-tools",
-      async *stream({ signal }) {
-        yield {
-          type: "tool_call",
-          id: "call_read_stop",
-          name: "read_file",
-          arguments: { path: "note.txt" },
-        };
-        await abortableDelay(10_000, signal);
-      },
-    };
-    const app = await appWithModel(model);
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        fauxAssistantMessage(
+          [fauxToolCall("read_file", { path: "note.txt" }, { id: "call_read_stop" })],
+          { stopReason: "toolUse" },
+        ),
+        async (_context, options) => {
+          await abortableDelay(10_000, options?.signal);
+          return fauxAssistantMessage("late");
+        },
+      ]);
+    });
     await writeFile(join(dir, "note.txt"), "file-body", "utf8");
 
     const created = await app.inject({
@@ -691,6 +655,7 @@ describe("WebSocket run + stop", () => {
     );
 
     const runId = await started;
+    await viWaitForToolEnd(events);
     const stopped = await app.inject({
       method: "POST",
       url: `/runs/${runId}/stop`,
@@ -715,24 +680,21 @@ describe("WebSocket run + stop", () => {
   });
 
   it("ask_all: WS disconnect while waiting cancels without tool execution", async () => {
-    let turn = 0;
-    const model: ModelPort = {
-      id: "mock-ask-disconnect",
-      async *stream() {
-        turn += 1;
-        if (turn === 1) {
-          yield {
-            type: "tool_call",
-            id: "call_read_disconnect",
-            name: "read_file",
-            arguments: { path: "note.txt" },
-          };
-          return;
-        }
-        yield { type: "text_delta", text: "should not run" };
-      },
-    };
-    const app = await appWithModel(model);
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        fauxAssistantMessage(
+          [
+            fauxToolCall(
+              "read_file",
+              { path: "note.txt" },
+              { id: "call_read_disconnect" },
+            ),
+          ],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("should not run"),
+      ]);
+    });
     await writeFile(join(dir, "note.txt"), "file-body", "utf8");
     await setAskAll(app);
 
@@ -783,6 +745,16 @@ describe("WebSocket run + stop", () => {
     expect(body.messages.some((m) => m.role === "tool")).toBe(false);
   });
 });
+
+async function viWaitForToolEnd(events: RunEvent[]): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < 2000) {
+    if (events.some((e) => e.type === "tool_end")) {
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
 
 async function setAskAll(
   app: Awaited<ReturnType<typeof createApp>>,

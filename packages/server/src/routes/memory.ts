@@ -3,13 +3,14 @@ import type { DistillStatusView } from "@agent2026/shared";
 import type { MemoryBrowser } from "../memory/browse-openviking.js";
 import type { MemoryConsolidator } from "../memory/consolidator.js";
 import type { MemoryRecaller } from "../memory/recaller.js";
-import type { SqliteSessionStore } from "../store/sqlite-session-store.js";
+import type { JsonlPiSessionStore } from "../pi/jsonl-session-store.js";
+import { piMessageContent } from "../pi/project-message.js";
 
 export type MemoryRouteDeps = {
   memory: MemoryConsolidator;
   memoryRecaller?: MemoryRecaller;
   memoryBrowser?: MemoryBrowser;
-  sessionStore?: SqliteSessionStore;
+  sessionStore?: JsonlPiSessionStore;
 };
 
 type BrowseFail = { ok: false; status: number; reason: string };
@@ -97,9 +98,12 @@ export function registerMemoryRoutes(
       const messages = await deps.sessionStore.getMessages(session.id);
       for (let i = messages.length - 1; i >= 0; i -= 1) {
         const m = messages[i];
-        if (m?.role === "user" && m.content.trim()) {
-          query = m.content.trim();
-          break;
+        if (m?.role === "user") {
+          const text = piMessageContent(m).trim();
+          if (text) {
+            query = text;
+            break;
+          }
         }
       }
     }

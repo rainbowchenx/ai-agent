@@ -1,10 +1,10 @@
 import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance } from "fastify";
-import type { ModelPort } from "@agent2026/core";
+import type { MutableModels } from "@earendil-works/pi-ai";
 import type { AppConfig } from "@agent2026/shared";
-import { assembleRuntime } from "./assemble/runtime.js";
 import { defaultSqlitePath, openSqlite } from "./db/sqlite.js";
 import { createConfigService } from "./config/config-service.js";
 import {
@@ -33,6 +33,20 @@ import {
 import { OPENVIKING_SERVER_NAME } from "./openviking/constants.js";
 import { defaultOpenVikingPaths } from "./openviking/paths.js";
 import { PermissionBroker } from "./permissions/permission-broker.js";
+import { completeText } from "./pi/complete-text.js";
+import { createAppModels } from "./pi/create-models.js";
+import { createFileCredentialStore } from "./pi/file-credential-store.js";
+import { importLegacyProviders } from "./pi/import-legacy-providers.js";
+import { JsonlPiSessionStore } from "./pi/jsonl-session-store.js";
+import { migrateSqliteSessions } from "./pi/migrate-sqlite-sessions.js";
+import { readModelsFile } from "./pi/models-file.js";
+import {
+  defaultLegacyImportMarkerPath,
+  defaultMigrationMarkerPath,
+  defaultPiAuthPath,
+  defaultPiModelsPath,
+  defaultPiSessionsDir,
+} from "./pi/paths.js";
 import { registerConfigRoutes } from "./routes/config.js";
 import { registerCredentialRoutes } from "./routes/credentials.js";
 import { registerHealthRoutes } from "./routes/health.js";
@@ -54,8 +68,11 @@ export type CreateAppOptions = {
   configPath?: string;
   credentialsPath?: string;
   dbPath?: string;
-  /** Injected for tests so CI does not need a real API key. */
-  model?: ModelPort;
+  /** Injected Pi models for tests so CI does not need a real API key. */
+  piModels?: MutableModels;
+  piSessionsDir?: string;
+  piAuthPath?: string;
+  piModelsPath?: string;
   workspaceRoot?: string;
   /** Injected MCP supervisor (tests); default creates a real one. */
   mcp?: McpSupervisor;
@@ -86,12 +103,57 @@ export async function createApp(
     options.credentialsPath ?? defaultCredentialsPath();
   const dbPath = options.dbPath ?? defaultSqlitePath();
   const workspaceRoot = options.workspaceRoot ?? process.cwd();
+  const piSessionsDir = options.piSessionsDir ?? defaultPiSessionsDir();
+  const piAuthPath = options.piAuthPath ?? defaultPiAuthPath();
+  const piModelsPath = options.piModelsPath ?? defaultPiModelsPath();
+  const migrationMarkerPath = options.piSessionsDir
+    ? join(piSessionsDir, ".migrated-from-sqlite.json")
+    : defaultMigrationMarkerPath();
+  const importMarkerPath = options.piAuthPath
+    ? join(dirname(piAuthPath), ".imported-legacy.json")
+    : defaultLegacyImportMarkerPath();
 
   const configService = createConfigService(configPath);
   const credentials = createCredentialStore(credentialsPath);
+
+  // Startup: sqlite → jsonl → migrate → import legacy providers → createModels
   const db = openSqlite(dbPath);
-  const sessionStore = new SqliteSessionStore(db);
+  const sqliteSessionStore = new SqliteSessionStore(db);
+  const sessionStore = new JsonlPiSessionStore(piSessionsDir);
   const tracePort = new SqliteTracePort(db);
+
+  let sessionMigrationFailed = false;
+  try {
+    await migrateSqliteSessions({
+      sqlite: sqliteSessionStore,
+      jsonl: sessionStore,
+      markerPath: migrationMarkerPath,
+    });
+  } catch (error) {
+    sessionMigrationFailed = true;
+    console.warn(
+      "[sessions] migration failed:",
+      error instanceof Error ? error.message : error,
+    );
+  }
+
+  await importLegacyProviders({
+    config: configService.get(),
+    credentials,
+    authPath: piAuthPath,
+    modelsPath: piModelsPath,
+    markerPath: importMarkerPath,
+  });
+
+  const piCredentials = createFileCredentialStore(piAuthPath);
+  const modelsFile = await readModelsFile(piModelsPath);
+  const piModels =
+    options.piModels ??
+    createAppModels({
+      credentials: piCredentials,
+      modelsFile,
+    });
+
   const hub = new RunHub();
   const permissionBroker = new PermissionBroker();
   const mcp = options.mcp ?? createMcpSupervisor();
@@ -198,14 +260,14 @@ export async function createApp(
       getConfig: () => configService.get(),
       getOpenVikingStatus: () => openViking.getStatus(),
       getOpenVikingPort: () => mcp.getPort(OPENVIKING_SERVER_NAME),
-      getModel: () =>
-        assembleRuntime({
-          config: configService.get(),
-          workspaceRoot,
-          model: options.model,
-          resolveCredential: (ref) => credentials.resolve(ref),
-          mcp,
-        }).model,
+      completeText: ({ system, user, signal }) =>
+        completeText({
+          models: piModels,
+          modelRef: configService.get().agents.default.model,
+          system,
+          user,
+          signal,
+        }),
     });
 
   const memoryRecaller =
@@ -270,16 +332,18 @@ export async function createApp(
     store: credentials,
     getConfig: () => configService.get(),
   });
-  registerSessionsRoutes(app, { sessionStore });
+  registerSessionsRoutes(app, {
+    sessionStore,
+    migrationFailed: sessionMigrationFailed,
+  });
   registerRunRoutes(app, {
     getConfig: () => configService.get(),
     sessionStore,
     tracePort,
     hub,
     permissionBroker,
-    model: options.model,
+    models: piModels,
     workspaceRoot,
-    resolveCredential: (ref) => credentials.resolve(ref),
     mcp,
     memory,
     memoryRecaller,

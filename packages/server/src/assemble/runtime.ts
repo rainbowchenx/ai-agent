@@ -1,66 +1,64 @@
-import {
-  createBuiltinToolPort,
-  createCompositeToolPort,
-  Runner,
-  type BuiltinToolName,
-  type ModelPort,
-  type PermissionPolicy,
-  type ToolPort,
-} from "@agent2026/core";
-import { createAnthropicModel, createOpenAICompatibleModel } from "@agent2026/providers";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { Models } from "@earendil-works/pi-ai";
+import type { PermissionPolicy } from "@agent2026/core";
 import type { AppConfig } from "@agent2026/shared";
 import type { McpSupervisor } from "../mcp/supervisor.js";
+import {
+  createBuiltinAgentTools,
+  type BuiltinToolName,
+} from "../pi/builtin-tools.js";
+import { toolPortToAgentTools } from "../pi/tool-port-adapter.js";
 
 export const DEFAULT_MAX_TURNS = 8;
 
 export type AssembleRuntimeInput = {
   config: AppConfig;
   workspaceRoot: string;
-  model?: ModelPort;
-  env?: NodeJS.ProcessEnv;
-  maxTurns?: number;
-  /** Resolve API key by apiKeyEnv ref; defaults to process.env only. */
-  resolveCredential?: (ref: string) => string | undefined;
-  /** Process-level MCP supervisor; optional for tests / no-MCP runs. */
+  models: Models;
   mcp?: McpSupervisor;
-  /** Extra tool ports (tests); merged after builtin + MCP. */
-  extraTools?: ToolPort[];
+  extraTools?: AgentTool[];
+  sessionId?: string;
+  runId?: string;
 };
 
 export type AssembledRuntime = {
-  runner: Runner;
-  model: ModelPort;
-  tools: ToolPort;
+  models: Models;
+  modelRef: string;
+  tools: AgentTool[];
   permissions: PermissionPolicy;
   systemPrompt: string;
+  maxTurns: number;
+  maxToolCalls?: number;
 };
 
 export function assembleRuntime(input: AssembleRuntimeInput): AssembledRuntime {
   const { config, workspaceRoot } = input;
-  const env = input.env ?? process.env;
   const agent = config.agents.default;
-  const maxTurns =
-    input.maxTurns ?? agent.maxTurns ?? DEFAULT_MAX_TURNS;
+  const maxTurns = agent.maxTurns ?? DEFAULT_MAX_TURNS;
   const maxToolCalls =
     agent.maxToolCalls === null || agent.maxToolCalls === undefined
       ? undefined
       : agent.maxToolCalls;
 
-  const builtin = createBuiltinToolPort(
-    agent.tools.builtin as BuiltinToolName[],
-    { workspaceRoot },
-  );
-
-  const ports: ToolPort[] = [builtin];
+  const tools: AgentTool[] = [
+    ...createBuiltinAgentTools(
+      workspaceRoot,
+      agent.tools.builtin as BuiltinToolName[],
+    ),
+  ];
 
   const mounted = agent.tools.mcpServers;
   if (input.mcp && mounted.length > 0) {
     let anyReady = false;
     let anyError = false;
+    const ctx = {
+      sessionId: input.sessionId ?? "",
+      runId: input.runId ?? "",
+    };
     for (const serverName of mounted) {
       const port = input.mcp.getPort(serverName);
       if (port) {
-        ports.push(port);
+        tools.push(...toolPortToAgentTools(port, ctx));
         anyReady = true;
         continue;
       }
@@ -82,64 +80,16 @@ export function assembleRuntime(input: AssembleRuntimeInput): AssembledRuntime {
   }
 
   if (input.extraTools) {
-    ports.push(...input.extraTools);
+    tools.push(...input.extraTools);
   }
 
-  const tools =
-    ports.length === 1 ? ports[0]! : createCompositeToolPort(ports);
-
   return {
-    runner: new Runner({ maxTurns, maxToolCalls }),
-    model:
-      input.model ??
-      createModelFromConfig(config, env, input.resolveCredential),
+    models: input.models,
+    modelRef: agent.model,
     tools,
     permissions: config.permissions,
     systemPrompt: agent.systemPrompt,
+    maxTurns,
+    maxToolCalls,
   };
-}
-
-function createModelFromConfig(
-  config: AppConfig,
-  env: NodeJS.ProcessEnv,
-  resolveCredential?: (ref: string) => string | undefined,
-): ModelPort {
-  const modelRef = config.agents.default.model;
-  const slash = modelRef.indexOf("/");
-  if (slash <= 0 || slash === modelRef.length - 1) {
-    throw new Error(`Invalid agents.default.model: ${modelRef}`);
-  }
-
-  const providerName = modelRef.slice(0, slash);
-  const modelName = modelRef.slice(slash + 1);
-  const entry = config.providers.entries[providerName];
-  if (!entry) {
-    throw new Error(
-      `Unknown provider "${providerName}" in agents.default.model`,
-    );
-  }
-
-  const apiKey =
-    resolveCredential?.(entry.apiKeyEnv) ?? env[entry.apiKeyEnv];
-  if (!apiKey) {
-    throw new Error(
-      `Missing API key for ${entry.apiKeyEnv} (credentials file or environment)`,
-    );
-  }
-
-  if (entry.type === "anthropic") {
-    return createAnthropicModel({
-      id: modelRef,
-      baseUrl: entry.baseUrl,
-      apiKey,
-      model: modelName,
-    });
-  }
-
-  return createOpenAICompatibleModel({
-    id: modelRef,
-    baseUrl: entry.baseUrl,
-    apiKey,
-    model: modelName,
-  });
 }

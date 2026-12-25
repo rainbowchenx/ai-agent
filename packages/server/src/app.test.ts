@@ -15,8 +15,8 @@ import type {
   SystemPathsResponse,
 } from "@agent2026/shared";
 import { createApp } from "./app.js";
-import { openSqlite } from "./db/sqlite.js";
-import { SqliteSessionStore } from "./store/sqlite-session-store.js";
+import { JsonlPiSessionStore } from "./pi/jsonl-session-store.js";
+import { piTestPaths } from "./pi/test-runtime.js";
 
 describe("Fastify app", () => {
   let dir = "";
@@ -34,6 +34,7 @@ describe("Fastify app", () => {
       configPath: join(dir, "config.yaml"),
       credentialsPath: join(dir, "credentials.yaml"),
       dbPath: join(dir, "data.sqlite"),
+      ...piTestPaths(dir),
       skipMcpReconcile: true,
       skipOpenVikingReconcile: true,
     });
@@ -97,6 +98,7 @@ describe("Fastify app", () => {
       configPath: join(dir, "config.yaml"),
       credentialsPath: join(dir, "credentials.yaml"),
       dbPath: join(dir, "data.sqlite"),
+      ...piTestPaths(dir),
       skipMcpReconcile: true,
       skipOpenVikingReconcile: true,
     });
@@ -220,10 +222,10 @@ describe("Fastify app", () => {
     });
     const { id } = created.json<CreateSessionResponse>();
 
-    const db = openSqlite(join(dir, "data.sqlite"));
-    const store = new SqliteSessionStore(db);
-    await store.appendMessage(id, { role: "user", content: "hello" });
-    db.close();
+    const store = new JsonlPiSessionStore(join(dir, "pi-sessions"));
+    await store.appendMessages(id, [
+      { role: "user", content: "hello", timestamp: Date.now() },
+    ]);
 
     const found = await app.inject({ method: "GET", url: `/sessions/${id}` });
     const missing = await app.inject({

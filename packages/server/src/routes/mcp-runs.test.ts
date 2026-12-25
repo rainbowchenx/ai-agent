@@ -2,7 +2,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ModelPort, ToolPort } from "@agent2026/core";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import type { ToolPort } from "@agent2026/core";
 import type {
   CreateSessionResponse,
   GetRunTraceResponse,
@@ -13,6 +14,7 @@ import { defaultAppConfig } from "@agent2026/shared";
 import { stringify as stringifyYaml } from "yaml";
 import { createApp } from "../app.js";
 import type { McpSupervisor } from "../mcp/supervisor.js";
+import { createFauxAppModels, piTestPaths } from "../pi/test-runtime.js";
 
 async function collectUntilEnd(
   ws: { on: (event: string, listener: (data: Buffer) => void) => void },
@@ -101,29 +103,22 @@ describe("MCP tools through permission and trace", () => {
       shutdown: async () => undefined,
     };
 
-    let turn = 0;
-    const model: ModelPort = {
-      id: "mock-mcp-ask",
-      async *stream() {
-        turn += 1;
-        if (turn === 1) {
-          yield {
-            type: "tool_call",
-            id: "call_mcp_1",
-            name: "mcpdemo__echo",
-            arguments: { text: "ping" },
-          };
-          return;
-        }
-        yield { type: "text_delta", text: "done" };
-      },
-    };
+    const runtime = createFauxAppModels();
+    runtime.faux.setResponses([
+      fauxAssistantMessage(
+        [fauxToolCall("mcpdemo__echo", { text: "ping" }, { id: "call_mcp_1" })],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("done"),
+    ]);
 
     app = await createApp({
       configPath: join(dir, "config.yaml"),
+      credentialsPath: join(dir, "credentials.yaml"),
       dbPath: join(dir, "data.sqlite"),
       workspaceRoot: dir,
-      model,
+      piModels: runtime.models,
+      ...piTestPaths(dir),
       mcp,
       skipMcpReconcile: true,
       skipOpenVikingReconcile: true,

@@ -3,11 +3,11 @@ import type {
   GetRunTraceResponse,
   ListSessionRunsResponse,
 } from "@agent2026/shared";
-import type { SqliteSessionStore } from "../store/sqlite-session-store.js";
+import type { JsonlPiSessionStore } from "../pi/jsonl-session-store.js";
 import type { SqliteTracePort } from "../store/sqlite-trace-port.js";
 
 export type TraceRouteDeps = {
-  sessionStore: SqliteSessionStore;
+  sessionStore: JsonlPiSessionStore;
   tracePort: SqliteTracePort;
 };
 
