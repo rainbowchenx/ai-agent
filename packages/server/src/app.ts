@@ -6,6 +6,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import type { MutableModels } from "@earendil-works/pi-ai";
 import type { AppConfig } from "@agent2026/shared";
 import { defaultSqlitePath, openSqlite } from "./db/sqlite.js";
+import { resolveWorkspaceRoot } from "./workspace-root.js";
 import { createConfigService } from "./config/config-service.js";
 import {
   defaultConfigPath,
@@ -156,7 +157,9 @@ export async function createApp(
   const credentialsPath =
     options.credentialsPath ?? defaultCredentialsPath();
   const dbPath = options.dbPath ?? defaultSqlitePath();
-  const workspaceRoot = options.workspaceRoot ?? process.cwd();
+  const workspaceRoot = resolveWorkspaceRoot({
+    explicit: options.workspaceRoot,
+  });
   const piSessionsDir = options.piSessionsDir ?? defaultPiSessionsDir();
   const piAuthPath = options.piAuthPath ?? defaultPiAuthPath();
   const piModelsPath = options.piModelsPath ?? defaultPiModelsPath();

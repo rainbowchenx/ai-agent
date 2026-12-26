@@ -94,6 +94,7 @@ describe("resolveSpawnPlan", () => {
     expect(plan).toMatchObject({
       kind: "spawn",
       args: [dist],
+      cwd: "/repo",
     });
     if (plan.kind !== "spawn") return;
     expect(plan.command).not.toMatch(/pnpm/);
@@ -194,6 +195,10 @@ describe("ServerManager", () => {
     expect(state.reused).toBe(false);
     expect(state.pid).toBe(99);
     expect(spawnImpl).toHaveBeenCalledOnce();
+    const spawnOpts = spawnImpl.mock.calls[0]?.[2] as
+      | { env?: NodeJS.ProcessEnv }
+      | undefined;
+    expect(spawnOpts?.env?.WORKSPACE_ROOT).toBe("/repo");
     const saved = JSON.parse(readFileSync(join(userData, "server.json"), "utf8"));
     expect(saved.baseUrl).toBe("http://127.0.0.1:9800");
   });

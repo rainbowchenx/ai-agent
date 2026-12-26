@@ -1668,9 +1668,13 @@ button.trace-node-summary:hover {
 }
 
 /* Narrow window: nav icon rail + session list + chat; trace overlays */
-@media (max-width: 1280px) {
+@media (max-width: 1200px) {
   .workbench-grid.trace-visible {
     grid-template-columns: minmax(10rem, 16rem) minmax(0, 1fr);
+  }
+
+  .workbench-grid.trace-visible [data-chat-pane] {
+    padding-right: min(22.5rem, 92vw);
   }
 
   .workbench-grid.trace-visible .trace-sidebar {
