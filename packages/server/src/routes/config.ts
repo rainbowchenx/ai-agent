@@ -7,7 +7,7 @@ import {
 
 export type ConfigRouteDeps = {
   getConfig: () => AppConfig;
-  setConfig: (config: AppConfig) => void;
+  setConfig: (config: AppConfig) => void | Promise<void>;
 };
 
 export function registerConfigRoutes(
@@ -20,8 +20,8 @@ export function registerConfigRoutes(
     try {
       const parsed = parseAppConfig(request.body);
       const merged = mergeConfigPreservingSecrets(deps.getConfig(), parsed);
-      deps.setConfig(merged);
-      return maskConfigSecrets(merged);
+      await deps.setConfig(merged);
+      return maskConfigSecrets(deps.getConfig());
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "invalid config";

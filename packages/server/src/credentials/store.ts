@@ -31,6 +31,7 @@ export type CredentialStore = {
   path: string;
   describe: (ref: string, env?: NodeJS.ProcessEnv) => CredentialInfo;
   resolve: (ref: string, env?: NodeJS.ProcessEnv) => string | undefined;
+  resolveStored: (ref: string) => string | undefined;
   set: (ref: string, value: string) => void;
   listRefs: (refs: string[], env?: NodeJS.ProcessEnv) => CredentialInfo[];
 };
@@ -71,6 +72,13 @@ export function createCredentialStore(path: string): CredentialStore {
       if (typeof envValue === "string" && envValue.length > 0) {
         return envValue;
       }
+      reload();
+      const fileValue = cache[ref];
+      return typeof fileValue === "string" && fileValue.length > 0
+        ? fileValue
+        : undefined;
+    },
+    resolveStored(ref) {
       reload();
       const fileValue = cache[ref];
       return typeof fileValue === "string" && fileValue.length > 0

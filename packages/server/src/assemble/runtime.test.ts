@@ -2,10 +2,38 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ModelPort } from "@agent2026/core";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { ToolPort } from "@agent2026/core";
 import { defaultAppConfig } from "@agent2026/shared";
 import { assembleRuntime } from "./runtime.js";
-import type { ToolPort } from "@agent2026/core";
+import type { GeneralMcpSupervisor } from "../pi/general-mcp-supervisor.js";
+import { createFauxAppModels } from "../pi/test-runtime.js";
+
+function fakeGeneralMcp(
+  overrides: Partial<GeneralMcpSupervisor> = {},
+): GeneralMcpSupervisor {
+  return {
+    reconcile: async () => undefined,
+    getStatus: () => [],
+    refreshTools: async () => undefined,
+    shutdown: async () => undefined,
+    listAgentTools: () => [],
+    ...overrides,
+  };
+}
+
+function fakeAgentTool(name: string): AgentTool {
+  return {
+    name,
+    label: name,
+    description: name,
+    parameters: { type: "object", properties: {} },
+    execute: async () => ({
+      content: [{ type: "text", text: name }],
+      details: undefined,
+    }),
+  };
+}
 
 describe("assembleRuntime", () => {
   let dir = "";
@@ -17,72 +45,67 @@ describe("assembleRuntime", () => {
     }
   });
 
-  it("resolves apiKeyEnv from env and wires openai-compatible model plus builtins", async () => {
+  it("assembles Pi models, builtin tools, permissions, and system prompt", async () => {
     dir = await mkdtemp(join(tmpdir(), "agent2026-runtime-"));
+    const { models } = createFauxAppModels();
     const runtime = assembleRuntime({
       config: defaultAppConfig(),
       workspaceRoot: dir,
-      env: { OPENAI_API_KEY: "sk-test-not-used-in-ci" },
+      models,
     });
 
-    expect(runtime.model.id).toBe("openai/gpt-4.1");
+    expect(runtime.modelRef).toBe("openai/gpt-4.1");
+    expect(runtime.models).toBe(models);
     expect(runtime.systemPrompt).toBe("You are a helpful assistant.");
-    expect(runtime.tools.list().map((tool) => tool.name)).toEqual([
+    expect(runtime.tools.map((tool) => tool.name)).toEqual([
       "http_fetch",
       "read_file",
     ]);
     expect(runtime.permissions).toEqual({ mode: "default", allowlist: [] });
   });
 
-  it("uses an injected ModelPort without reading api keys", async () => {
-    dir = await mkdtemp(join(tmpdir(), "agent2026-runtime-"));
-    const model: ModelPort = {
-      id: "injected",
-      async *stream() {
-        yield { type: "text_delta", text: "ok" };
-      },
-    };
-
-    const runtime = assembleRuntime({
-      config: defaultAppConfig(),
-      workspaceRoot: dir,
-      model,
-      env: {},
-    });
-
-    expect(runtime.model).toBe(model);
-  });
-
-  it("wires an Anthropic provider from config", async () => {
+  it("merges mounted ready general MCP tools into AgentTools", async () => {
     dir = await mkdtemp(join(tmpdir(), "agent2026-runtime-"));
     const config = defaultAppConfig();
-    config.providers.entries.anthropic = {
-      type: "anthropic",
-      baseUrl: "https://api.anthropic.com/v1",
-      apiKeyEnv: "ANTHROPIC_API_KEY",
-      models: ["claude-sonnet"],
+    config.mcpServers = {
+      svc: {
+        transport: "stdio",
+        command: "npx",
+        args: [],
+        enabled: true,
+      },
     };
-    config.agents.default.model = "anthropic/claude-sonnet";
+    config.agents.default.tools.mcpServers = ["svc"];
+
+    const { models } = createFauxAppModels();
     const runtime = assembleRuntime({
       config,
       workspaceRoot: dir,
-      env: { ANTHROPIC_API_KEY: "sk-ant-test" },
-    });
-    expect(runtime.model.id).toBe("anthropic/claude-sonnet");
-  });
-
-  it("throws when the provider api key env is missing", async () => {
-    dir = await mkdtemp(join(tmpdir(), "agent2026-runtime-"));
-    expect(() =>
-      assembleRuntime({
-        config: defaultAppConfig(),
-        workspaceRoot: dir,
-        env: {},
+      models,
+      generalMcp: fakeGeneralMcp({
+        listAgentTools: (mounted) =>
+          mounted.includes("svc") ? [fakeAgentTool("svc__x")] : [],
+        getStatus: () => [
+          {
+            name: "svc",
+            enabled: true,
+            transport: "stdio",
+            status: "ready",
+            toolCount: 1,
+            tools: [{ name: "svc__x" }],
+          },
+        ],
       }),
-    ).toThrow(/OPENAI_API_KEY/);
+    });
+
+    expect(runtime.tools.map((tool) => tool.name)).toEqual([
+      "http_fetch",
+      "read_file",
+      "svc__x",
+    ]);
   });
 
-  it("merges mounted ready MCP ports into ToolPort", async () => {
+  it("does not mount user MCP tools from the old ToolPort supervisor", async () => {
     dir = await mkdtemp(join(tmpdir(), "agent2026-runtime-"));
     const config = defaultAppConfig();
     config.mcpServers = {
@@ -106,15 +129,11 @@ describe("assembleRuntime", () => {
       execute: async () => "x",
     };
 
+    const { models } = createFauxAppModels();
     const runtime = assembleRuntime({
       config,
       workspaceRoot: dir,
-      model: {
-        id: "injected",
-        async *stream() {
-          yield { type: "text_delta", text: "ok" };
-        },
-      },
+      models,
       mcp: {
         reconcile: async () => undefined,
         getPort: (name) => (name === "svc" ? mcpPort : undefined),
@@ -133,10 +152,9 @@ describe("assembleRuntime", () => {
       },
     });
 
-    expect(runtime.tools.list().map((tool) => tool.name)).toEqual([
+    expect(runtime.tools.map((tool) => tool.name)).toEqual([
       "http_fetch",
       "read_file",
-      "svc__x",
     ]);
   });
 
@@ -151,32 +169,16 @@ describe("assembleRuntime", () => {
         enabled: true,
       },
     };
-    // not mounted
     config.agents.default.tools.mcpServers = [];
 
-    const mcpPort: ToolPort = {
-      list: () => [
-        {
-          name: "svc__x",
-          description: "x",
-          parameters: { type: "object", properties: {} },
-        },
-      ],
-      execute: async () => "x",
-    };
-
+    const { models } = createFauxAppModels();
     const runtime = assembleRuntime({
       config,
       workspaceRoot: dir,
-      model: {
-        id: "injected",
-        async *stream() {
-          yield { type: "text_delta", text: "ok" };
-        },
-      },
-      mcp: {
-        reconcile: async () => undefined,
-        getPort: () => mcpPort,
+      models,
+      generalMcp: fakeGeneralMcp({
+        listAgentTools: (mounted) =>
+          mounted.includes("svc") ? [fakeAgentTool("svc__x")] : [],
         getStatus: () => [
           {
             name: "svc",
@@ -187,12 +189,10 @@ describe("assembleRuntime", () => {
             tools: [{ name: "svc__x" }],
           },
         ],
-        refreshTools: async () => undefined,
-        shutdown: async () => undefined,
-      },
+      }),
     });
 
-    expect(runtime.tools.list().map((tool) => tool.name)).toEqual([
+    expect(runtime.tools.map((tool) => tool.name)).toEqual([
       "http_fetch",
       "read_file",
     ]);
@@ -210,18 +210,13 @@ describe("assembleRuntime", () => {
     };
     config.agents.default.tools.mcpServers = ["broken"];
 
+    const { models } = createFauxAppModels();
     const runtime = assembleRuntime({
       config,
       workspaceRoot: dir,
-      model: {
-        id: "injected",
-        async *stream() {
-          yield { type: "text_delta", text: "ok" };
-        },
-      },
-      mcp: {
-        reconcile: async () => undefined,
-        getPort: () => undefined,
+      models,
+      generalMcp: fakeGeneralMcp({
+        listAgentTools: () => [],
         getStatus: () => [
           {
             name: "broken",
@@ -233,14 +228,59 @@ describe("assembleRuntime", () => {
             lastError: "unreachable",
           },
         ],
-        refreshTools: async () => undefined,
-        shutdown: async () => undefined,
-      },
+      }),
     });
 
-    expect(runtime.tools.list().map((tool) => tool.name)).toEqual([
+    expect(runtime.tools.map((tool) => tool.name)).toEqual([
       "http_fetch",
       "read_file",
+    ]);
+  });
+
+  it("excludes openviking conversation tools even when mounted", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent2026-runtime-"));
+    const config = defaultAppConfig();
+    config.agents.default.tools.mcpServers = ["openviking", "svc"];
+
+    const { models } = createFauxAppModels();
+    const runtime = assembleRuntime({
+      config,
+      workspaceRoot: dir,
+      models,
+      generalMcp: fakeGeneralMcp({
+        listAgentTools: (mounted) =>
+          mounted.flatMap((name) =>
+            name === "svc"
+              ? [fakeAgentTool("svc__x")]
+              : name === "openviking"
+                ? [fakeAgentTool("openviking__find")]
+                : [],
+          ),
+        getStatus: () => [
+          {
+            name: "svc",
+            enabled: true,
+            transport: "stdio",
+            status: "ready",
+            toolCount: 1,
+            tools: [{ name: "svc__x" }],
+          },
+          {
+            name: "openviking",
+            enabled: true,
+            transport: "http",
+            status: "ready",
+            toolCount: 1,
+            tools: [{ name: "openviking__find" }],
+          },
+        ],
+      }),
+    });
+
+    expect(runtime.tools.map((tool) => tool.name)).toEqual([
+      "http_fetch",
+      "read_file",
+      "svc__x",
     ]);
   });
 });

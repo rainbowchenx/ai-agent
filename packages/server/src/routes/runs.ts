@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
-import type { AgentMessage, ModelPort, RunnerEvent } from "@agent2026/core";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { Models } from "@earendil-works/pi-ai";
 import type {
   AppConfig,
   RunEvent,
@@ -10,25 +11,29 @@ import { assembleRuntime } from "../assemble/runtime.js";
 import type { MemoryConsolidator } from "../memory/consolidator.js";
 import type { MemoryRecaller } from "../memory/recaller.js";
 import type { PermissionBroker } from "../permissions/permission-broker.js";
-import type { McpSupervisor } from "../mcp/supervisor.js";
-import type {
-  SqliteSessionStore,
-} from "../store/sqlite-session-store.js";
+import type { GeneralMcpSupervisor } from "../pi/general-mcp-supervisor.js";
+import {
+  isSafeSessionId,
+  type JsonlPiSessionStore,
+} from "../pi/jsonl-session-store.js";
+import { projectPiMessageForDistill } from "../pi/project-message.js";
+import { runPiSession } from "../pi/run-session.js";
+import { dropUnpairedToolCalls } from "../pi/sanitize-messages.js";
 import type { SqliteTracePort } from "../store/sqlite-trace-port.js";
 import { createRunTraceRecorder } from "../trace/run-trace-recorder.js";
-import { toRunEvent } from "../ws/map-run-event.js";
 import type { RunHub } from "../ws/run-hub.js";
+import { SESSION_MIGRATION_FAILED_MESSAGE } from "./session-migration-guard.js";
 
 export type RunRouteDeps = {
   getConfig: () => AppConfig;
-  sessionStore: SqliteSessionStore;
+  sessionStore: JsonlPiSessionStore;
   tracePort: SqliteTracePort;
   hub: RunHub;
   permissionBroker: PermissionBroker;
-  model?: ModelPort;
+  models: Models;
   workspaceRoot: string;
-  resolveCredential?: (ref: string) => string | undefined;
-  mcp?: McpSupervisor;
+  migrationFailed?: boolean;
+  generalMcp?: GeneralMcpSupervisor;
   memory?: MemoryConsolidator;
   memoryRecaller?: MemoryRecaller;
 };
@@ -69,7 +74,12 @@ export function registerRunRoutes(
     });
 
     ws.on("message", (raw) => {
-      void handleClientMessage(ws, raw, deps, socketRuns);
+      void handleClientMessage(ws, raw, deps, socketRuns).catch((err) => {
+        const runId = crypto.randomUUID();
+        const message = err instanceof Error ? err.message : String(err);
+        send(ws, { type: "error", runId, message });
+        send(ws, { type: "run_end", runId, reason: "error" });
+      });
     });
   });
 }
@@ -115,6 +125,23 @@ async function handleClientMessage(
   await startRun(socket, parsed, deps, socketRuns);
 }
 
+function newlyProducedMessages(
+  prior: AgentMessage[],
+  resultMessages: AgentMessage[],
+): AgentMessage[] {
+  // Pi Agent 1.11.0 unshifts a system message when the transcript does not
+  // already start with one. JSONL `prior` has no system prefix, so the
+  // returned transcript is `[system, ...prior, user, ...this-turn]`.
+  const systemPrefix =
+    resultMessages[0]?.role === "system" && prior[0]?.role !== "system" ? 1 : 0;
+  const produced = resultMessages.slice(systemPrefix + prior.length);
+  const withoutPromptUser =
+    produced[0]?.role === "user" ? produced.slice(1) : produced;
+  return withoutPromptUser.filter(
+    (message) => message.role === "assistant" || message.role === "toolResult",
+  );
+}
+
 async function startRun(
   socket: WsSocket,
   request: Extract<WsClientMessage, { type: "run" }>,
@@ -122,146 +149,161 @@ async function startRun(
   socketRuns: Set<string>,
 ): Promise<void> {
   const runId = crypto.randomUUID();
-  const session = await deps.sessionStore.get(request.sessionId);
-  if (!session) {
+  if (deps.migrationFailed) {
     send(socket, {
       type: "error",
       runId,
-      message: `Session not found: ${request.sessionId}`,
+      message: SESSION_MIGRATION_FAILED_MESSAGE,
     });
     send(socket, { type: "run_end", runId, reason: "error" });
     return;
   }
 
-  const { traceId } = await deps.tracePort.startTrace({
-    runId,
-    sessionId: request.sessionId,
-  });
-  const recorder = createRunTraceRecorder(deps.tracePort);
+  if (!isSafeSessionId(request.sessionId)) {
+    send(socket, {
+      type: "error",
+      runId,
+      message: `Invalid session id: ${request.sessionId}`,
+    });
+    send(socket, { type: "run_end", runId, reason: "error" });
+    return;
+  }
 
   try {
-    const controller = deps.hub.create(runId);
-    socketRuns.add(runId);
-
-    const userMessage: Extract<AgentMessage, { role: "user" }> = {
-      role: "user",
-      content: request.content,
-    };
-    const prior = await deps.sessionStore.getMessages(request.sessionId);
-    await deps.sessionStore.appendMessage(request.sessionId, userMessage);
-
-    const runtime = assembleRuntime({
-      config: deps.getConfig(),
-      workspaceRoot: deps.workspaceRoot,
-      model: deps.model,
-      resolveCredential: deps.resolveCredential,
-      mcp: deps.mcp,
-    });
-
-    let recallBlock = "";
-    if (deps.memoryRecaller) {
-      try {
-        recallBlock = await deps.memoryRecaller.resolveForRun({
-          sessionId: request.sessionId,
-          userText: request.content,
-          runId,
-        });
-      } catch (err) {
-        console.warn(
-          "[memory-recall] resolve failed:",
-          err instanceof Error ? err.message : err,
-        );
-      }
+    const session = await deps.sessionStore.get(request.sessionId);
+    if (!session) {
+      send(socket, {
+        type: "error",
+        runId,
+        message: `Session not found: ${request.sessionId}`,
+      });
+      send(socket, { type: "run_end", runId, reason: "error" });
+      return;
     }
 
-    const systemContent = [runtime.systemPrompt, recallBlock]
-      .filter((part) => typeof part === "string" && part.trim().length > 0)
-      .join("\n\n");
-
-    const history: AgentMessage[] = systemContent
-      ? [{ role: "system", content: systemContent }, ...prior]
-      : prior;
-
-    const sessionId = request.sessionId;
-    let pendingEnd: Extract<RunnerEvent, { type: "run_end" }> | undefined;
-    const result = await runtime.runner.run({
-      messages: history,
-      userMessage,
-      model: runtime.model,
-      tools: runtime.tools,
-      permissions: runtime.permissions,
-      isPreAllowed: (toolName) =>
-        deps.permissionBroker.isSessionAllowed(sessionId, toolName),
-      onPermissionRequest: (req) =>
-        deps.permissionBroker.wait(
-          {
-            requestId: req.requestId,
-            sessionId,
-            toolName: req.toolName,
-            runId,
-          },
-          controller.signal,
-        ),
-      onEvent: (event: RunnerEvent) => {
-        if (event.type === "run_end") {
-          pendingEnd = event;
-          return;
-        }
-        recorder.onEvent(event);
-        send(socket, toRunEvent(event));
-      },
-      signal: controller.signal,
-      sessionId,
+    const { traceId } = await deps.tracePort.startTrace({
       runId,
-      traceId,
+      sessionId: request.sessionId,
     });
+    const recorder = createRunTraceRecorder(deps.tracePort);
 
-    const skip = (systemContent ? 1 : 0) + prior.length + 1;
-    await deps.sessionStore.appendMessagesBatch(
-      request.sessionId,
-      result.messages.slice(skip),
-    );
+    try {
+      const controller = deps.hub.create(runId);
+      socketRuns.add(runId);
 
-    if (pendingEnd) {
-      recorder.onEvent(pendingEnd);
-      await recorder.flush();
-      send(socket, toRunEvent(pendingEnd));
-    } else {
-      await recorder.flush();
-    }
+      const prior = await deps.sessionStore.getMessages(request.sessionId);
+      await deps.sessionStore.appendMessages(request.sessionId, [
+        {
+          role: "user",
+          content: request.content,
+          timestamp: Date.now(),
+        },
+      ]);
 
-    if (pendingEnd?.reason === "completed" && deps.memory) {
-      try {
-        const newMessages = result.messages.slice(skip);
-        deps.memory.enqueue({
-          runId,
-          sessionId: request.sessionId,
-          traceId,
-          messages: [
-            { role: "user", content: userMessage.content },
-            ...newMessages.map((m) => ({
-              role: m.role,
-              content: m.content,
-            })),
-          ],
-        });
-      } catch (err) {
-        console.warn(
-          "[memory] enqueue failed:",
-          err instanceof Error ? err.message : err,
-        );
+      const runtime = assembleRuntime({
+        config: deps.getConfig(),
+        workspaceRoot: deps.workspaceRoot,
+        models: deps.models,
+        generalMcp: deps.generalMcp,
+      });
+
+      let recallBlock = "";
+      if (deps.memoryRecaller) {
+        try {
+          recallBlock = await deps.memoryRecaller.resolveForRun({
+            sessionId: request.sessionId,
+            userText: request.content,
+            runId,
+          });
+        } catch (err) {
+          console.warn(
+            "[memory-recall] resolve failed:",
+            err instanceof Error ? err.message : err,
+          );
+        }
       }
+
+      const systemContent = [runtime.systemPrompt, recallBlock]
+        .filter((part) => typeof part === "string" && part.trim().length > 0)
+        .join("\n\n");
+
+      const sessionId = request.sessionId;
+      let pendingEnd: Extract<RunEvent, { type: "run_end" }> | undefined;
+      const result = await runPiSession({
+        models: runtime.models,
+        modelRef: runtime.modelRef,
+        systemPrompt: systemContent,
+        messages: prior,
+        userText: request.content,
+        tools: runtime.tools,
+        permissions: runtime.permissions,
+        broker: deps.permissionBroker,
+        sessionId,
+        runId,
+        traceId,
+        maxTurns: runtime.maxTurns,
+        maxToolCalls: runtime.maxToolCalls,
+        signal: controller.signal,
+        onEvent: (event: RunEvent) => {
+          if (event.type === "run_end") {
+            pendingEnd = event;
+            return;
+          }
+          recorder.onEvent(event);
+          send(socket, event);
+        },
+      });
+
+      const newMessages = dropUnpairedToolCalls(
+        newlyProducedMessages(prior, result.messages),
+        [...prior, ...result.messages],
+      );
+      await deps.sessionStore.appendMessages(request.sessionId, newMessages);
+
+      if (pendingEnd) {
+        recorder.onEvent(pendingEnd);
+        await recorder.flush();
+        send(socket, pendingEnd);
+      } else {
+        await recorder.flush();
+      }
+
+      if (pendingEnd?.reason === "completed" && deps.memory) {
+        try {
+          const distillMessages = [
+            { role: "user", content: request.content },
+            ...newMessages
+              .map(projectPiMessageForDistill)
+              .filter((m): m is NonNullable<typeof m> => m !== undefined),
+          ];
+          deps.memory.enqueue({
+            runId,
+            sessionId: request.sessionId,
+            traceId,
+            messages: distillMessages,
+          });
+        } catch (err) {
+          console.warn(
+            "[memory] enqueue failed:",
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      recorder.onEvent({ type: "error", runId, message });
+      recorder.onEvent({ type: "run_end", runId, reason: "error" });
+      await recorder.flush().catch(() => undefined);
+      send(socket, { type: "error", runId, message });
+      send(socket, { type: "run_end", runId, reason: "error" });
+    } finally {
+      deps.hub.forget(runId);
+      socketRuns.delete(runId);
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    recorder.onEvent({ type: "error", runId, message });
-    recorder.onEvent({ type: "run_end", runId, reason: "error" });
-    await recorder.flush().catch(() => undefined);
     send(socket, { type: "error", runId, message });
     send(socket, { type: "run_end", runId, reason: "error" });
-  } finally {
-    deps.hub.forget(runId);
-    socketRuns.delete(runId);
   }
 }
 

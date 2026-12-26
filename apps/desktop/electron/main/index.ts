@@ -14,8 +14,8 @@ function resolvePreloadPath(): string {
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
-    width: 1280,
-    height: 800,
+    width: 1440,
+    height: 900,
     minWidth: 720,
     minHeight: 480,
     title: "agent2026",

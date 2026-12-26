@@ -1,6 +1,16 @@
 import type { AppConfig } from "./config.js";
 
 export type { DistillLastStatus, DistillStatusView } from "./memory-item.js";
+export type {
+  MemoryDeleteResult,
+  MemoryErrorBody,
+  MemoryItemView,
+  MemorySearchHit,
+  MemorySearchView,
+  MemoryTreeNode,
+  MemoryTreeNodeKind,
+  MemoryTreeView,
+} from "./memory-browser.js";
 
 export type HealthResponse = {
   ok: true;

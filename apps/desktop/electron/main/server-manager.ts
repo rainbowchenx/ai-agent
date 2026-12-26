@@ -107,7 +107,7 @@ export function resolveSpawnPlan(opts: {
     kind: "spawn",
     command: process.execPath,
     args: [opts.serverDistEntry],
-    cwd: dirname(opts.serverDistEntry),
+    cwd: opts.repoRoot,
     host,
     port,
   };
@@ -235,6 +235,7 @@ export class ServerManager {
         ...loadRepoDotEnv(this.opts.repoRoot),
         HOST: host,
         PORT: String(port),
+        WORKSPACE_ROOT: this.opts.repoRoot,
       },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,

@@ -25,7 +25,7 @@ type McpFormState = {
   cwd: string;
   url: string;
   headersText: string;
-  httpSubtype: "streamable" | "sse";
+  httpSubtype: "streamable";
 };
 
 const EMPTY_FORM: McpFormState = {
@@ -165,7 +165,7 @@ function formFromConfig(
     cwd: "",
     url: config.url,
     headersText: headersToText(config.headers),
-    httpSubtype: config.httpSubtype ?? "streamable",
+    httpSubtype: "streamable",
   };
 }
 
@@ -571,25 +571,9 @@ export function McpSettingsPanel({
                   勿把长期密钥写进配置；优先用凭证引用。留着掩码字符串保存时会保留原密钥。
                 </p>
               </div>
-              <div className="field">
-                <label className="field-label" htmlFor="mcp-subtype">
-                  HTTP 方言
-                </label>
-                <select
-                  id="mcp-subtype"
-                  className="select"
-                  value={form.httpSubtype}
-                  onChange={(event) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      httpSubtype: event.target.value as "streamable" | "sse",
-                    }))
-                  }
-                >
-                  <option value="streamable">Streamable HTTP（默认）</option>
-                  <option value="sse">SSE</option>
-                </select>
-              </div>
+              <p className="helper-text">
+                HTTP MCP 使用 Streamable HTTP。当前内核的 Pi MCP 不提供 SSE 传输。
+              </p>
             </>
           )}
 

@@ -9,6 +9,10 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@earendil-works/pi-agent-core": "1.11.0",
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-mcp": "1.11.0",
+    "@earendil-works/pi-schema": "1.11.0",
     "@agent2026/core": "workspace:*",
     "@agent2026/mcp": "workspace:^",
     "@agent2026/providers": "workspace:*",

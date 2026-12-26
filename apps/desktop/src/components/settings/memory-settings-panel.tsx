@@ -176,7 +176,7 @@ export function MemorySettingsPanel({
         <div className="switch-label">
           <span className="switch-title">启用 OpenViking</span>
           <span className="switch-desc">
-            开启后 Agent 可通过 openviking__* 工具跨会话读写记忆
+            开启后由记忆门面做蒸馏、召回与浏览；对话工具不含 openviking
           </span>
         </div>
         <label className="switch" aria-label="启用 OpenViking">

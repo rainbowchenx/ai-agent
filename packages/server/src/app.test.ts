@@ -15,8 +15,8 @@ import type {
   SystemPathsResponse,
 } from "@agent2026/shared";
 import { createApp } from "./app.js";
-import { openSqlite } from "./db/sqlite.js";
-import { SqliteSessionStore } from "./store/sqlite-session-store.js";
+import { JsonlPiSessionStore } from "./pi/jsonl-session-store.js";
+import { piTestPaths } from "./pi/test-runtime.js";
 
 describe("Fastify app", () => {
   let dir = "";
@@ -34,6 +34,7 @@ describe("Fastify app", () => {
       configPath: join(dir, "config.yaml"),
       credentialsPath: join(dir, "credentials.yaml"),
       dbPath: join(dir, "data.sqlite"),
+      ...piTestPaths(dir),
       skipMcpReconcile: true,
       skipOpenVikingReconcile: true,
     });
@@ -97,6 +98,7 @@ describe("Fastify app", () => {
       configPath: join(dir, "config.yaml"),
       credentialsPath: join(dir, "credentials.yaml"),
       dbPath: join(dir, "data.sqlite"),
+      ...piTestPaths(dir),
       skipMcpReconcile: true,
       skipOpenVikingReconcile: true,
     });
@@ -148,13 +150,14 @@ describe("Fastify app", () => {
     const app = await freshApp();
     const put = await app.inject({
       method: "PUT",
-      url: "/credentials/OPENAI_API_KEY",
+      url: "/credentials/openai",
       payload: { value: "sk-secret-should-not-leak" },
     });
     expect(put.statusCode).toBe(200);
-    expect(put.json<CredentialInfo>()).toEqual({
-      ref: "OPENAI_API_KEY",
+    expect(put.json<CredentialInfo>()).toMatchObject({
+      ref: "openai",
       configured: true,
+      set: true,
       source: "credentials",
       writable: true,
     });
@@ -163,14 +166,14 @@ describe("Fastify app", () => {
     const listed = await app.inject({ method: "GET", url: "/credentials" });
     expect(listed.statusCode).toBe(200);
     const body = listed.json<ListCredentialsResponse>();
-    expect(body.items).toEqual([
-      {
-        ref: "OPENAI_API_KEY",
-        configured: true,
-        source: "credentials",
-        writable: true,
-      },
-    ]);
+    const openai = body.items.find((item) => item.ref === "openai");
+    expect(openai).toMatchObject({
+      ref: "openai",
+      configured: true,
+      set: true,
+      source: "credentials",
+      writable: true,
+    });
     expect(JSON.stringify(body)).not.toContain("sk-secret");
 
     const system = await app.inject({ method: "GET", url: "/system" });
@@ -178,10 +181,10 @@ describe("Fastify app", () => {
     expect(system.statusCode).toBe(200);
     const paths = system.json<SystemPathsResponse>();
     expect(paths.configPath).toBe(join(dir, "config.yaml"));
-    expect(paths.credentialsPath).toBe(join(dir, "credentials.yaml"));
+    expect(paths.credentialsPath).toBe(join(dir, "pi", "auth.json"));
     expect(paths.version).toEqual(expect.any(String));
 
-    const written = await readFile(join(dir, "credentials.yaml"), "utf8");
+    const written = await readFile(join(dir, "pi", "auth.json"), "utf8");
     expect(written).toContain("sk-secret-should-not-leak");
   });
 
@@ -220,10 +223,10 @@ describe("Fastify app", () => {
     });
     const { id } = created.json<CreateSessionResponse>();
 
-    const db = openSqlite(join(dir, "data.sqlite"));
-    const store = new SqliteSessionStore(db);
-    await store.appendMessage(id, { role: "user", content: "hello" });
-    db.close();
+    const store = new JsonlPiSessionStore(join(dir, "pi-sessions"));
+    await store.appendMessages(id, [
+      { role: "user", content: "hello", timestamp: Date.now() },
+    ]);
 
     const found = await app.inject({ method: "GET", url: `/sessions/${id}` });
     const missing = await app.inject({
@@ -244,5 +247,18 @@ describe("Fastify app", () => {
     expect(body.messages[0]?.id).toEqual(expect.any(String));
     expect(body.messages[0]?.createdAt).toEqual(expect.any(String));
     expect(missing.statusCode).toBe(404);
+  });
+
+  it("GET /sessions rejects path-escape ids", async () => {
+    const app = await freshApp();
+    const escaped = await app.inject({
+      method: "GET",
+      url: "/sessions/..%2F..%2Fconfig",
+    });
+    await app.close();
+
+    expect(escaped.statusCode).toBeGreaterThanOrEqual(400);
+    expect(escaped.statusCode).toBeLessThan(500);
+    expect(escaped.body).not.toContain("providers");
   });
 });

@@ -1,0 +1,145 @@
+import { mkdtempSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  _electron as electron,
+  expect,
+  type ElectronApplication,
+  type Locator,
+  type Page,
+} from "@playwright/test";
+
+const desktopRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+const require = createRequire(import.meta.url);
+const electronPath = require("electron") as string;
+
+export type LaunchedApp = {
+  app: ElectronApplication;
+  window: Page;
+};
+
+export async function launchWorkbench(): Promise<LaunchedApp> {
+  const userDataDir = mkdtempSync(join(tmpdir(), "agent2026-e2e-"));
+  const app = await electron.launch({
+    executablePath: electronPath,
+    args: [desktopRoot, `--user-data-dir=${userDataDir}`],
+    cwd: desktopRoot,
+    timeout: 90_000,
+    env: {
+      ...process.env,
+      ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
+    },
+  });
+  const window = await app.firstWindow();
+  await window.waitForLoadState("domcontentloaded");
+  await expect(window.locator("[data-workbench]")).toBeVisible();
+  await expect(window.locator("[data-app-error]")).toHaveCount(0);
+  return { app, window };
+}
+
+export async function getServerBaseUrl(window: Page): Promise<string> {
+  return window.evaluate(() => window.agentDesktop.getServerBaseUrl());
+}
+
+export async function restoreDefaultPermissions(baseUrl: string): Promise<void> {
+  const response = await fetch(`${baseUrl}/config`);
+  if (!response.ok) {
+    return;
+  }
+  const config = (await response.json()) as {
+    permissions?: { mode?: string; allowlist?: string[] };
+  };
+  if (config.permissions?.mode === "default") {
+    return;
+  }
+  await fetch(`${baseUrl}/config`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      ...config,
+      permissions: { mode: "default", allowlist: config.permissions?.allowlist ?? [] },
+    }),
+  });
+}
+
+export async function closeTracePanel(window: Page): Promise<void> {
+  const close = window.locator("[data-trace-close]");
+  if (await close.isVisible()) {
+    await close.click();
+    await expect(window.locator("[data-trace-panel]")).toHaveCount(0);
+  }
+}
+
+export async function openWorkbench(window: Page): Promise<void> {
+  await window.locator('[data-nav="工作台"]').click();
+  await expect(window.locator("[data-workbench]")).toBeVisible();
+  await closeTracePanel(window);
+}
+
+export async function createSession(
+  window: Page,
+  title: string,
+): Promise<string> {
+  await openWorkbench(window);
+  await window.locator("[data-session-create]").click();
+  await window.locator("[data-session-title-input]").fill(title);
+  await window.getByRole("button", { name: "创建" }).click();
+  const created = window.locator("[data-session-item]").filter({ hasText: title });
+  await expect(created).toBeVisible();
+  const sessionId = await created.getAttribute("data-session-id");
+  expect(sessionId).toBeTruthy();
+  await expect(window.locator("[data-chat-pane]")).toContainText(sessionId!);
+  return sessionId!;
+}
+
+export async function sendMessage(window: Page, content: string): Promise<void> {
+  await closeTracePanel(window);
+  await window.locator("[data-composer-input]").fill(content);
+  await window.locator("[data-composer-send]").click();
+}
+
+export async function waitForRunStatus(
+  window: Page,
+  status: string,
+  timeout = 90_000,
+): Promise<void> {
+  await expect(
+    window.locator("[data-chat-pane] .session-header span.font-mono"),
+  ).toContainText(`· ${status}`, { timeout });
+}
+
+export async function setPermissionMode(
+  window: Page,
+  mode: "default" | "ask_all" | "allowlist",
+): Promise<void> {
+  await window.locator('[data-nav="设置"]').click();
+  await expect(window.locator("[data-settings-page]")).toBeVisible();
+  await window.locator('[data-settings-nav="section-permissions"]').click();
+  await window.locator("#perm-mode").selectOption(mode);
+  await window.locator("[data-settings-save-permissions]").click();
+  await expect(window.locator("[data-settings-hint]")).toContainText("已保存");
+}
+
+export async function expandToolCard(card: Locator): Promise<void> {
+  await expect(card).toBeVisible();
+  const toggle = card.getByRole("button").first();
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") {
+    await toggle.click();
+  }
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+}
+
+export async function waitForToolCard(
+  window: Page,
+  name: string | RegExp,
+  timeout = 90_000,
+): Promise<Locator> {
+  const card =
+    typeof name === "string"
+      ? window.locator(`[data-tool-card][data-tool-name="${name}"]`)
+      : window.locator("[data-tool-card]").filter({ hasText: name });
+  await expect(card.first()).toBeVisible({ timeout });
+  return card.first();
+}

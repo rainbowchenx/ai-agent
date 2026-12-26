@@ -2,10 +2,12 @@
 
 本地可插拔 Agent Runtime + Electron 工作台；学习笔记见 `docs/learning/`。
 
-- 设计规格: `docs/superpowers/specs/2026-09-05-agent-runtime-design.md`
+- 当前内核规格: `docs/superpowers/specs/2026-12-25-pi-agent-kernel-design.md`
+- 原 Runtime 规格: `docs/superpowers/specs/2026-09-05-agent-runtime-design.md`（内核主路径已被 Pi 规格替代）
 - P0 实现计划: `docs/superpowers/plans/2026-09-05-agent-runtime-p0.md`
 - P0 验收: `docs/learning/P0-REVIEW.md`
-- 调用链地图: `docs/learning/MAP.md`
+- 当前调用链: `docs/learning/P6-PI-KERNEL.md`
+- P0 调用链地图: `docs/learning/MAP.md`
 
 旧版 Vue + FastAPI + LangChain 代码保留在分支 `legacy-vue-fastapi`。
 
@@ -13,7 +15,7 @@
 
 ## 前置条件
 
-- Node.js 18+
+- Node.js 22.19+
 - [pnpm](https://pnpm.io/) 9.x（仓库锁定 `pnpm@9.15.0`）
 
 ```bash
@@ -28,13 +30,18 @@ pnpm install
 
 | 变量 | 说明 |
 |------|------|
-| `OPENAI_API_KEY` | OpenAI 兼容 API 密钥（必填才能跑真模型） |
+| `OPENAI_API_KEY` | OpenAI 兼容 API 密钥（环境变量回退；设置页也可写入 Pi auth） |
 | `OPENAI_BASE_URL` | 可选；默认配置见 `packages/shared` 的 `defaultAppConfig()`（通常含 `/v1`） |
 | `PORT` | 可选；Server 端口，默认 `9800`（Windows 上 8741–8940 常被 Hyper-V 保留，勿占用） |
 
-首次启动 Server 会在 `~/.agent2026/config.yaml` 写入默认配置（若不存在）。SQLite 数据：`~/.agent2026/data.sqlite`。
+首次启动 Server 会在 `~/.agent2026/config.yaml` 写入默认配置（若不存在）。
 
-**安全：** 密钥只经环境变量引用，勿提交 `.env`。
+- 会话：`~/.agent2026/pi-sessions/`（JSONL）
+- 对话密钥：`~/.agent2026/pi/auth.json`
+- 自定义模型目录：`~/.agent2026/pi/models.json`
+- Trace 等仍用 SQLite：`~/.agent2026/data.sqlite`
+
+**安全：** 勿提交 `.env` 或 `~/.agent2026/pi/auth.json`。
 
 ---
 
@@ -70,7 +77,7 @@ pnpm dev:desktop   # 终端 2
 ### 测试
 
 ```bash
-pnpm test                 # 全仓 Vitest（67 项）
+pnpm test                 # 全仓 Vitest
 pnpm build                # turbo build（若各包已配置）
 ```
 
@@ -86,6 +93,12 @@ Desktop live spawn 集成测（可选，较慢）：
 pnpm --filter @agent2026/desktop exec vitest run --config vitest.live.config.ts
 ```
 
+Electron 工作台冒烟（Playwright 启动真实窗口，覆盖 P6 清单：启动 Server、流式对话、`read_file`/路径逃逸、`ask_all` 允许与拒绝、停止、Trace，以及设置 / MCP / 记忆页）：
+
+```bash
+pnpm test:e2e
+```
+
 ---
 
 ## 包结构
@@ -93,9 +106,10 @@ pnpm --filter @agent2026/desktop exec vitest run --config vitest.live.config.ts
 | 路径 | 职责 |
 |------|------|
 | `packages/shared` | Zod 配置、HTTP/WS 契约、`RunEvent` |
-| `packages/core` | Ports、ReAct Runner、内置工具 |
-| `packages/providers` | OpenAI 兼容 `ModelPort` |
-| `packages/server` | Fastify + SQLite + WS |
-| `apps/desktop` | Electron 壳 + 占位 React 工作台 |
-| `packages/mcp` | MCP Client（官方 SDK）→ 命名空间 ToolPort |
+| `packages/core` | 权限门、ToolPort / TracePort 等类型；自研 ReAct Runner 已退出对话主路径 |
+| `packages/providers` | 遗留 OpenAI 兼容 `ModelPort`；对话主路径已改走 `pi-ai` |
+| `packages/server` | Fastify + Pi `Agent` + JSONL 会话 + SQLite Trace + WS |
+| `apps/desktop` | Electron 工作台（HTTP/WS；不导入 Pi） |
+| `packages/mcp` | OpenViking MCP Client（官方 SDK）→ 命名空间 ToolPort |
+| `packages/openviking-runtime` | OpenViking Python 运行时 |
 | `packages/sidecar-python` | P3 占位 |

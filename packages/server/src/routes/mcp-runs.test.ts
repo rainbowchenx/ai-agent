@@ -2,7 +2,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ModelPort, ToolPort } from "@agent2026/core";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type {
   CreateSessionResponse,
   GetRunTraceResponse,
@@ -12,7 +13,8 @@ import type {
 import { defaultAppConfig } from "@agent2026/shared";
 import { stringify as stringifyYaml } from "yaml";
 import { createApp } from "../app.js";
-import type { McpSupervisor } from "../mcp/supervisor.js";
+import type { GeneralMcpSupervisor } from "../pi/general-mcp-supervisor.js";
+import { createFauxAppModels, piTestPaths } from "../pi/test-runtime.js";
 
 async function collectUntilEnd(
   ws: { on: (event: string, listener: (data: Buffer) => void) => void },
@@ -70,23 +72,27 @@ describe("MCP tools through permission and trace", () => {
     config.agents.default.tools.mcpServers = ["mcpdemo"];
     await writeFile(join(dir, "config.yaml"), stringifyYaml(config), "utf8");
 
-    const mcpPort: ToolPort = {
-      list: () => [
-        {
-          name: "mcpdemo__echo",
-          description: "echo",
-          parameters: {
-            type: "object",
-            properties: { text: { type: "string" } },
+    const echoTool: AgentTool = {
+      name: "mcpdemo__echo",
+      label: "echo",
+      description: "echo",
+      parameters: {
+        type: "object",
+        properties: { text: { type: "string" } },
+      },
+      execute: async (_toolCallId, params) => ({
+        content: [
+          {
+            type: "text",
+            text: String((params as { text?: string }).text ?? ""),
           },
-        },
-      ],
-      execute: async (_name, args) => String(args.text ?? ""),
+        ],
+        details: undefined,
+      }),
     };
 
-    const mcp: McpSupervisor = {
+    const generalMcp: GeneralMcpSupervisor = {
       reconcile: async () => undefined,
-      getPort: (name) => (name === "mcpdemo" ? mcpPort : undefined),
       getStatus: () => [
         {
           name: "mcpdemo",
@@ -99,32 +105,27 @@ describe("MCP tools through permission and trace", () => {
       ],
       refreshTools: async () => undefined,
       shutdown: async () => undefined,
+      listAgentTools: (mounted) =>
+        mounted.includes("mcpdemo") ? [echoTool] : [],
     };
 
-    let turn = 0;
-    const model: ModelPort = {
-      id: "mock-mcp-ask",
-      async *stream() {
-        turn += 1;
-        if (turn === 1) {
-          yield {
-            type: "tool_call",
-            id: "call_mcp_1",
-            name: "mcpdemo__echo",
-            arguments: { text: "ping" },
-          };
-          return;
-        }
-        yield { type: "text_delta", text: "done" };
-      },
-    };
+    const runtime = createFauxAppModels();
+    runtime.faux.setResponses([
+      fauxAssistantMessage(
+        [fauxToolCall("mcpdemo__echo", { text: "ping" }, { id: "call_mcp_1" })],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("done"),
+    ]);
 
     app = await createApp({
       configPath: join(dir, "config.yaml"),
+      credentialsPath: join(dir, "credentials.yaml"),
       dbPath: join(dir, "data.sqlite"),
       workspaceRoot: dir,
-      model,
-      mcp,
+      piModels: runtime.models,
+      ...piTestPaths(dir),
+      generalMcp,
       skipMcpReconcile: true,
       skipOpenVikingReconcile: true,
     });

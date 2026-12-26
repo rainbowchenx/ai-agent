@@ -3,12 +3,17 @@ import type {
   GetRunTraceResponse,
   ListSessionRunsResponse,
 } from "@agent2026/shared";
-import type { SqliteSessionStore } from "../store/sqlite-session-store.js";
+import {
+  isSafeSessionId,
+  type JsonlPiSessionStore,
+} from "../pi/jsonl-session-store.js";
 import type { SqliteTracePort } from "../store/sqlite-trace-port.js";
+import { rejectIfSessionMigrationFailed } from "./session-migration-guard.js";
 
 export type TraceRouteDeps = {
-  sessionStore: SqliteSessionStore;
+  sessionStore: JsonlPiSessionStore;
   tracePort: SqliteTracePort;
+  migrationFailed?: boolean;
 };
 
 export function registerTraceRoutes(
@@ -21,6 +26,15 @@ export function registerTraceRoutes(
   }>("/sessions/:sessionId/runs", async (request, reply): Promise<
     ListSessionRunsResponse | undefined
   > => {
+    if (
+      await rejectIfSessionMigrationFailed(deps.migrationFailed, reply)
+    ) {
+      return;
+    }
+    if (!isSafeSessionId(request.params.sessionId)) {
+      await reply.code(400).send({ error: "invalid_session_id" });
+      return;
+    }
     const session = await deps.sessionStore.get(request.params.sessionId);
     if (!session) {
       await reply.code(404).send({ error: "not_found" });

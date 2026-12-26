@@ -1,4 +1,4 @@
-import type { ModelPort, ToolPort } from "@agent2026/core";
+import type { ToolPort } from "@agent2026/core";
 import type { AppConfig, DistillStatusView } from "@agent2026/shared";
 import {
   DISTILL_DEDUPE_CACHE,
@@ -20,11 +20,17 @@ export type DistillJob = {
   toolSummaries?: Array<{ name: string; ok: boolean; snippet?: string }>;
 };
 
+export type DistillCompleteText = (input: {
+  system: string;
+  user: string;
+  signal?: AbortSignal;
+}) => Promise<string>;
+
 export type MemoryConsolidatorDeps = {
   getConfig: () => AppConfig;
   getOpenVikingStatus: () => { status: string; enabled: boolean };
   getOpenVikingPort: () => ToolPort | undefined;
-  getModel: () => ModelPort;
+  completeText: DistillCompleteText;
 };
 
 export type MemoryConsolidator = {
@@ -88,16 +94,11 @@ export function createMemoryConsolidator(
   }
 
   async function collectModelText(job: DistillJob): Promise<string> {
-    const model = deps.getModel();
     const signal = AbortSignal.timeout(DISTILL_TIMEOUT_MS);
     const messages = buildDistillPrompt(job);
-    let text = "";
-    for await (const event of model.stream({ messages, tools: [], signal })) {
-      if (event.type === "text_delta") {
-        text += event.text;
-      }
-    }
-    return text;
+    const system = messages.find((m) => m.role === "system")?.content ?? "";
+    const user = messages.find((m) => m.role === "user")?.content ?? "";
+    return deps.completeText({ system, user, signal });
   }
 
   async function processJob(job: DistillJob): Promise<void> {
