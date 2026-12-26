@@ -1,3 +1,20 @@
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+
+function findPnpmWorkspaceRoot(start: string): string | undefined {
+  let current = resolve(start);
+  while (true) {
+    if (existsSync(join(current, "pnpm-workspace.yaml"))) {
+      return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      return undefined;
+    }
+    current = parent;
+  }
+}
+
 export function resolveWorkspaceRoot(input: {
   explicit?: string;
   env?: NodeJS.ProcessEnv;
@@ -12,5 +29,6 @@ export function resolveWorkspaceRoot(input: {
   if (fromEnv) {
     return fromEnv;
   }
-  return input.cwd ?? process.cwd();
+  const cwd = input.cwd ?? process.cwd();
+  return findPnpmWorkspaceRoot(cwd) ?? cwd;
 }

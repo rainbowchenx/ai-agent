@@ -102,6 +102,7 @@ export async function runPiSession(
         tools: input.tools ?? [],
       },
       sessionId,
+      toolExecution: "sequential",
       beforeToolCall: createBeforeToolCall({
         policy: input.permissions,
         broker: input.broker,

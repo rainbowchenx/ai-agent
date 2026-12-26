@@ -38,7 +38,8 @@ function timestampFromCreatedAt(createdAt?: string): number {
 
 function mapLegacyMessage(
   message: LegacyMessage,
-  createdAt?: string,
+  createdAt: string | undefined,
+  toolNames: Map<string, string>,
 ): AgentMessage | undefined {
   const timestamp = timestampFromCreatedAt(createdAt);
 
@@ -51,7 +52,7 @@ function mapLegacyMessage(
       return {
         role: "toolResult",
         toolCallId: message.toolCallId,
-        toolName: "unknown",
+        toolName: toolNames.get(message.toolCallId) ?? "unknown",
         content: [{ type: "text", text: message.content }],
         isError: false,
         timestamp,
@@ -149,16 +150,36 @@ export async function migrateSqliteSessions(input: {
       continue;
     }
 
+    const existing = await jsonl.get(session.id);
+    if (existing) {
+      const existingMessages = await jsonl.getMessages(session.id);
+      if (existingMessages.length > 0) {
+        sessionIds.push(session.id);
+        migratedIds.add(session.id);
+        skipped++;
+        await writeMigrationMarker(markerPath, { done: false, sessionIds });
+        continue;
+      }
+    }
+
     const rows = await sqlite.getMessageRows(session.id);
+    const toolNames = new Map<string, string>();
     const messages: AgentMessage[] = [];
     for (const row of rows) {
-      const mapped = mapLegacyMessage(row.message, row.createdAt);
+      if (row.message.role === "assistant") {
+        for (const toolCall of row.message.toolCalls ?? []) {
+          toolNames.set(toolCall.id, toolCall.name);
+        }
+      }
+      const mapped = mapLegacyMessage(row.message, row.createdAt, toolNames);
       if (mapped) {
         messages.push(mapped);
       }
     }
 
-    await jsonl.create({ id: session.id, title: session.title });
+    if (!existing) {
+      await jsonl.create({ id: session.id, title: session.title });
+    }
     if (messages.length > 0) {
       await jsonl.appendMessages(session.id, messages);
     }

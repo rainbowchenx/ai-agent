@@ -32,7 +32,7 @@ Desktop WS { type: "run", sessionId, content }
 Desktop  ws-client → apply-run-event
 ```
 
-权限挂钩在 `beforeToolCall`：先 `permission_request`，允许后才 `tool_start`。`mapAgentEvent` 忽略 Pi 的 `tool_execution_start`，避免在授权前出工具卡。
+权限挂钩在 `beforeToolCall`：先 `permission_request`，允许后才 `tool_start`。`mapAgentEvent` 忽略 Pi 的 `tool_execution_start`，避免在授权前出工具卡。对话循环显式使用 `toolExecution: "sequential"`，同一轮多个工具按「确认 → 执行 → 再确认」推进。工作区根优先 `WORKSPACE_ROOT`，否则从当前目录向上找 `pnpm-workspace.yaml`，避免 `pnpm dev:server` 把 cwd 落到 `packages/server`。通用 HTTP MCP 只接 Streamable HTTP。
 
 ## 手工冒烟
 

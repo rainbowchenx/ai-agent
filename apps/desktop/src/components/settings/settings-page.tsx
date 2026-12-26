@@ -15,6 +15,11 @@ import {
   Sun,
   User,
 } from "lucide-react";
+import {
+  extraProviderIds,
+  providerFormat,
+  resolveProviderId,
+} from "@/lib/provider-id";
 import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useUiStore } from "@/stores/ui-store";
@@ -34,7 +39,7 @@ const SECTIONS = [
 
 type SectionId = (typeof SECTIONS)[number]["id"];
 
-type ProviderId = "openai" | "anthropic" | "custom";
+type ProviderId = string;
 
 const PROVIDER_PRESETS: Record<
   ProviderId,
@@ -69,12 +74,12 @@ const PROVIDER_PRESETS: Record<
   },
 };
 
-function resolveProviderId(config: AppConfig): ProviderId {
-  const id = config.providers.default;
-  if (id === "openai" || id === "anthropic" || id === "custom") {
-    return id;
-  }
-  return "openai";
+function presetFor(providerId: string) {
+  return providerId === "openai" ||
+    providerId === "anthropic" ||
+    providerId === "custom"
+    ? PROVIDER_PRESETS[providerId]
+    : undefined;
 }
 
 function entryBaseUrl(config: AppConfig, providerId: string): string {
@@ -82,14 +87,14 @@ function entryBaseUrl(config: AppConfig, providerId: string): string {
   if (entry && "baseUrl" in entry && typeof entry.baseUrl === "string") {
     return entry.baseUrl;
   }
-  return PROVIDER_PRESETS[providerId as ProviderId]?.baseUrl ?? "";
+  return presetFor(providerId)?.baseUrl ?? "";
 }
 
 function entryApiKeyEnv(config: AppConfig, providerId: string): string {
   const entry = config.providers.entries[providerId];
   return (
     entry?.apiKeyEnv ??
-    PROVIDER_PRESETS[providerId as ProviderId]?.apiKeyEnv ??
+    presetFor(providerId)?.apiKeyEnv ??
     "OPENAI_API_KEY"
   );
 }
@@ -99,7 +104,7 @@ function entryModels(config: AppConfig, providerId: string): string[] {
   if (entry?.models && entry.models.length > 0) {
     return entry.models;
   }
-  return PROVIDER_PRESETS[providerId as ProviderId]?.models ?? [];
+  return presetFor(providerId)?.models ?? [];
 }
 
 function isProviderConfigured(
@@ -215,19 +220,30 @@ export function SettingsPage() {
   }, [settingsSection, loading]);
 
   const applyProviderPreset = (id: ProviderId) => {
-    const preset = PROVIDER_PRESETS[id];
+    const preset = presetFor(id);
     setProviderId(id);
     setProviderBaseUrl(
-      config ? entryBaseUrl(config, id) || preset.baseUrl : preset.baseUrl,
+      config
+        ? entryBaseUrl(config, id) || preset?.baseUrl || ""
+        : preset?.baseUrl || "",
     );
     setApiKeyEnv(
-      config ? entryApiKeyEnv(config, id) || preset.apiKeyEnv : preset.apiKeyEnv,
+      config
+        ? entryApiKeyEnv(config, id) || preset?.apiKeyEnv || "OPENAI_API_KEY"
+        : preset?.apiKeyEnv || "OPENAI_API_KEY",
     );
-    const models = config ? entryModels(config, id) : preset.models;
-    setModelName(models[0] ?? preset.models[0] ?? "");
+    const models = config ? entryModels(config, id) : preset?.models ?? [];
+    setModelName(models[0] ?? preset?.models[0] ?? "");
     setApiKeyDraft("");
     clearHints();
   };
+
+  const providerChips = [
+    ["openai", "OpenAI"],
+    ["anthropic", "Anthropic"],
+    ["custom", "自定义"],
+    ...extraProviderIds(config).map((id) => [id, id] as const),
+  ] as const;
 
   const credential = credentials[providerId];
   const keyFromEnv = credential?.source === "env";
@@ -290,13 +306,7 @@ export function SettingsPage() {
                   <div className="field-group">
                     <span className="field-label">默认 Provider</span>
                     <div className="provider-segment" role="radiogroup">
-                      {(
-                        [
-                          ["openai", "OpenAI"],
-                          ["anthropic", "Anthropic"],
-                          ["custom", "自定义"],
-                        ] as const
-                      ).map(([id, label]) => (
+                      {providerChips.map(([id, label]) => (
                         <button
                           key={id}
                           type="button"
@@ -356,6 +366,21 @@ export function SettingsPage() {
                       }
                       onEdit={() => applyProviderPreset("custom")}
                     />
+                    {extraProviderIds(config).map((id) => (
+                      <ProviderCard
+                        key={id}
+                        name={id}
+                        meta={
+                          config ? entryBaseUrl(config, id) || "未设置" : "未设置"
+                        }
+                        configured={
+                          config
+                            ? isProviderConfigured(config, credentials, id)
+                            : false
+                        }
+                        onEdit={() => applyProviderPreset(id)}
+                      />
+                    ))}
                   </div>
 
                   <div className="field-group input-medium">
@@ -459,13 +484,12 @@ export function SettingsPage() {
                           return;
                         }
                         setAppearanceHint(null);
-                        const preset = PROVIDER_PRESETS[providerId];
                         const existing = config
                           ? entryModels(config, providerId)
                           : [];
                         void saveProvider(baseUrl, {
                           providerId,
-                          format: preset.format,
+                          format: providerFormat(config, providerId),
                           baseUrl: providerBaseUrl.trim(),
                           apiKeyEnv: apiKeyEnv.trim(),
                           model: `${providerId}/${modelName.trim()}`,

@@ -1,3 +1,7 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { resolveWorkspaceRoot } from "./workspace-root.js";
 
@@ -28,5 +32,19 @@ describe("resolveWorkspaceRoot", () => {
         cwd: "/cwd",
       }),
     ).toBe("/cwd");
+  });
+
+  it("walks up from the server package directory to pnpm-workspace.yaml", () => {
+    const root = mkdtempSync(join(tmpdir(), "agent2026-ws-"));
+    writeFileSync(join(root, "pnpm-workspace.yaml"), "packages: []\n");
+    const serverDir = join(root, "packages", "server");
+    mkdirSync(serverDir, { recursive: true });
+
+    expect(
+      resolveWorkspaceRoot({
+        env: {},
+        cwd: serverDir,
+      }),
+    ).toBe(root);
   });
 });

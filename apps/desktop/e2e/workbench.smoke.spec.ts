@@ -49,6 +49,9 @@ test("launches desktop, starts the local server, and opens settings", async () =
   await expect(window.locator('[data-settings-nav="section-permissions"]')).toBeVisible();
   await expect(window.locator('[data-settings-nav="section-mcp"]')).toBeVisible();
   await expect(window.locator('[data-settings-nav="section-memory"]')).toBeVisible();
+  await expect(window.getByRole("radio", { name: "OpenAI" })).toBeVisible();
+  await expect(window.getByRole("radio", { name: "Anthropic" })).toBeVisible();
+  await expect(window.getByRole("radio", { name: "自定义" })).toBeVisible();
 });
 
 test("keeps the composer usable while Trace is open", async () => {
@@ -203,6 +206,14 @@ test("MCP settings list ready servers and a namespaced tool can run", async () =
   await expect(filesystemRow.locator(".mcp-status-pill")).toContainText("ready");
   await filesystemRow.getByRole("button", { name: "展开 filesystem 工具" }).click();
   await expect(filesystemRow).toContainText("filesystem__list_allowed_directories");
+  await window.getByRole("button", { name: "添加 MCP" }).click();
+  await window.locator("#mcp-transport").selectOption("http");
+  await expect(
+    window.getByText("HTTP MCP 使用 Streamable HTTP。当前内核的 Pi MCP 不提供 SSE 传输。"),
+  ).toBeVisible();
+  await expect(window.locator("#mcp-subtype")).toHaveCount(0);
+  await expect(window.getByRole("option", { name: "SSE" })).toHaveCount(0);
+  await window.getByRole("button", { name: "取消" }).click();
 
   await createSession(window, `e2e-mcp-${Date.now()}`);
   await sendMessage(

@@ -171,6 +171,59 @@ describe("runPiSession", () => {
     expect(events.some((event) => event.type === "tool_start")).toBe(false);
   });
 
+  it("asks and finishes each tool before the next ask_all confirmation", async () => {
+    const { faux, models, model } = createFauxRuntime();
+    faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("echo", { text: "one" }, { id: "call-1" }),
+          fauxToolCall("echo", { text: "two" }, { id: "call-2" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("done"),
+    ]);
+
+    const broker = new PermissionBroker();
+    const events: RunEvent[] = [];
+    const pending = runPiSession({
+      models,
+      model,
+      systemPrompt: "You are helpful.",
+      messages: [],
+      userText: "use echo twice",
+      tools: [echoTool],
+      permissions: { mode: "ask_all", allowlist: [] },
+      broker,
+      sessionId: "session-1",
+      runId: "run-1",
+      onEvent: (event) => {
+        events.push(event);
+        if (event.type === "permission_request") {
+          queueMicrotask(() => {
+            broker.respond({ requestId: event.requestId, allow: true });
+          });
+        }
+      },
+    });
+
+    const result = await pending;
+    expect(result.reason).toBe("completed");
+    const interesting = events
+      .filter((event) =>
+        ["permission_request", "tool_start", "tool_end"].includes(event.type),
+      )
+      .map((event) => event.type);
+    expect(interesting).toEqual([
+      "permission_request",
+      "tool_start",
+      "tool_end",
+      "permission_request",
+      "tool_start",
+      "tool_end",
+    ]);
+  });
+
   it("aborts an in-flight prompt and returns stopped", async () => {
     const { faux, models, model } = createFauxRuntime();
     let releaseStarted: (() => void) | undefined;
