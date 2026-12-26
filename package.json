@@ -10,6 +10,7 @@
     "dev:desktop": "pnpm --filter @agent2026/desktop dev",
     "smoke:p0": "pnpm --filter @agent2026/server exec tsx --env-file=../../.env ../../scripts/smoke-p0.ts",
     "smoke:trace": "pnpm --filter @agent2026/server exec tsx ../../scripts/smoke-trace.ts",
+    "test:e2e": "pnpm --filter @agent2026/desktop test:e2e",
     "ov:sync": "uv sync --project packages/openviking-runtime"
   },
   "devDependencies": {

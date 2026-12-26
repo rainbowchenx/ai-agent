@@ -13,5 +13,8 @@ coverage/
 out/
 release/
 .vite/
+test-results/
+playwright-report/
+blob-report/
 
 .superpowers/

@@ -93,6 +93,12 @@ Desktop live spawn 集成测（可选，较慢）：
 pnpm --filter @agent2026/desktop exec vitest run --config vitest.live.config.ts
 ```
 
+Electron 工作台冒烟（Playwright 启动真实窗口，覆盖 P6 清单：启动 Server、流式对话、`read_file`/路径逃逸、`ask_all` 允许与拒绝、停止、Trace，以及设置 / MCP / 记忆页）：
+
+```bash
+pnpm test:e2e
+```
+
 ---
 
 ## 包结构
