@@ -1,0 +1,13 @@
+{
+  "id": "missing-material",
+  "title": "读取缺失文件",
+  "scenario": "missing-file",
+  "userText": "read missing.txt",
+  "maxTurns": 8,
+  "expect": {
+    "reason": "completed",
+    "detail": "missing_material",
+    "taskOutcome": "partial"
+  },
+  "currentCapability": "implemented"
+}

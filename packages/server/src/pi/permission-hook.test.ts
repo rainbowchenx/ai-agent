@@ -52,6 +52,62 @@ describe("createBeforeToolCall", () => {
     expect(events.some((event) => event.type === "tool_start")).toBe(false);
   });
 
+  it("auto-allows read_file in default mode", async () => {
+    const events: RunEvent[] = [];
+    const beforeToolCall = createBeforeToolCall({
+      policy: { mode: "default", allowlist: [] },
+      broker: new PermissionBroker(),
+      sessionId: "session-1",
+      runId: "run-1",
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+
+    await expect(
+      beforeToolCall(toolContext("read_file", { path: "a.txt" })),
+    ).resolves.toBeUndefined();
+    expect(events.some((event) => event.type === "permission_request")).toBe(
+      false,
+    );
+    expect(events).toContainEqual({
+      type: "tool_start",
+      runId: "run-1",
+      toolCallId: "call-1",
+      name: "read_file",
+      arguments: { path: "a.txt" },
+    });
+  });
+
+  it("asks before http_fetch in default mode", async () => {
+    const broker = new PermissionBroker();
+    const events: RunEvent[] = [];
+    const beforeToolCall = createBeforeToolCall({
+      policy: { mode: "default", allowlist: [] },
+      broker,
+      sessionId: "session-1",
+      runId: "run-1",
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+
+    const pending = beforeToolCall(
+      toolContext("http_fetch", { path: "https://example.com" }),
+    );
+    await viWaitForEvent(events);
+    const request = events.find((event) => event.type === "permission_request");
+    expect(request).toMatchObject({
+      type: "permission_request",
+      toolName: "http_fetch",
+    });
+    if (request?.type !== "permission_request") {
+      throw new Error("missing permission_request");
+    }
+    broker.respond({ requestId: request.requestId, allow: true });
+    await expect(pending).resolves.toBeUndefined();
+  });
+
   it("emits permission_request and waits for the broker in ask_all", async () => {
     const broker = new PermissionBroker();
     const events: RunEvent[] = [];

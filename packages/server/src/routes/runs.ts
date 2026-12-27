@@ -23,6 +23,7 @@ import {
 } from "../pi/image-attachment.js";
 import { projectPiMessageForDistill } from "../pi/project-message.js";
 import { runPiSession } from "../pi/run-session.js";
+import { shouldDistillRun } from "../pi/task-outcome.js";
 import {
   COMPACT_NOTICE,
   compactIfNeeded,
@@ -34,6 +35,8 @@ import type { SqliteTracePort } from "../store/sqlite-trace-port.js";
 import { createRunTraceRecorder } from "../trace/run-trace-recorder.js";
 import type { RunHub } from "../ws/run-hub.js";
 import { SESSION_MIGRATION_FAILED_MESSAGE } from "./session-migration-guard.js";
+import { resolveSessionWorkspace } from "../workspace/resolve-session-workspace.js";
+import type { WorkspaceTrustStore } from "../workspace/workspace-trust.js";
 
 export type RunRouteDeps = {
   getConfig: () => AppConfig;
@@ -43,6 +46,8 @@ export type RunRouteDeps = {
   permissionBroker: PermissionBroker;
   models: Models;
   workspaceRoot: string;
+  trust?: WorkspaceTrustStore;
+  requireTrust?: boolean;
   migrationFailed?: boolean;
   generalMcp?: GeneralMcpSupervisor;
   memory?: MemoryConsolidator;
@@ -89,7 +94,7 @@ export function registerRunRoutes(
         const runId = crypto.randomUUID();
         const message = err instanceof Error ? err.message : String(err);
         send(ws, { type: "error", runId, message });
-        send(ws, { type: "run_end", runId, reason: "error" });
+        send(ws, errorRunEnd(runId));
       });
     });
   });
@@ -107,14 +112,14 @@ async function handleClientMessage(
   } catch {
     const runId = crypto.randomUUID();
     send(socket, { type: "error", runId, message: "invalid json" });
-    send(socket, { type: "run_end", runId, reason: "error" });
+    send(socket, errorRunEnd(runId));
     return;
   }
 
   if (!isWsClientMessage(parsed)) {
     const runId = crypto.randomUUID();
     send(socket, { type: "error", runId, message: "invalid message" });
-    send(socket, { type: "run_end", runId, reason: "error" });
+    send(socket, errorRunEnd(runId));
     return;
   }
 
@@ -370,7 +375,7 @@ async function startRun(
       runId,
       message: SESSION_MIGRATION_FAILED_MESSAGE,
     });
-    send(socket, { type: "run_end", runId, reason: "error" });
+    send(socket, errorRunEnd(runId));
     return;
   }
 
@@ -380,7 +385,7 @@ async function startRun(
       runId,
       message: `Invalid session id: ${request.sessionId}`,
     });
-    send(socket, { type: "run_end", runId, reason: "error" });
+    send(socket, errorRunEnd(runId));
     return;
   }
 
@@ -392,18 +397,27 @@ async function startRun(
         runId,
         message: `Session not found: ${request.sessionId}`,
       });
-      send(socket, { type: "run_end", runId, reason: "error" });
+      send(socket, errorRunEnd(runId));
       return;
     }
 
     let images: ReturnType<typeof assertRunnablePayload>;
     let runtime: ReturnType<typeof assembleRuntime>;
     let thinkingLevel: import("@agent2026/shared").ThinkingLevel;
+    let workspaceRoot = deps.workspaceRoot;
     try {
       images = assertRunnablePayload(request.content, request.images);
+      if (deps.trust) {
+        workspaceRoot = await resolveSessionWorkspace({
+          session,
+          fallbackRoot: deps.workspaceRoot,
+          requireTrust: Boolean(deps.requireTrust),
+          trust: deps.trust,
+        });
+      }
       runtime = assembleRuntime({
         config: deps.getConfig(),
-        workspaceRoot: deps.workspaceRoot,
+        workspaceRoot,
         models: deps.models,
         generalMcp: deps.generalMcp,
       });
@@ -422,7 +436,7 @@ async function startRun(
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       send(socket, { type: "error", runId, message });
-      send(socket, { type: "run_end", runId, reason: "error" });
+      send(socket, errorRunEnd(runId));
       return;
     }
 
@@ -504,6 +518,7 @@ async function startRun(
         traceId,
         maxTurns: runtime.maxTurns,
         maxToolCalls: runtime.maxToolCalls,
+        workspaceRoot,
         images,
         thinkingLevel,
         signal: controller.signal,
@@ -551,7 +566,7 @@ async function startRun(
       }
       await recorder.flush();
 
-      if (pendingEnd?.reason === "completed" && deps.memory) {
+      if (pendingEnd && shouldDistillRun(pendingEnd) && deps.memory) {
         try {
           const distillMessages = [
             { role: "user", content: request.content },
@@ -574,7 +589,7 @@ async function startRun(
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      pendingEnd = { type: "run_end", runId, reason: "error" };
+      pendingEnd = errorRunEnd(runId);
       if (recorder) {
         recorder.onEvent({ type: "error", runId, message });
         recorder.onEvent(pendingEnd);
@@ -594,7 +609,7 @@ async function startRun(
     if (socketRuns.has(runId)) {
       await releaseLiveRunSlot(deps, runId, socketRuns);
     }
-    send(socket, { type: "run_end", runId, reason: "error" });
+    send(socket, errorRunEnd(runId));
   }
 }
 
@@ -607,7 +622,7 @@ async function startContinue(
   const runId = crypto.randomUUID();
   const reject = (message: string): void => {
     send(socket, { type: "error", runId, message });
-    send(socket, { type: "run_end", runId, reason: "error" });
+    send(socket, errorRunEnd(runId));
   };
 
   if (deps.migrationFailed) {
@@ -644,10 +659,19 @@ async function startContinue(
 
     let runtime: ReturnType<typeof assembleRuntime>;
     let thinkingLevel: import("@agent2026/shared").ThinkingLevel;
+    let workspaceRoot = deps.workspaceRoot;
     try {
+      if (deps.trust) {
+        workspaceRoot = await resolveSessionWorkspace({
+          session,
+          fallbackRoot: deps.workspaceRoot,
+          requireTrust: Boolean(deps.requireTrust),
+          trust: deps.trust,
+        });
+      }
       runtime = assembleRuntime({
         config: deps.getConfig(),
-        workspaceRoot: deps.workspaceRoot,
+        workspaceRoot,
         models: deps.models,
         generalMcp: deps.generalMcp,
       });
@@ -736,6 +760,7 @@ async function startContinue(
         traceId,
         maxTurns: runtime.maxTurns,
         maxToolCalls: runtime.maxToolCalls,
+        workspaceRoot,
         thinkingLevel,
         signal: controller.signal,
         afterRunStart: async (agent) => {
@@ -802,7 +827,7 @@ async function startContinue(
       }
       await recorder.flush();
 
-      if (pendingEnd?.reason === "completed" && deps.memory) {
+      if (pendingEnd && shouldDistillRun(pendingEnd) && deps.memory) {
         try {
           const distillMessages = newMessages
             .map(projectPiMessageForDistill)
@@ -822,7 +847,7 @@ async function startContinue(
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      pendingEnd = { type: "run_end", runId, reason: "error" };
+      pendingEnd = errorRunEnd(runId);
       if (recorder) {
         recorder.onEvent({ type: "error", runId, message });
         recorder.onEvent(pendingEnd);
@@ -842,8 +867,18 @@ async function startContinue(
     if (socketRuns.has(runId)) {
       await releaseLiveRunSlot(deps, runId, socketRuns);
     }
-    send(socket, { type: "run_end", runId, reason: "error" });
+    send(socket, errorRunEnd(runId));
   }
+}
+
+function errorRunEnd(runId: string): Extract<RunEvent, { type: "run_end" }> {
+  return {
+    type: "run_end",
+    runId,
+    reason: "error",
+    detail: "error",
+    taskOutcome: "unverifiable",
+  };
 }
 
 function send(socket: WsSocket, event: RunEvent): void {

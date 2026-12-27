@@ -2,6 +2,11 @@
 
 本地可插拔 Agent Runtime + Electron 工作台；学习笔记见 `docs/learning/`。
 
+> [!IMPORTANT]
+> **[重要 · Pi Agent 客户端产品路线图与验收清单](docs/IMPORTANT-agent-client-roadmap.md)**
+>
+> 当前能力、差异化方向、发布阻塞项和开发顺序。
+
 - 当前内核规格: `docs/superpowers/specs/2026-12-25-pi-agent-kernel-design.md`
 - 原 Runtime 规格: `docs/superpowers/specs/2026-09-05-agent-runtime-design.md`（内核主路径已被 Pi 规格替代）
 - P0 实现计划: `docs/superpowers/plans/2026-09-05-agent-runtime-p0.md`

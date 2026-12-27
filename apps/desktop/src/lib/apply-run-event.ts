@@ -2,7 +2,9 @@ import type {
   ImageAttachment,
   MessageDto,
   MessageUsage,
+  RunEndDetail,
   RunEvent,
+  TaskOutcome,
 } from "@agent2026/shared";
 import { applyTraceEvent, type TraceNode } from "./trace-nodes.js";
 
@@ -50,6 +52,8 @@ export type RunProjection = {
   status: RunStatus;
   traceNodes: TraceNode[];
   runUsage?: MessageUsage;
+  taskOutcome?: TaskOutcome;
+  taskDetail?: RunEndDetail;
 };
 
 export function emptyProjection(): RunProjection {
@@ -124,6 +128,8 @@ export function applyRunEvent(
       next.traceId = event.traceId;
       next.status = "running";
       next.runUsage = undefined;
+      next.taskOutcome = undefined;
+      next.taskDetail = undefined;
       return next;
     case "usage": {
       next.runUsage = addUsage(next.runUsage, event.usage);
@@ -261,6 +267,8 @@ export function applyRunEvent(
     case "run_end":
       finalizeStreaming(next.items);
       next.status = event.reason;
+      next.taskOutcome = event.taskOutcome;
+      next.taskDetail = event.detail;
       if (!next.runId) {
         next.runId = event.runId;
       }

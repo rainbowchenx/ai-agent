@@ -29,6 +29,7 @@ import {
 import type { SqliteTracePort } from "../store/sqlite-trace-port.js";
 import type { RunHub } from "../ws/run-hub.js";
 import { rejectIfSessionMigrationFailed } from "./session-migration-guard.js";
+import type { WorkspaceTrustStore } from "../workspace/workspace-trust.js";
 
 export type SessionsRouteDeps = {
   sessionStore: JsonlPiSessionStore;
@@ -39,6 +40,8 @@ export type SessionsRouteDeps = {
   getConfig?: () => AppConfig;
   models?: Models;
   workspaceRoot?: string;
+  trust?: WorkspaceTrustStore;
+  requireTrust?: boolean;
 };
 
 export function registerSessionsRoutes(
@@ -54,6 +57,8 @@ export function registerSessionsRoutes(
     getConfig,
     models,
     workspaceRoot,
+    trust,
+    requireTrust,
   } = deps;
 
   app.post<{ Body: CreateSessionRequest | undefined }>(
@@ -63,7 +68,19 @@ export function registerSessionsRoutes(
         return;
       }
       const title = request.body?.title;
-      return sessionStore.create(title ? { title } : undefined);
+      let boundRoot: string | undefined;
+      if (requireTrust) {
+        const trusted = trust?.list()[0];
+        if (trusted && (await trust?.isTrusted(trusted.path))) {
+          boundRoot = trusted.path;
+        }
+      } else {
+        boundRoot = workspaceRoot;
+      }
+      return sessionStore.create({
+        ...(title ? { title } : {}),
+        ...(boundRoot ? { workspaceRoot: boundRoot } : {}),
+      });
     },
   );
 
@@ -94,10 +111,47 @@ export function registerSessionsRoutes(
       return {
         id: session.id,
         title: session.title,
+        workspaceRoot: session.workspaceRoot,
+        workspaceBound: Boolean(session.workspaceRoot),
         messages: rows
           .map(projectPiMessageRow)
           .filter((row): row is NonNullable<typeof row> => row !== undefined),
       };
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { path?: string } }>(
+    "/sessions/:id/workspace",
+    async (request, reply) => {
+      if (await rejectIfSessionMigrationFailed(migrationFailed, reply)) {
+        return;
+      }
+      if (!isSafeSessionId(request.params.id)) {
+        await reply.code(400).send({ error: "invalid_session_id" });
+        return;
+      }
+      const path = request.body?.path?.trim();
+      if (!path) {
+        await reply.code(400).send({ error: "invalid_path" });
+        return;
+      }
+      const existing = await sessionStore.get(request.params.id);
+      if (!existing) {
+        await reply.code(404).send({ error: "not_found" });
+        return;
+      }
+      try {
+        const trusted = trust ? await trust.trust(path) : { path };
+        const updated = await sessionStore.bindWorkspace(
+          request.params.id,
+          trusted.path,
+        );
+        return toSessionSummary(updated);
+      } catch (error) {
+        await reply.code(400).send({
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     },
   );
 
@@ -240,5 +294,7 @@ function toSessionSummary(session: PiSessionRecord): SessionSummary {
     ...(session.title ? { title: session.title } : {}),
     createdAt: session.createdAt.toISOString(),
     updatedAt: session.updatedAt.toISOString(),
+    ...(session.workspaceRoot ? { workspaceRoot: session.workspaceRoot } : {}),
+    workspaceBound: Boolean(session.workspaceRoot),
   };
 }

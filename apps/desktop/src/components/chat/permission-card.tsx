@@ -15,7 +15,33 @@ function permissionSubtitle(toolName: string): string {
   if (toolName === "read_file") {
     return "Agent 希望读取本地文件以继续完成任务";
   }
+  if (toolName === "http_fetch") {
+    return "Agent 希望访问网络以继续完成任务";
+  }
   return "Agent 希望调用该工具以继续完成任务";
+}
+
+function permissionImpact(toolName: string): string {
+  if (toolName === "read_file") {
+    return "影响：读取工作区内文件";
+  }
+  if (toolName === "http_fetch") {
+    return "影响：向外部地址发送请求";
+  }
+  return "影响：调用外部或扩展工具";
+}
+
+function permissionTarget(args: unknown): string {
+  if (args && typeof args === "object" && !Array.isArray(args)) {
+    const record = args as Record<string, unknown>;
+    if (typeof record.path === "string") {
+      return record.path;
+    }
+    if (typeof record.url === "string") {
+      return record.url;
+    }
+  }
+  return "见下方参数";
 }
 
 function formatPermissionArgs(args: unknown): string {
@@ -72,6 +98,15 @@ export function PermissionCard({
             </div>
             <div className="permission-card-subtitle">
               {permissionSubtitle(item.toolName)}
+            </div>
+            <div className="permission-card-subtitle" data-permission-target>
+              目标：{permissionTarget(item.arguments)}
+            </div>
+            <div className="permission-card-subtitle" data-permission-impact>
+              {permissionImpact(item.toolName)}
+            </div>
+            <div className="permission-card-subtitle" data-permission-expiry>
+              有效期：本次，或本会话内相同目标
             </div>
           </div>
         </div>

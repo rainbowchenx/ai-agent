@@ -30,6 +30,12 @@ function collectModelOptions(
 
 export function Workbench() {
   const error = useSessionStore((s) => s.error);
+  const sessions = useSessionStore((s) => s.sessions);
+  const selectedSessionId = useSessionStore((s) => s.selectedSessionId);
+  const bindSelectedWorkspace = useSessionStore((s) => s.bindSelectedWorkspace);
+  const selectedSession = sessions.find((item) => item.id === selectedSessionId);
+  const needsWorkspace =
+    Boolean(selectedSessionId) && selectedSession?.workspaceBound === false;
   const config = useSessionStore((s) => s.config);
   const tracePanelOpen = useSessionStore((s) => s.tracePanelOpen);
   const setDefaultModel = useSessionStore((s) => s.setDefaultModel);
@@ -88,6 +94,21 @@ export function Workbench() {
           <User />
         </button>
       </header>
+      {needsWorkspace ? (
+        <p className="border-b px-7 py-2 text-sm" data-workspace-required>
+          当前会话尚未绑定工作区。
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            data-workspace-bind
+            onClick={() => {
+              void bindSelectedWorkspace();
+            }}
+          >
+            选择并确认目录
+          </button>
+        </p>
+      ) : null}
       {error ? (
         <p
           className="border-b px-7 py-2 text-sm"

@@ -1,0 +1,13 @@
+{
+  "id": "last-turn-achieved",
+  "title": "最后一轮恰好给出最终回答",
+  "scenario": "tool-then-answer",
+  "userText": "use echo",
+  "maxTurns": 2,
+  "expect": {
+    "reason": "completed",
+    "detail": "achieved",
+    "taskOutcome": "achieved"
+  },
+  "currentCapability": "implemented"
+}

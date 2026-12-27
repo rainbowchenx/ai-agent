@@ -33,7 +33,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   try {
     if (baseUrl) {
-      await restoreDefaultPermissions(baseUrl);
+      await restoreDefaultPermissions(window);
     } else if (window) {
       await setPermissionMode(window, "default");
     }
@@ -141,6 +141,9 @@ test("shows an http_fetch tool card", async () => {
     window,
     "Use only the builtin http_fetch tool to GET https://example.com . Then reply with the status code.",
   );
+  const permission = window.locator('[data-message-kind="permission"]');
+  await expect(permission).toBeVisible({ timeout: 90_000 });
+  await permission.locator('[data-permission-action="allow"]').click();
   await waitForToolCard(window, "http_fetch");
   await waitForRunStatus(window, "completed");
 });
@@ -232,6 +235,9 @@ test("MCP settings list ready servers and a namespaced tool can run", async () =
     window,
     "Call only the MCP tool filesystem__list_allowed_directories with {}. Then reply with the tool result.",
   );
+  const permission = window.locator('[data-message-kind="permission"]');
+  await expect(permission).toBeVisible({ timeout: 90_000 });
+  await permission.locator('[data-permission-action="allow"]').click();
   await waitForToolCard(window, "filesystem__list_allowed_directories");
   await waitForRunStatus(window, "completed");
 });

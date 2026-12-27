@@ -10,6 +10,7 @@ export function ChatPane() {
   const items = useSessionStore((s) => s.run.items);
   const selectedSessionId = useSessionStore((s) => s.selectedSessionId);
   const status = useSessionStore((s) => s.run.status);
+  const taskOutcome = useSessionStore((s) => s.run.taskOutcome);
   const tracePanelOpen = useSessionStore((s) => s.tracePanelOpen);
   const setTracePanelOpen = useSessionStore((s) => s.setTracePanelOpen);
   const respondPermission = useSessionStore((s) => s.respondPermission);
@@ -26,6 +27,7 @@ export function ChatPane() {
           <h2 className="panel-title session-title">对话</h2>
           <span className="session-header-meta font-mono">
             {selectedSessionId ?? "未选择会话"} · {status}
+            {taskOutcome && taskOutcome !== "achieved" ? ` · ${taskOutcome}` : ""}
           </span>
         </div>
         <button

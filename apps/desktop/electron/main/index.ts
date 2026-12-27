@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { release } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, ipcMain, nativeTheme } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from "electron";
 import { ServerManager, findRepoRoot } from "./server-manager.js";
 import {
   resolveWindowMaterial,
@@ -101,15 +101,47 @@ app.whenReady().then(async () => {
   });
   await manager.start();
 
-  ipcMain.handle("server:getBaseUrl", () => {
+  const assertTrustedSender = (event: Electron.IpcMainInvokeEvent): void => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) {
+      throw new Error("Untrusted IPC caller");
+    }
+  };
+
+  ipcMain.handle("server:getBaseUrl", (event) => {
+    assertTrustedSender(event);
     if (!manager) {
       throw new Error("Server manager is not running");
     }
     return manager.getBaseUrl();
   });
 
-  ipcMain.handle("window:getMaterial", () => windowMaterial);
-  ipcMain.handle("window:setTheme", (_event, mode: unknown) => {
+  ipcMain.handle("server:getAuth", (event) => {
+    assertTrustedSender(event);
+    if (!manager) {
+      throw new Error("Server manager is not running");
+    }
+    return manager.getAuth();
+  });
+
+  ipcMain.handle("workspace:pickDirectory", async (event) => {
+    assertTrustedSender(event);
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const result = win
+      ? await dialog.showOpenDialog(win, { properties: ["openDirectory"] })
+      : await dialog.showOpenDialog({ properties: ["openDirectory"] });
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    return result.filePaths[0] ?? null;
+  });
+
+  ipcMain.handle("window:getMaterial", (event) => {
+    assertTrustedSender(event);
+    return windowMaterial;
+  });
+  ipcMain.handle("window:setTheme", (event, mode: unknown) => {
+    assertTrustedSender(event);
     if (mode === "light" || mode === "dark" || mode === "system") {
       nativeTheme.themeSource = mode;
     }

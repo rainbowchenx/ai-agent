@@ -21,8 +21,10 @@ export {
   type SystemPathsResponse,
 } from "./credentials.js";
 export {
+  type RunEndDetail,
   type RunEndReason,
   type RunEvent,
+  type TaskOutcome,
 } from "./events.js";
 export {
   distillDraftItemSchema,
@@ -77,6 +79,8 @@ export {
   type RefreshMcpResponse,
   type RunWsRequest,
   type SessionSummary,
+  type WorkspaceView,
+  type BindSessionWorkspaceRequest,
   type SteerWsRequest,
   type StopRunResponse,
   type ThinkingLevel,

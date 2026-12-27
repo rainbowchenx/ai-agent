@@ -153,6 +153,9 @@ export function RunDetails() {
         <span data-run-id>runId: {meta.runId ?? "—"}</span>
         <span data-trace-id>traceId: {meta.traceId ?? "—"}</span>
         <span data-run-status>status: {meta.status}</span>
+        <span data-task-outcome>
+          task: {view.isLive ? (run.taskOutcome ?? "—") : "—"}
+        </span>
         {runUsage ? (
           <span data-run-usage>{formatRunUsage(runUsage)}</span>
         ) : null}

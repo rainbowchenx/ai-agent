@@ -15,6 +15,7 @@ export type {
 export type HealthResponse = {
   ok: true;
   version: string;
+  instanceId?: string;
 };
 
 export type CreateSessionRequest = {
@@ -30,6 +31,18 @@ export type SessionSummary = {
   title?: string;
   createdAt: string;
   updatedAt: string;
+  workspaceRoot?: string;
+  workspaceBound?: boolean;
+};
+
+export type WorkspaceView = {
+  requireTrust: boolean;
+  defaultPath: string;
+  trusted: Array<{ path: string; realPath: string; trustedAt: string }>;
+};
+
+export type BindSessionWorkspaceRequest = {
+  path: string;
 };
 
 export type ListSessionsResponse = SessionSummary[];
@@ -79,6 +92,8 @@ export type MessageDto = {
 export type GetSessionResponse = {
   id: string;
   title?: string;
+  workspaceRoot?: string;
+  workspaceBound?: boolean;
   messages: MessageDto[];
 };
 

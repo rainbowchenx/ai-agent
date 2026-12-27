@@ -1,6 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
+import { isSensitiveFileName } from "../workspace/workspace-trust.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_CHARS = 50_000;
@@ -140,11 +141,22 @@ function createReadFileTool(workspaceRoot: string): AgentTool {
     description: "Read a UTF-8 text file relative to the workspace root.",
     parameters: READ_FILE_PARAMETERS,
     execute: async (_toolCallId, params) => {
-      const filePath = resolveWorkspacePath(
-        workspaceRoot,
-        String((params as { path?: string }).path ?? ""),
-      );
-      const content = await readFile(filePath, "utf8");
+      const relativePath = String((params as { path?: string }).path ?? "");
+      const filePath = resolveWorkspacePath(workspaceRoot, relativePath);
+      if (isSensitiveFileName(path.basename(filePath))) {
+        throw new Error("read_file: sensitive file rejected");
+      }
+      const realRoot = await realpath(workspaceRoot);
+      const realFile = await realpath(filePath);
+      const rootWithSep = realRoot.endsWith(path.sep)
+        ? realRoot
+        : realRoot + path.sep;
+      if (realFile !== realRoot && !realFile.startsWith(rootWithSep)) {
+        throw new Error(
+          "read_file: path traversal rejected — resolved path is outside workspace",
+        );
+      }
+      const content = await readFile(realFile, "utf8");
       return {
         content: [{ type: "text", text: content }],
         details: undefined,

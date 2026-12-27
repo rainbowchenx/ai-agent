@@ -8,6 +8,7 @@ import {
 } from "@agent2026/core";
 import type { RunEvent } from "@agent2026/shared";
 import type { PermissionBroker } from "../permissions/permission-broker.js";
+import { permissionGrantKey } from "../permissions/grant-key.js";
 
 const TOOL_LIMIT_EXCEEDED = "Tool call limit exceeded";
 
@@ -17,6 +18,7 @@ export type CreateBeforeToolCallOptions = {
   sessionId: string;
   runId: string;
   maxToolCalls?: number;
+  workspaceRoot?: string;
   onEvent: (event: RunEvent) => void;
 };
 
@@ -41,12 +43,22 @@ export function createBeforeToolCall(
 
     const toolName = context.toolCall.name;
     const args = context.args ?? context.toolCall.arguments;
-
-    const decision = await evaluatePermission({
-      policy: opts.policy,
+    const grantKey = permissionGrantKey({
       toolName,
       arguments: args,
-      isPreAllowed: (name) => opts.broker.isSessionAllowed(opts.sessionId, name),
+      workspaceRoot: opts.workspaceRoot,
+    });
+
+    const policy =
+      opts.policy.mode === "default" && toolName !== "read_file"
+        ? { ...opts.policy, mode: "ask_all" as const }
+        : opts.policy;
+
+    const decision = await evaluatePermission({
+      policy,
+      toolName,
+      arguments: args,
+      isPreAllowed: () => opts.broker.isSessionAllowed(opts.sessionId, grantKey),
       signal,
       onRequest: (request) => {
         opts.onEvent({
@@ -63,6 +75,7 @@ export function createBeforeToolCall(
             requestId: request.requestId,
             sessionId: opts.sessionId,
             toolName: request.toolName,
+            grantKey,
             runId: opts.runId,
           },
           signal,

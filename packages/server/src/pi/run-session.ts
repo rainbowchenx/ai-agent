@@ -5,11 +5,21 @@ import {
 } from "@earendil-works/pi-agent-core";
 import type { Model, Models } from "@earendil-works/pi-ai";
 import type { PermissionPolicy } from "@agent2026/core";
-import type { RunEndReason, RunEvent } from "@agent2026/shared";
+import type {
+  RunEndDetail,
+  RunEndReason,
+  RunEvent,
+  TaskOutcome,
+} from "@agent2026/shared";
 import type { PermissionBroker } from "../permissions/permission-broker.js";
 import { parseModelRef } from "./complete-text.js";
 import { mapAgentEvent } from "./map-agent-event.js";
 import { createBeforeToolCall } from "./permission-hook.js";
+import {
+  classifyTaskOutcome,
+  lastAssistantHasToolCalls,
+  type ToolResultSignal,
+} from "./task-outcome.js";
 
 const DEFAULT_MAX_TURNS = 8;
 
@@ -31,6 +41,7 @@ export type RunPiSessionInput = {
   traceId?: string;
   maxTurns?: number;
   maxToolCalls?: number;
+  workspaceRoot?: string;
   signal?: AbortSignal;
   onAgent?: (agent: Agent) => void;
   afterRunStart?: (agent: Agent) => Promise<void>;
@@ -45,6 +56,8 @@ export type RunPiSessionInput = {
 
 export type RunPiSessionResult = {
   reason: RunEndReason;
+  detail: RunEndDetail;
+  taskOutcome: TaskOutcome;
   messages: AgentMessage[];
   modelPrior: AgentMessage[];
 };
@@ -85,17 +98,38 @@ export async function runPiSession(
 ): Promise<RunPiSessionResult> {
   const { runId, sessionId } = input;
   const traceId = input.traceId ?? crypto.randomUUID();
+  let reason: RunEndReason = "completed";
+  let agent: Agent | undefined;
+  let hitMaxTurns = false;
+  const toolResults: ToolResultSignal[] = [];
   const emit = (event: RunEvent): void => {
+    if (event.type === "tool_end") {
+      toolResults.push({ result: event.result, isError: event.isError });
+    }
     input.onEvent(event);
   };
 
-  let reason: RunEndReason = "completed";
-  let agent: Agent | undefined;
-
   let modelPrior: AgentMessage[] = input.messages ?? [];
   const finish = (messages: AgentMessage[]): RunPiSessionResult => {
-    emit({ type: "run_end", runId, reason });
-    return { reason, messages, modelPrior };
+    const classified = classifyTaskOutcome({
+      reason,
+      budgetExhausted: hitMaxTurns && lastAssistantHasToolCalls(messages),
+      toolResults,
+    });
+    emit({
+      type: "run_end",
+      runId,
+      reason,
+      detail: classified.detail,
+      taskOutcome: classified.taskOutcome,
+    });
+    return {
+      reason,
+      detail: classified.detail,
+      taskOutcome: classified.taskOutcome,
+      messages,
+      modelPrior,
+    };
   };
 
   try {
@@ -129,11 +163,13 @@ export async function runPiSession(
         sessionId,
         runId,
         maxToolCalls: input.maxToolCalls,
+        workspaceRoot: input.workspaceRoot,
         onEvent: emit,
       }),
       finishTurn: () => {
         turns += 1;
         if (turns >= maxTurns) {
+          hitMaxTurns = true;
           return { action: "end" };
         }
       },

@@ -5,6 +5,8 @@ import { emptyProjection } from "@/lib/apply-run-event";
 const fetchConfig = vi.fn();
 const fetchHealth = vi.fn();
 const getServerBaseUrl = vi.fn();
+const getServerAuth = vi.fn();
+const setApiAuthToken = vi.fn();
 const listSessions = vi.fn();
 const listSessionRuns = vi.fn();
 const getSession = vi.fn();
@@ -20,6 +22,8 @@ vi.mock("@/lib/api", () => ({
   fetchHealth: (...args: unknown[]) => fetchHealth(...args),
   getRunTrace: vi.fn(),
   getServerBaseUrl: (...args: unknown[]) => getServerBaseUrl(...args),
+  getServerAuth: (...args: unknown[]) => getServerAuth(...args),
+  setApiAuthToken: (...args: unknown[]) => setApiAuthToken(...args),
   getSession: (...args: unknown[]) => getSession(...args),
   listSessionRuns: (...args: unknown[]) => listSessionRuns(...args),
   listSessions: (...args: unknown[]) => listSessions(...args),
@@ -91,6 +95,8 @@ describe("session store", () => {
     fetchConfig.mockReset();
     fetchHealth.mockReset();
     getServerBaseUrl.mockReset();
+    getServerAuth.mockReset();
+    setApiAuthToken.mockReset();
     listSessions.mockReset();
     listSessionRuns.mockReset();
     getSession.mockReset();
@@ -105,6 +111,11 @@ describe("session store", () => {
     socketOnEvent = undefined;
     fetchHealth.mockResolvedValue({ ok: true, version: "test" });
     getServerBaseUrl.mockResolvedValue("http://127.0.0.1:9800");
+    getServerAuth.mockResolvedValue({
+      baseUrl: "http://127.0.0.1:9800",
+      token: "test-token",
+      instanceId: "instance-1",
+    });
     listSessions.mockResolvedValue([]);
     listSessionRuns.mockResolvedValue({ runs: [] });
     fetchConfig.mockResolvedValue(sampleConfig("low"));

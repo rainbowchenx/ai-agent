@@ -8,6 +8,7 @@ export type PiSessionRecord = {
   title?: string;
   createdAt: Date;
   updatedAt: Date;
+  workspaceRoot?: string;
 };
 
 export type PiStoredMessageRow = {
@@ -23,6 +24,7 @@ type SessionLine = {
   createdAt: string;
   updatedAt: string;
   cwd: string;
+  workspaceRoot?: string;
 };
 
 type MessageLine = {
@@ -55,6 +57,7 @@ function toSessionRecord(line: SessionLine): PiSessionRecord {
     title: line.title,
     createdAt: new Date(line.createdAt),
     updatedAt: new Date(line.updatedAt),
+    ...(line.workspaceRoot ? { workspaceRoot: line.workspaceRoot } : {}),
   };
 }
 
@@ -138,7 +141,11 @@ export class JsonlPiSessionStore {
     return next;
   }
 
-  async create(input?: { title?: string; id?: string }): Promise<{ id: string }> {
+  async create(input?: {
+    title?: string;
+    id?: string;
+    workspaceRoot?: string;
+  }): Promise<{ id: string }> {
     const id = input?.id ?? crypto.randomUUID();
     assertSafeSessionId(id);
     return this.withLock(id, async () => {
@@ -150,6 +157,7 @@ export class JsonlPiSessionStore {
         createdAt: now,
         updatedAt: now,
         cwd: process.cwd(),
+        ...(input?.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
       };
       const path = sessionFilePath(this.rootDir, id);
       await atomicWriteFile(path, serializeSessionFile(header, []));
@@ -255,6 +263,22 @@ export class JsonlPiSessionStore {
         delete header.title;
       } else {
         header.title = title;
+      }
+      await atomicWriteFile(path, serializeSessionFile(header, messages));
+      return toSessionRecord(header);
+    });
+  }
+
+  async bindWorkspace(id: string, workspaceRoot: string | undefined): Promise<PiSessionRecord> {
+    assertSafeSessionId(id);
+    return this.withLock(id, async () => {
+      const path = sessionFilePath(this.rootDir, id);
+      const { header, messages } = await readSessionFile(path);
+      header.updatedAt = new Date().toISOString();
+      if (!workspaceRoot) {
+        delete header.workspaceRoot;
+      } else {
+        header.workspaceRoot = workspaceRoot;
       }
       await atomicWriteFile(path, serializeSessionFile(header, messages));
       return toSessionRecord(header);

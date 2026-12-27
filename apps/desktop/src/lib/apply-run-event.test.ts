@@ -22,11 +22,19 @@ describe("applyRunEvent", () => {
     });
     state = applyRunEvent(state, { type: "message_delta", runId: "r1", delta: "hel" });
     state = applyRunEvent(state, { type: "message_delta", runId: "r1", delta: "lo" });
-    state = applyRunEvent(state, { type: "run_end", runId: "r1", reason: "completed" });
+    state = applyRunEvent(state, {
+      type: "run_end",
+      runId: "r1",
+      reason: "completed",
+      detail: "budget_exhausted",
+      taskOutcome: "partial",
+    });
 
     expect(state.runId).toBe("r1");
     expect(state.traceId).toBe("t1");
     expect(state.status).toBe("completed");
+    expect(state.taskOutcome).toBe("partial");
+    expect(state.taskDetail).toBe("budget_exhausted");
     expect(state.items).toEqual([
       { kind: "assistant", id: "delta-r1-0", content: "hello", streaming: false },
     ]);

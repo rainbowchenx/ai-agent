@@ -1,0 +1,13 @@
+{
+  "id": "chat-complete",
+  "title": "普通聊天自然完成",
+  "scenario": "chat",
+  "userText": "hi",
+  "maxTurns": 8,
+  "expect": {
+    "reason": "completed",
+    "detail": "achieved",
+    "taskOutcome": "achieved"
+  },
+  "currentCapability": "implemented"
+}

@@ -5,6 +5,7 @@ import {
   Brain,
   Check,
   Cpu,
+  Folder,
   Info,
   Monitor,
   Moon,
@@ -30,10 +31,12 @@ import {
 } from "@/lib/thinking-level";
 import { McpSettingsPanel } from "./mcp-settings-panel";
 import { MemorySettingsPanel } from "./memory-settings-panel";
+import { WorkspaceSettingsPanel } from "./workspace-settings-panel";
 
 const SECTIONS = [
   { id: "section-models", label: "模型与 Provider", icon: Cpu },
   { id: "section-agent", label: "Agent", icon: Bot },
+  { id: "section-workspace", label: "工作区", icon: Folder },
   { id: "section-permissions", label: "权限", icon: Shield },
   { id: "section-appearance", label: "外观", icon: Palette },
   { id: "section-mcp", label: "MCP", icon: Puzzle },
@@ -678,6 +681,24 @@ export function SettingsPage() {
                       {saving ? "保存中…" : "保存"}
                     </button>
                   </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="settings-section" id="section-workspace">
+              <div className="section-card">
+                <div className="section-header">
+                  <h2 className="section-title">工作区</h2>
+                  <p className="section-subtitle">
+                    绑定可信目录，限制会话可读取的本地范围。
+                  </p>
+                </div>
+                <div className="section-body">
+                  {baseUrl ? (
+                    <WorkspaceSettingsPanel baseUrl={baseUrl} />
+                  ) : (
+                    <p className="helper-text">服务尚未就绪</p>
+                  )}
                 </div>
               </div>
             </section>

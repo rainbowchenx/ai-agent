@@ -26,10 +26,13 @@ const RUN_EVENT_TYPES = new Set<RunEvent["type"]>([
   "run_end",
 ]);
 
-export function httpToWsUrl(baseUrl: string): string {
+export function httpToWsUrl(baseUrl: string, token?: string): string {
   const normalized = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
   const url = new URL("ws", normalized);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  if (token) {
+    url.searchParams.set("token", token);
+  }
   return url.toString();
 }
 
@@ -132,6 +135,7 @@ export class RunSocket {
     private readonly getBaseUrl: () => string,
     private readonly onEvent: (event: RunEvent) => void,
     private readonly onDisconnect?: () => void,
+    private readonly getToken?: () => string,
   ) {}
 
   connect(): void {
@@ -204,7 +208,7 @@ export class RunSocket {
     if (this.closed) {
       return;
     }
-    const url = httpToWsUrl(this.getBaseUrl());
+    const url = httpToWsUrl(this.getBaseUrl(), this.getToken?.());
     const socket = new WebSocket(url);
     this.ws = socket;
     socket.onopen = () => {

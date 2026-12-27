@@ -1,0 +1,13 @@
+{
+  "id": "budget-exhausted",
+  "title": "轮次耗尽后仍需下一轮",
+  "scenario": "tool-only",
+  "userText": "use echo",
+  "maxTurns": 1,
+  "expect": {
+    "reason": "completed",
+    "detail": "budget_exhausted",
+    "taskOutcome": "partial"
+  },
+  "currentCapability": "implemented"
+}

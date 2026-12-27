@@ -8,18 +8,20 @@ import type {
 } from "@agent2026/shared";
 import { create } from "zustand";
 import {
+  bindSessionWorkspace,
   compactSession,
   createSession,
   deleteSession as deleteSessionRequest,
   fetchConfig,
   fetchHealth,
   getRunTrace,
-  getServerBaseUrl,
+  getServerAuth,
   getSession,
   listSessionRuns,
   listSessions,
   patchSession,
   putConfig,
+  setApiAuthToken,
   stopRun,
 } from "@/lib/api";
 import { resolveThinkingLevel } from "@/lib/thinking-level";
@@ -86,6 +88,7 @@ type SessionStore = {
   setTracePanelOpen: (open: boolean) => void;
   selectTraceRun: (runId: string | null) => Promise<void>;
   injectDemoTool: () => void;
+  bindSelectedWorkspace: () => Promise<boolean>;
 };
 
 let socket: RunSocket | null = null;
@@ -226,8 +229,9 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
   init: async () => {
     try {
-      const baseUrl = await getServerBaseUrl();
-      set({ baseUrl });
+      const auth = await getServerAuth();
+      setApiAuthToken(auth.token);
+      set({ baseUrl: auth.baseUrl });
       socket?.close();
       pendingInterjections.length = 0;
       socket = new RunSocket(
@@ -275,6 +279,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         () => {
           set((state) => ({ run: markRunDisconnected(state.run) }));
         },
+        () => auth.token,
       );
       socket.connect();
       try {
@@ -776,6 +781,28 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     }
 
     await loadHistoricalTrace(get, set, runId);
+  },
+
+  bindSelectedWorkspace: async () => {
+    try {
+      const { baseUrl, selectedSessionId } = get();
+      if (!baseUrl || !selectedSessionId) {
+        throw new Error("请先选择会话");
+      }
+      const picked = await window.agentDesktop.pickWorkspaceDirectory();
+      if (!picked) {
+        return false;
+      }
+      await bindSessionWorkspace(baseUrl, selectedSessionId, picked);
+      await get().refreshSessions();
+      set({ error: null });
+      return true;
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
   },
 
   injectDemoTool: () => {

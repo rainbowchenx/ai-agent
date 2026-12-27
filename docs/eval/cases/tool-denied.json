@@ -1,0 +1,13 @@
+{
+  "id": "tool-denied",
+  "title": "必要工具被拒绝",
+  "scenario": "deny-tool",
+  "userText": "use echo",
+  "maxTurns": 8,
+  "expect": {
+    "reason": "completed",
+    "detail": "tool_denied",
+    "taskOutcome": "needs_input"
+  },
+  "currentCapability": "implemented"
+}

@@ -36,6 +36,7 @@ export async function launchWorkbench(): Promise<LaunchedApp> {
   await window.waitForLoadState("domcontentloaded");
   await expect(window.locator("[data-workbench]")).toBeVisible();
   await expect(window.locator("[data-app-error]")).toHaveCount(0);
+  await ensureTrustedWorkspace(window);
   return { app, window };
 }
 
@@ -43,8 +44,38 @@ export async function getServerBaseUrl(window: Page): Promise<string> {
   return window.evaluate(() => window.agentDesktop.getServerBaseUrl());
 }
 
-export async function restoreDefaultPermissions(baseUrl: string): Promise<void> {
-  const response = await fetch(`${baseUrl}/config`);
+export async function getServerAuth(window: Page): Promise<{
+  baseUrl: string;
+  token: string;
+}> {
+  return window.evaluate(() => window.agentDesktop.getServerAuth());
+}
+
+export async function ensureTrustedWorkspace(window: Page): Promise<void> {
+  const auth = await getServerAuth(window);
+  const headers = { Authorization: `Bearer ${auth.token}` };
+  const viewRes = await fetch(`${auth.baseUrl}/workspace`, { headers });
+  if (!viewRes.ok) {
+    return;
+  }
+  const view = (await viewRes.json()) as {
+    defaultPath?: string;
+    trusted?: Array<{ path: string }>;
+  };
+  if ((view.trusted?.length ?? 0) > 0 || !view.defaultPath) {
+    return;
+  }
+  await fetch(`${auth.baseUrl}/workspace/trust`, {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ path: view.defaultPath }),
+  });
+}
+
+export async function restoreDefaultPermissions(window: Page): Promise<void> {
+  const auth = await getServerAuth(window);
+  const headers = { Authorization: `Bearer ${auth.token}` };
+  const response = await fetch(`${auth.baseUrl}/config`, { headers });
   if (!response.ok) {
     return;
   }
@@ -54,9 +85,9 @@ export async function restoreDefaultPermissions(baseUrl: string): Promise<void> 
   if (config.permissions?.mode === "default") {
     return;
   }
-  await fetch(`${baseUrl}/config`, {
+  await fetch(`${auth.baseUrl}/config`, {
     method: "PUT",
-    headers: { "content-type": "application/json" },
+    headers: { ...headers, "content-type": "application/json" },
     body: JSON.stringify({
       ...config,
       permissions: { mode: "default", allowlist: config.permissions?.allowlist ?? [] },
