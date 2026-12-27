@@ -2832,6 +2832,35 @@ html[data-window-material="none"] #root {
   transform: scale(0.97);
 }
 
+.thinking-block {
+  margin-bottom: 8px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.thinking-block summary {
+  cursor: pointer;
+}
+
+.message-image,
+.composer-preview img {
+  display: block;
+  max-width: 160px;
+  max-height: 120px;
+  border-radius: 8px;
+  background: var(--content-bg);
+}
+
+.composer-previews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.thinking-level-trigger {
+  min-width: 88px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .view-stage,
   .glass-overlay,

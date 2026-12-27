@@ -106,6 +106,31 @@ describe("applyTraceEvent", () => {
     expect(tool?.kind === "tool" && tool.summary).toHaveLength(200);
   });
 
+  it("records an error node without closing a live generation", () => {
+    const nodes = applyEvents([
+      {
+        type: "run_start",
+        runId: "run-1",
+        sessionId: "s1",
+        traceId: "t1",
+      },
+      { type: "message_delta", runId: "run-1", delta: "oops" },
+      { type: "error", runId: "run-1", message: "当前没有可插话的运行" },
+    ]);
+
+    expect(nodes).toContainEqual({
+      id: "run-1:gen-1",
+      kind: "generation",
+      status: "running",
+      name: "generation",
+    });
+    expect(nodes).toContainEqual({
+      id: "run-1:error",
+      kind: "error",
+      message: "当前没有可插话的运行",
+    });
+  });
+
   it("finalizes open spans on error and adds error node", () => {
     const nodes = applyEvents([
       {
@@ -116,6 +141,7 @@ describe("applyTraceEvent", () => {
       },
       { type: "message_delta", runId: "run-1", delta: "oops" },
       { type: "error", runId: "run-1", message: "model failed" },
+      { type: "run_end", runId: "run-1", reason: "error" },
     ]);
 
     expect(nodes).toContainEqual({

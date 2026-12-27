@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { AppConfig, CredentialInfo } from "@agent2026/shared";
+import type { AppConfig, CredentialInfo, ThinkingLevel } from "@agent2026/shared";
 import {
   Bot,
   Brain,
@@ -24,6 +24,10 @@ import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useUiStore } from "@/stores/ui-store";
 import { GlassSelect } from "@/components/ui/select";
+import {
+  THINKING_LEVEL_OPTIONS,
+  resolveThinkingLevel,
+} from "@/lib/thinking-level";
 import { McpSettingsPanel } from "./mcp-settings-panel";
 import { MemorySettingsPanel } from "./memory-settings-panel";
 
@@ -161,6 +165,7 @@ export function SettingsPage() {
   const [readFile, setReadFile] = useState(true);
   const [maxTurns, setMaxTurns] = useState(10);
   const [maxToolCalls, setMaxToolCalls] = useState("");
+  const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>("off");
 
   // Permissions form
   const [permMode, setPermMode] = useState<"default" | "ask_all" | "allowlist">(
@@ -197,6 +202,7 @@ export function SettingsPage() {
         ? ""
         : String(config.agents.default.maxToolCalls),
     );
+    setThinkingLevel(config.agents.default.thinkingLevel ?? "off");
 
     setPermMode(config.permissions.mode);
     setAllowlistText(config.permissions.allowlist.join("\n"));
@@ -620,6 +626,22 @@ export function SettingsPage() {
                     </div>
                   </div>
 
+                  <div className="field-group input-medium">
+                    <label className="field-label" htmlFor="thinking-level">
+                      默认思考强度
+                    </label>
+                    <GlassSelect
+                      className="select"
+                      id="thinking-level"
+                      value={thinkingLevel}
+                      options={THINKING_LEVEL_OPTIONS}
+                      onValueChange={(next) => {
+                        setThinkingLevel(resolveThinkingLevel(next));
+                        clearHints();
+                      }}
+                    />
+                  </div>
+
                   <div className="action-row">
                     <button
                       className="btn btn-primary"
@@ -649,6 +671,7 @@ export function SettingsPage() {
                             parsedCalls != null && Number.isFinite(parsedCalls)
                               ? parsedCalls
                               : null,
+                          thinkingLevel,
                         });
                       }}
                     >

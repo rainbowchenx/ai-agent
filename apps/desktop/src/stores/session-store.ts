@@ -1,8 +1,10 @@
 import type {
   AppConfig,
   GetRunTraceResponse,
+  ImageAttachment,
   ListSessionRunsResponse,
   SessionSummary,
+  ThinkingLevel,
 } from "@agent2026/shared";
 import { create } from "zustand";
 import {
@@ -17,6 +19,7 @@ import {
   putConfig,
   stopRun,
 } from "@/lib/api";
+import { resolveThinkingLevel } from "@/lib/thinking-level";
 import { isLiveTraceSelection } from "@/lib/trace-view";
 import {
   appendUserMessage,
@@ -25,6 +28,7 @@ import {
   markRunDisconnected,
   projectionFromMessages,
   resolvePermissionLocally,
+  rollbackOptimisticUserMessage,
   shouldApplyRunEvent,
   type RunProjection,
 } from "@/lib/apply-run-event";
@@ -38,6 +42,7 @@ type SessionStore = {
   config: AppConfig | null;
   sessions: SessionSummary[];
   selectedSessionId: string | null;
+  thinkingLevel: ThinkingLevel;
   run: RunProjection;
   tracePanelOpen: boolean;
   selectedTraceRunId: string | null;
@@ -51,7 +56,7 @@ type SessionStore = {
   init: () => Promise<void>;
   refreshSessions: () => Promise<void>;
   refreshSessionRuns: () => Promise<void>;
-  loadConfig: () => Promise<void>;
+  loadConfig: (options?: { syncThinkingLevel?: boolean }) => Promise<void>;
   saveProviderSettings: (input: {
     apiBaseUrl: string;
     model: string;
@@ -60,7 +65,9 @@ type SessionStore = {
   setDefaultModel: (modelRef: string) => Promise<void>;
   createAndSelect: (title?: string) => Promise<boolean>;
   selectSession: (id: string) => Promise<void>;
-  sendMessage: (content: string) => void;
+  setThinkingLevel: (level: ThinkingLevel) => void;
+  sendMessage: (content: string, images?: ImageAttachment[]) => boolean;
+  sendFollowUp: (content: string, images?: ImageAttachment[]) => boolean;
   stopCurrentRun: () => Promise<void>;
   respondPermission: (
     requestId: string,
@@ -73,6 +80,61 @@ type SessionStore = {
 };
 
 let socket: RunSocket | null = null;
+const pendingInterjections: Array<{ id: string; restoreStreaming: boolean }> =
+  [];
+
+function lastAssistantWasStreaming(run: RunProjection): boolean {
+  for (let i = run.items.length - 1; i >= 0; i -= 1) {
+    const item = run.items[i];
+    if (item?.kind === "assistant") {
+      return item.streaming;
+    }
+  }
+  return false;
+}
+
+async function reloadSessionHistoryAfterRun(
+  get: () => SessionStore,
+  set: (
+    partial:
+      | Partial<SessionStore>
+      | ((state: SessionStore) => Partial<SessionStore>),
+  ) => void,
+): Promise<void> {
+  const { baseUrl, selectedSessionId, run } = get();
+  if (!baseUrl || !selectedSessionId) {
+    pendingInterjections.length = 0;
+    return;
+  }
+  try {
+    const session = await getSession(baseUrl, selectedSessionId);
+    const current = get();
+    if (
+      current.selectedSessionId !== selectedSessionId ||
+      current.run.runId !== run.runId
+    ) {
+      return;
+    }
+    const history = projectionFromMessages(selectedSessionId, session.messages);
+    const liveOnly = current.run.items.filter(
+      (item) => item.kind === "permission" || item.kind === "error",
+    );
+    set({
+      run: {
+        ...history,
+        items: [...history.items, ...liveOnly],
+        runId: current.run.runId,
+        traceId: current.run.traceId,
+        status: current.run.status,
+        traceNodes: current.run.traceNodes,
+      },
+    });
+  } catch {
+    // Keep the live projection if history reload fails.
+  } finally {
+    pendingInterjections.length = 0;
+  }
+}
 
 function clearHistoricalTraceState(): Pick<
   SessionStore,
@@ -135,6 +197,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   config: null,
   sessions: [],
   selectedSessionId: null,
+  thinkingLevel: "off",
   run: emptyProjection(),
   tracePanelOpen: false,
   selectedTraceRunId: null,
@@ -151,10 +214,39 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       const baseUrl = await getServerBaseUrl();
       set({ baseUrl });
       socket?.close();
+      pendingInterjections.length = 0;
       socket = new RunSocket(
         () => get().baseUrl,
         (event) => {
           const { selectedSessionId, run } = get();
+          if (
+            event.type === "interjection_accepted" &&
+            pendingInterjections.length > 0 &&
+            selectedSessionId &&
+            run.sessionId === selectedSessionId &&
+            (run.runId === null || event.runId === run.runId)
+          ) {
+            pendingInterjections.shift();
+            return;
+          }
+          if (
+            event.type === "interjection_rejected" &&
+            pendingInterjections.length > 0 &&
+            selectedSessionId &&
+            run.sessionId === selectedSessionId &&
+            (run.runId === null || event.runId === run.runId)
+          ) {
+            const pending = pendingInterjections.shift();
+            set({
+              run: rollbackOptimisticUserMessage(
+                run,
+                pending?.id ?? "",
+                pending?.restoreStreaming ?? false,
+              ),
+              error: event.message,
+            });
+            return;
+          }
           if (!shouldApplyRunEvent(run, event, selectedSessionId)) {
             return;
           }
@@ -162,6 +254,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
           if (event.type === "run_end") {
             void get().refreshSessions();
             void get().refreshSessionRuns();
+            void reloadSessionHistoryAfterRun(get, set);
           }
         },
         () => {
@@ -178,7 +271,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         });
       }
       await get().refreshSessions();
-      await get().loadConfig();
+      await get().loadConfig({ syncThinkingLevel: true });
       set({ ready: true, error: null });
     } catch (err) {
       set({
@@ -219,14 +312,26 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     }
   },
 
-  loadConfig: async () => {
+  loadConfig: async (options) => {
     const { baseUrl } = get();
     if (!baseUrl) {
       return;
     }
     try {
       const config = await fetchConfig(baseUrl);
-      set({ config, error: null });
+      const syncThinkingLevel =
+        options?.syncThinkingLevel === true || get().config === null;
+      set({
+        config,
+        error: null,
+        ...(syncThinkingLevel
+          ? {
+              thinkingLevel: resolveThinkingLevel(
+                config.agents.default.thinkingLevel,
+              ),
+            }
+          : {}),
+      });
     } catch (err) {
       set({
         error: err instanceof Error ? err.message : String(err),
@@ -350,6 +455,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   },
 
   selectSession: async (id) => {
+    pendingInterjections.length = 0;
     try {
       const { baseUrl, selectedSessionId, run } = get();
       if (
@@ -381,15 +487,43 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     }
   },
 
-  sendMessage: (content) => {
+  setThinkingLevel: (level) => {
+    set({ thinkingLevel: level });
+  },
+
+  sendMessage: (content, images) => {
     const trimmed = content.trim();
-    const { selectedSessionId, run: previousRun } = get();
-    if (!trimmed || !selectedSessionId || !socket) {
-      return;
+    const { selectedSessionId, run: previousRun, thinkingLevel } = get();
+    if ((!trimmed && (!images || images.length === 0)) || !selectedSessionId || !socket) {
+      return false;
+    }
+    if (previousRun.status === "running") {
+      if (!previousRun.runId) {
+        return false;
+      }
+      const userId = crypto.randomUUID();
+      pendingInterjections.push({
+        id: userId,
+        restoreStreaming: lastAssistantWasStreaming(previousRun),
+      });
+      set((state) => ({
+        run: appendUserMessage(state.run, trimmed, userId, images),
+        error: null,
+      }));
+      try {
+        socket.sendSteer(selectedSessionId, previousRun.runId, trimmed, images);
+      } catch (err) {
+        pendingInterjections.pop();
+        set({
+          run: previousRun,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return true;
     }
     set((state) => ({
       run: {
-        ...appendUserMessage(state.run, trimmed),
+        ...appendUserMessage(state.run, trimmed, crypto.randomUUID(), images),
         status: "running",
         runId: null,
         traceId: null,
@@ -397,13 +531,47 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       error: null,
     }));
     try {
-      socket.sendRun(selectedSessionId, trimmed);
+      socket.sendRun(selectedSessionId, trimmed, { images, thinkingLevel });
     } catch (err) {
       set({
         run: previousRun,
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    return true;
+  },
+
+  sendFollowUp: (content, images) => {
+    const trimmed = content.trim();
+    const { selectedSessionId, run: previousRun } = get();
+    if (
+      (!trimmed && (!images || images.length === 0)) ||
+      !selectedSessionId ||
+      !socket ||
+      previousRun.status !== "running" ||
+      !previousRun.runId
+    ) {
+      return false;
+    }
+    const userId = crypto.randomUUID();
+    pendingInterjections.push({
+      id: userId,
+      restoreStreaming: lastAssistantWasStreaming(previousRun),
+    });
+    set((state) => ({
+      run: appendUserMessage(state.run, trimmed, userId, images),
+      error: null,
+    }));
+    try {
+      socket.sendFollowUp(selectedSessionId, previousRun.runId, trimmed, images);
+    } catch (err) {
+      pendingInterjections.pop();
+      set({
+        run: previousRun,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return true;
   },
 
   stopCurrentRun: async () => {

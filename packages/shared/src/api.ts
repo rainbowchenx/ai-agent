@@ -36,11 +36,34 @@ export type ListSessionsResponse = SessionSummary[];
 
 export type MessageRole = "user" | "assistant" | "system" | "tool";
 
+export type ThinkingLevel =
+  | "off"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max";
+
+export type ImageAttachment = {
+  mimeType: "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+  data: string;
+};
+
+export type MessageToolCall = {
+  id: string;
+  name: string;
+  arguments?: unknown;
+};
+
 export type MessageDto = {
   id: string;
   role: MessageRole;
   content: string;
   createdAt: string;
+  thinking?: string;
+  images?: ImageAttachment[];
+  toolCalls?: MessageToolCall[];
 };
 
 export type GetSessionResponse = {
@@ -61,6 +84,24 @@ export type RunWsRequest = {
   type: "run";
   sessionId: string;
   content: string;
+  images?: ImageAttachment[];
+  thinkingLevel?: ThinkingLevel;
+};
+
+export type SteerWsRequest = {
+  type: "steer";
+  sessionId: string;
+  runId: string;
+  content: string;
+  images?: ImageAttachment[];
+};
+
+export type FollowUpWsRequest = {
+  type: "follow_up";
+  sessionId: string;
+  runId: string;
+  content: string;
+  images?: ImageAttachment[];
 };
 
 export type PermissionWsResponse = {
@@ -102,7 +143,11 @@ export type GetRunTraceResponse = {
   }>;
 };
 
-export type WsClientMessage = RunWsRequest | PermissionWsResponse;
+export type WsClientMessage =
+  | RunWsRequest
+  | SteerWsRequest
+  | FollowUpWsRequest
+  | PermissionWsResponse;
 
 export type McpServerStatus =
   | "connecting"

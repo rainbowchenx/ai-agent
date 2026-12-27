@@ -67,4 +67,23 @@ describe("mapAgentEvent", () => {
 
     expect(mapAgentEvent(event, ids)).toBeUndefined();
   });
+
+  it("maps thinking_delta to thinking_delta", () => {
+    const message = fauxAssistantMessage("ok");
+    const event: AgentEvent = {
+      type: "message_update",
+      message,
+      assistantMessageEvent: {
+        type: "thinking_delta",
+        contentIndex: 0,
+        delta: "先想",
+        partial: message,
+      },
+    };
+    expect(mapAgentEvent(event, ids)).toEqual({
+      type: "thinking_delta",
+      runId: "run-1",
+      delta: "先想",
+    });
+  });
 });

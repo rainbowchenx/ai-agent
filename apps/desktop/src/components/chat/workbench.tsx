@@ -4,6 +4,10 @@ import { useState } from "react";
 import { useSessionStore } from "@/stores/session-store";
 import { useUiStore } from "@/stores/ui-store";
 import { GlassSelect } from "@/components/ui/select";
+import {
+  THINKING_LEVEL_OPTIONS,
+  resolveThinkingLevel,
+} from "@/lib/thinking-level";
 import { ChatPane } from "./chat-pane";
 import { RunDetails } from "./run-details";
 import { SessionList } from "./session-list";
@@ -29,6 +33,8 @@ export function Workbench() {
   const config = useSessionStore((s) => s.config);
   const tracePanelOpen = useSessionStore((s) => s.tracePanelOpen);
   const setDefaultModel = useSessionStore((s) => s.setDefaultModel);
+  const thinkingLevel = useSessionStore((s) => s.thinkingLevel);
+  const setThinkingLevel = useSessionStore((s) => s.setThinkingLevel);
   const currentModel = config?.agents.default.model ?? "deepseek/deepseek-chat";
   const setView = useUiStore((s) => s.setView);
   const [switching, setSwitching] = useState(false);
@@ -61,6 +67,15 @@ export function Workbench() {
             void onModelChange(next);
           }}
         />
+        <div data-thinking-level>
+          <GlassSelect
+            className="thinking-level-trigger text-xs"
+            value={thinkingLevel}
+            aria-label="思考强度"
+            options={THINKING_LEVEL_OPTIONS}
+            onValueChange={(next) => setThinkingLevel(resolveThinkingLevel(next))}
+          />
+        </div>
         <button
           type="button"
           className="btn btn-secondary btn-sm"

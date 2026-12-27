@@ -81,9 +81,10 @@ describe("WebSocket run + stop", () => {
 
   async function appWithFaux(
     setup: (runtime: ReturnType<typeof createFauxAppModels>) => void,
+    options?: { reasoning?: boolean },
   ) {
     dir = await mkdtemp(join(tmpdir(), "agent2026-runs-"));
-    const runtime = createFauxAppModels();
+    const runtime = createFauxAppModels(options);
     setup(runtime);
     app = await createApp({
       configPath: join(dir, "config.yaml"),
@@ -206,6 +207,56 @@ describe("WebSocket run + stop", () => {
       { role: "assistant", content: "hello-2" },
     ]);
     expect(body.messages.some((m) => m.role === "system")).toBe(false);
+  });
+
+  it("starts the next run on the same websocket immediately after run_end", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        fauxAssistantMessage("one"),
+        fauxAssistantMessage("two"),
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "back-to-back" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    const runStartCount = { value: 0 };
+    ws.on("message", (data) => {
+      const event = JSON.parse(data.toString()) as RunEvent;
+      events.push(event);
+      if (event.type === "run_start") {
+        runStartCount.value += 1;
+      }
+      if (event.type === "run_end" && runStartCount.value === 1) {
+        ws.send(
+          JSON.stringify({
+            type: "run",
+            sessionId,
+            content: "second-immediate",
+          } satisfies WsClientMessage),
+        );
+      }
+    });
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "first-immediate",
+      } satisfies WsClientMessage),
+    );
+    await expect.poll(() => events.filter((event) => event.type === "run_end").length).toBe(2);
+    expect(
+      events.some(
+        (event) =>
+          event.type === "error" && /已有进行中的运行/.test(event.message),
+      ),
+    ).toBe(false);
+    expect(events.filter((event) => event.type === "run_start")).toHaveLength(2);
+    ws.terminate();
   });
 
   it("POST /runs/:runId/stop aborts the in-flight mock stream", async () => {
@@ -1009,6 +1060,845 @@ describe("WebSocket run + stop", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
+  });
+
+  const ONE_PX_PNG =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+  it("steers the active run without emitting a second run_start", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        async () => {
+          await abortableDelay(400);
+          return fauxAssistantMessage("first");
+        },
+        fauxAssistantMessage("steered"),
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "steer" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    ws.on("message", (data) => {
+      events.push(JSON.parse(data.toString()) as RunEvent);
+    });
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "start" }));
+    await expect.poll(() => events.find((event) => event.type === "run_start")).toBeTruthy();
+    const runStart = events.find((event) => event.type === "run_start");
+    const runId = runStart && runStart.type === "run_start" ? runStart.runId : "";
+    ws.send(
+      JSON.stringify({
+        type: "steer",
+        sessionId,
+        runId,
+        content: "change direction",
+      }),
+    );
+    await expect.poll(() => events.some((event) => event.type === "run_end")).toBe(true);
+    expect(events.filter((event) => event.type === "run_start")).toHaveLength(1);
+    expect(
+      events
+        .filter((event) => event.type === "message_delta")
+        .map((event) => (event.type === "message_delta" ? event.delta : ""))
+        .join(""),
+    ).toContain("steered");
+    expect(
+      events.some((event) => event.type === "interjection_accepted"),
+    ).toBe(true);
+    const session = await app.inject({ method: "GET", url: `/sessions/${sessionId}` });
+    expect(
+      session.json<GetSessionResponse>().messages.map((message) => ({
+        role: message.role,
+        content: message.content,
+      })),
+    ).toEqual([
+      { role: "user", content: "start" },
+      { role: "assistant", content: "first" },
+      { role: "user", content: "change direction" },
+      { role: "assistant", content: "steered" },
+    ]);
+    ws.terminate();
+  });
+
+  it("keeps steer history ordered for a subsequent run", async () => {
+    const runtime = { faux: undefined as ReturnType<typeof createFauxAppModels>["faux"] | undefined };
+    const app = await appWithFaux((created) => {
+      runtime.faux = created.faux;
+      created.faux.setResponses([
+        async () => {
+          await abortableDelay(400);
+          return fauxAssistantMessage("first");
+        },
+        fauxAssistantMessage("steered"),
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "steer-then-run" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    ws.on("message", (data) => {
+      events.push(JSON.parse(data.toString()) as RunEvent);
+    });
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "start" }));
+    await expect.poll(() => events.find((event) => event.type === "run_start")).toBeTruthy();
+    const runStart = events.find((event) => event.type === "run_start");
+    const runId = runStart && runStart.type === "run_start" ? runStart.runId : "";
+    ws.send(
+      JSON.stringify({
+        type: "steer",
+        sessionId,
+        runId,
+        content: "change direction",
+      }),
+    );
+    await expect.poll(() => events.some((event) => event.type === "run_end")).toBe(true);
+
+    runtime.faux?.setResponses([fauxAssistantMessage("again")]);
+    const secondEnd = events.length;
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "next" }));
+    await expect
+      .poll(() => events.slice(secondEnd).some((event) => event.type === "run_end"))
+      .toBe(true);
+    expect(
+      events.slice(secondEnd).some((event) => event.type === "run_start"),
+    ).toBe(true);
+
+    const session = await app.inject({ method: "GET", url: `/sessions/${sessionId}` });
+    expect(
+      session.json<GetSessionResponse>().messages.map((message) => ({
+        role: message.role,
+        content: message.content,
+      })),
+    ).toEqual([
+      { role: "user", content: "start" },
+      { role: "assistant", content: "first" },
+      { role: "user", content: "change direction" },
+      { role: "assistant", content: "steered" },
+      { role: "user", content: "next" },
+      { role: "assistant", content: "again" },
+    ]);
+    ws.terminate();
+  });
+
+  it("runs two overlapping follow_ups on the same live run", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        async () => {
+          await abortableDelay(400);
+          return fauxAssistantMessage("first");
+        },
+        fauxAssistantMessage("second"),
+        fauxAssistantMessage("third"),
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "double-follow" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    ws.on("message", (data) => {
+      events.push(JSON.parse(data.toString()) as RunEvent);
+    });
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "start" }));
+    await expect.poll(() => events.find((event) => event.type === "run_start")).toBeTruthy();
+    const runStart = events.find((event) => event.type === "run_start");
+    const runId = runStart && runStart.type === "run_start" ? runStart.runId : "";
+    ws.send(
+      JSON.stringify({
+        type: "follow_up",
+        sessionId,
+        runId,
+        content: "follow-one",
+      }),
+    );
+    ws.send(
+      JSON.stringify({
+        type: "follow_up",
+        sessionId,
+        runId,
+        content: "follow-two",
+      }),
+    );
+    await expect.poll(() => events.some((event) => event.type === "run_end")).toBe(true);
+    expect(events.filter((event) => event.type === "run_start")).toHaveLength(1);
+    expect(
+      events
+        .filter((event) => event.type === "message_delta")
+        .map((event) => (event.type === "message_delta" ? event.delta : ""))
+        .join(""),
+    ).toContain("second");
+    expect(
+      events
+        .filter((event) => event.type === "message_delta")
+        .map((event) => (event.type === "message_delta" ? event.delta : ""))
+        .join(""),
+    ).toContain("third");
+    const session = await app.inject({ method: "GET", url: `/sessions/${sessionId}` });
+    expect(
+      session.json<GetSessionResponse>().messages.some(
+        (message) => message.role === "user" && message.content === "follow-one",
+      ),
+    ).toBe(true);
+    expect(
+      session.json<GetSessionResponse>().messages.some(
+        (message) => message.role === "user" && message.content === "follow-two",
+      ),
+    ).toBe(true);
+    ws.terminate();
+  });
+
+  it("runs a follow-up on the same run after the first answer", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        async () => {
+          await abortableDelay(400);
+          return fauxAssistantMessage("first");
+        },
+        fauxAssistantMessage("later"),
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "follow" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    ws.on("message", (data) => {
+      events.push(JSON.parse(data.toString()) as RunEvent);
+    });
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "start" }));
+    await expect.poll(() => events.find((event) => event.type === "run_start")).toBeTruthy();
+    const runStart = events.find((event) => event.type === "run_start");
+    const runId = runStart && runStart.type === "run_start" ? runStart.runId : "";
+    ws.send(
+      JSON.stringify({
+        type: "follow_up",
+        sessionId,
+        runId,
+        content: "after this",
+      }),
+    );
+    await expect.poll(() => events.some((event) => event.type === "run_end")).toBe(true);
+    expect(events.filter((event) => event.type === "run_start")).toHaveLength(1);
+    expect(
+      events
+        .filter((event) => event.type === "message_delta")
+        .map((event) => (event.type === "message_delta" ? event.delta : ""))
+        .join(""),
+    ).toContain("later");
+    const session = await app.inject({ method: "GET", url: `/sessions/${sessionId}` });
+    expect(
+      session.json<GetSessionResponse>().messages.map((message) => ({
+        role: message.role,
+        content: message.content,
+      })),
+    ).toEqual([
+      { role: "user", content: "start" },
+      { role: "assistant", content: "first" },
+      { role: "user", content: "after this" },
+      { role: "assistant", content: "later" },
+    ]);
+    ws.terminate();
+  });
+
+  it("keeps follow-up history ordered for a subsequent run", async () => {
+    const runtime = { faux: undefined as ReturnType<typeof createFauxAppModels>["faux"] | undefined };
+    const app = await appWithFaux((created) => {
+      runtime.faux = created.faux;
+      created.faux.setResponses([
+        async () => {
+          await abortableDelay(400);
+          return fauxAssistantMessage("first");
+        },
+        fauxAssistantMessage("later"),
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "follow-then-run" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    ws.on("message", (data) => {
+      events.push(JSON.parse(data.toString()) as RunEvent);
+    });
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "start" }));
+    await expect.poll(() => events.find((event) => event.type === "run_start")).toBeTruthy();
+    const runStart = events.find((event) => event.type === "run_start");
+    const runId = runStart && runStart.type === "run_start" ? runStart.runId : "";
+    ws.send(
+      JSON.stringify({
+        type: "follow_up",
+        sessionId,
+        runId,
+        content: "after this",
+      }),
+    );
+    await expect.poll(() => events.some((event) => event.type === "run_end")).toBe(true);
+
+    runtime.faux?.setResponses([fauxAssistantMessage("again")]);
+    const secondEnd = events.length;
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "next" }));
+    await expect
+      .poll(() => events.slice(secondEnd).some((event) => event.type === "run_end"))
+      .toBe(true);
+
+    const session = await app.inject({ method: "GET", url: `/sessions/${sessionId}` });
+    expect(
+      session.json<GetSessionResponse>().messages.map((message) => ({
+        role: message.role,
+        content: message.content,
+      })),
+    ).toEqual([
+      { role: "user", content: "start" },
+      { role: "assistant", content: "first" },
+      { role: "user", content: "after this" },
+      { role: "assistant", content: "later" },
+      { role: "user", content: "next" },
+      { role: "assistant", content: "again" },
+    ]);
+    ws.terminate();
+  });
+
+  it("rejects steer for an unknown run without ending another session", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("ok")]);
+    });
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    ws.on("message", (data) => {
+      events.push(JSON.parse(data.toString()) as RunEvent);
+    });
+    ws.send(
+      JSON.stringify({
+        type: "steer",
+        sessionId: "missing",
+        runId: "missing-run",
+        content: "nope",
+      }),
+    );
+    await expect.poll(() => events.some((event) => event.type === "error")).toBe(true);
+    expect(events.some((event) => event.type === "run_end")).toBe(false);
+    ws.terminate();
+  });
+
+  it("rejects a second run while the same session is active", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        async () => {
+          await abortableDelay(400);
+          return fauxAssistantMessage("first");
+        },
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "busy" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    ws.on("message", (data) => {
+      events.push(JSON.parse(data.toString()) as RunEvent);
+    });
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "start" }));
+    await expect.poll(() => events.find((event) => event.type === "run_start")).toBeTruthy();
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "again" }));
+    await expect
+      .poll(() =>
+        events.some(
+          (event) =>
+            event.type === "error" && /已有进行中的运行/.test(event.message),
+        ),
+      )
+      .toBe(true);
+    expect(events.some((event) => event.type === "run_end")).toBe(false);
+    await expect.poll(() => events.some((event) => event.type === "run_end")).toBe(true);
+    expect(events.filter((event) => event.type === "run_end")).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({ type: "run_end", reason: "completed" });
+    ws.terminate();
+  });
+
+  it("allows only one run_start when two runs overlap on the same session", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        async () => {
+          await abortableDelay(400);
+          return fauxAssistantMessage("first");
+        },
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "overlap" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    ws.on("message", (data) => {
+      events.push(JSON.parse(data.toString()) as RunEvent);
+    });
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "one" }));
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "two" }));
+    await expect.poll(() => events.some((event) => event.type === "run_end")).toBe(true);
+    expect(events.filter((event) => event.type === "run_start")).toHaveLength(1);
+    ws.terminate();
+  });
+
+  it("rejects steer when sessionId does not match the live run", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        async () => {
+          await abortableDelay(400);
+          return fauxAssistantMessage("first");
+        },
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "steer-mismatch" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    ws.on("message", (data) => {
+      events.push(JSON.parse(data.toString()) as RunEvent);
+    });
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "start" }));
+    await expect.poll(() => events.find((event) => event.type === "run_start")).toBeTruthy();
+    const runStart = events.find((event) => event.type === "run_start");
+    const runId = runStart && runStart.type === "run_start" ? runStart.runId : "";
+    ws.send(
+      JSON.stringify({
+        type: "steer",
+        sessionId: "other-session",
+        runId,
+        content: "wrong session",
+      }),
+    );
+    await expect.poll(() =>
+      events.some(
+        (event) =>
+          event.type === "error" && /当前没有可插话的运行/.test(event.message),
+      ),
+    ).toBe(true);
+    expect(
+      events.some((event) => event.type === "interjection_rejected"),
+    ).toBe(true);
+    expect(events.some((event) => event.type === "run_end")).toBe(false);
+    ws.terminate();
+  });
+
+  it("does not reserve the session when capability validation fails", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("ok"), fauxAssistantMessage("second")]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "cap-before-reserve" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+
+    const badWs = await app.injectWS("/ws");
+    const badPending = collectUntilEnd(badWs);
+    badWs.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "bad",
+        images: [{ mimeType: "image/svg+xml", data: ONE_PX_PNG }],
+      }),
+    );
+    const badEvents = await badPending;
+    badWs.terminate();
+    expect(badEvents.some((event) => event.type === "run_start")).toBe(false);
+    expect(badEvents.some((event) => event.type === "error")).toBe(true);
+
+    const goodWs = await app.injectWS("/ws");
+    const goodPending = collectUntilEnd(goodWs);
+    goodWs.send(JSON.stringify({ type: "run", sessionId, content: "good" }));
+    const goodEvents = await goodPending;
+    goodWs.terminate();
+    expect(goodEvents.some((event) => event.type === "run_start")).toBe(true);
+    expect(
+      goodEvents.some(
+        (event) =>
+          event.type === "error" && /已有进行中的运行/.test(event.message),
+      ),
+    ).toBe(false);
+  });
+
+  it("rejects an invalid WS run thinkingLevel as invalid message", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("ok")]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "thinking" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const pending = collectUntilEnd(ws);
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "hi",
+        thinkingLevel: "turbo",
+      }),
+    );
+    const events = await pending;
+    ws.terminate();
+    expect(events.some((event) => event.type === "run_start")).toBe(false);
+    expect(events.some((event) => event.type === "error" && event.message === "invalid message")).toBe(
+      true,
+    );
+  });
+
+  it("keeps an unconsumed follow-up user message after stop", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        async (_context, options) => {
+          await abortableDelay(10_000, options?.signal);
+          return fauxAssistantMessage("should-not-finish");
+        },
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "stop-keep-follow" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    const started = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("no run_start")), 3000);
+      ws.on("message", (data) => {
+        const event = JSON.parse(data.toString()) as RunEvent;
+        events.push(event);
+        if (event.type === "run_start") {
+          clearTimeout(timer);
+          resolve(event.runId);
+        }
+      });
+    });
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "please hang" }));
+    const runId = await started;
+    ws.send(
+      JSON.stringify({
+        type: "follow_up",
+        sessionId,
+        runId,
+        content: "queued later",
+      }),
+    );
+    await expect
+      .poll(async () => {
+        const session = await app.inject({
+          method: "GET",
+          url: `/sessions/${sessionId}`,
+        });
+        return session
+          .json<GetSessionResponse>()
+          .messages.some((message) => message.content === "queued later");
+      })
+      .toBe(true);
+
+    const stopped = await app.inject({
+      method: "POST",
+      url: `/runs/${runId}/stop`,
+    });
+    expect(stopped.statusCode).toBe(200);
+    await expect.poll(() => events.some((event) => event.type === "run_end")).toBe(true);
+
+    const session = await app.inject({ method: "GET", url: `/sessions/${sessionId}` });
+    const messages = session.json<GetSessionResponse>().messages;
+    expect(messages[0]).toMatchObject({ role: "user", content: "please hang" });
+    expect(messages.some((message) => message.content === "queued later")).toBe(
+      true,
+    );
+    expect(
+      messages.findIndex((message) => message.content === "please hang"),
+    ).toBeLessThan(
+      messages.findIndex((message) => message.content === "queued later"),
+    );
+    ws.terminate();
+  });
+
+  it("keeps an unconsumed follow-up even when its text matches an earlier user message", async () => {
+    const runtime = {
+      faux: undefined as ReturnType<typeof createFauxAppModels>["faux"] | undefined,
+    };
+    const app = await appWithFaux((created) => {
+      runtime.faux = created.faux;
+      created.faux.setResponses([fauxAssistantMessage("first done")]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "stop-keep-dup-text" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const firstEvents: RunEvent[] = [];
+    ws.on("message", (data) => {
+      firstEvents.push(JSON.parse(data.toString()) as RunEvent);
+    });
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "same later" }));
+    await expect
+      .poll(() => firstEvents.some((event) => event.type === "run_end"))
+      .toBe(true);
+
+    runtime.faux?.setResponses([
+      async (_context, options) => {
+        await abortableDelay(10_000, options?.signal);
+        return fauxAssistantMessage("should-not-finish");
+      },
+    ]);
+    const started = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("no run_start")), 3000);
+      ws.on("message", (data) => {
+        const event = JSON.parse(data.toString()) as RunEvent;
+        if (event.type === "run_start" && event.runId) {
+          clearTimeout(timer);
+          resolve(event.runId);
+        }
+      });
+    });
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "please hang" }));
+    const runId = await started;
+    ws.send(
+      JSON.stringify({
+        type: "follow_up",
+        sessionId,
+        runId,
+        content: "same later",
+      }),
+    );
+    await expect
+      .poll(async () => {
+        const session = await app.inject({
+          method: "GET",
+          url: `/sessions/${sessionId}`,
+        });
+        return session
+          .json<GetSessionResponse>()
+          .messages.filter((message) => message.content === "same later").length;
+      })
+      .toBe(2);
+
+    const stopped = await app.inject({
+      method: "POST",
+      url: `/runs/${runId}/stop`,
+    });
+    expect(stopped.statusCode).toBe(200);
+    await expect
+      .poll(() => firstEvents.filter((event) => event.type === "run_end").length)
+      .toBe(2);
+
+    const session = await app.inject({ method: "GET", url: `/sessions/${sessionId}` });
+    const sameLater = session
+      .json<GetSessionResponse>()
+      .messages.filter((message) => message.content === "same later");
+    expect(sameLater).toHaveLength(2);
+    ws.terminate();
+  });
+
+  it("rejects follow_up after stop without persisting", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        async (_context, options) => {
+          await abortableDelay(10_000, options?.signal);
+          return fauxAssistantMessage("should-not-finish");
+        },
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "stop-follow" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    const started = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("no run_start")), 3000);
+      ws.on("message", (data) => {
+        const event = JSON.parse(data.toString()) as RunEvent;
+        events.push(event);
+        if (event.type === "run_start") {
+          clearTimeout(timer);
+          resolve(event.runId);
+        }
+      });
+    });
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "hang" }));
+    const runId = await started;
+    const stopped = await app.inject({
+      method: "POST",
+      url: `/runs/${runId}/stop`,
+    });
+    expect(stopped.statusCode).toBe(200);
+    await expect.poll(() => events.some((event) => event.type === "run_end")).toBe(true);
+
+    const before = await app.inject({ method: "GET", url: `/sessions/${sessionId}` });
+    const userCountBefore = before
+      .json<GetSessionResponse>()
+      .messages.filter((message) => message.role === "user").length;
+
+    ws.send(
+      JSON.stringify({
+        type: "follow_up",
+        sessionId,
+        runId,
+        content: "after stop",
+      }),
+    );
+    await expect.poll(() =>
+      events.some(
+        (event) =>
+          event.type === "error" && /当前没有可插话的运行/.test(event.message),
+      ),
+    ).toBe(true);
+
+    const after = await app.inject({ method: "GET", url: `/sessions/${sessionId}` });
+    expect(
+      after
+        .json<GetSessionResponse>()
+        .messages.filter((message) => message.role === "user"),
+    ).toHaveLength(userCountBefore);
+    ws.terminate();
+  });
+
+  it("rejects follow_up after the run has settled without persisting", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("done")]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "late-follow" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    ws.on("message", (data) => {
+      events.push(JSON.parse(data.toString()) as RunEvent);
+    });
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "hello" }));
+    await expect.poll(() => events.some((event) => event.type === "run_end")).toBe(true);
+    const runStart = events.find((event) => event.type === "run_start");
+    const runId = runStart && runStart.type === "run_start" ? runStart.runId : "";
+    const before = await app.inject({ method: "GET", url: `/sessions/${sessionId}` });
+    const userCountBefore = before
+      .json<GetSessionResponse>()
+      .messages.filter((message) => message.role === "user").length;
+    expect(userCountBefore).toBe(1);
+
+    ws.send(
+      JSON.stringify({
+        type: "follow_up",
+        sessionId,
+        runId,
+        content: "too late",
+      }),
+    );
+    await expect.poll(() =>
+      events.some(
+        (event) =>
+          event.type === "error" && /当前没有可插话的运行/.test(event.message),
+      ),
+    ).toBe(true);
+
+    const after = await app.inject({ method: "GET", url: `/sessions/${sessionId}` });
+    expect(
+      after
+        .json<GetSessionResponse>()
+        .messages.filter((message) => message.role === "user"),
+    ).toHaveLength(userCountBefore);
+    expect(
+      after.json<GetSessionResponse>().messages.some(
+        (message) => message.content === "too late",
+      ),
+    ).toBe(false);
+    ws.terminate();
+  });
+
+  it("persists image attachments on the user message", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("seen")]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "image" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const pending = collectUntilEnd(ws);
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "看图",
+        images: [{ mimeType: "image/png", data: ONE_PX_PNG }],
+      }),
+    );
+    await pending;
+    const session = await app.inject({ method: "GET", url: `/sessions/${sessionId}` });
+    expect(session.json<GetSessionResponse>().messages[0]).toMatchObject({
+      role: "user",
+      content: "看图",
+      images: [{ mimeType: "image/png", data: ONE_PX_PNG }],
+    });
+    ws.terminate();
+  });
+
+  it("rejects an illegal image before run_start", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("nope")]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "bad-image" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const pending = collectUntilEnd(ws);
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "看图",
+        images: [{ mimeType: "image/svg+xml", data: ONE_PX_PNG }],
+      }),
+    );
+    const events = await pending;
+    expect(events.some((event) => event.type === "run_start")).toBe(false);
+    expect(events.some((event) => event.type === "error")).toBe(true);
+    ws.terminate();
   });
 });
 

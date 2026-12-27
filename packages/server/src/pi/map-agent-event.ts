@@ -34,6 +34,13 @@ export function mapAgentEvent(
           delta: event.assistantMessageEvent.delta,
         };
       }
+      if (event.assistantMessageEvent.type === "thinking_delta") {
+        return {
+          type: "thinking_delta",
+          runId: ids.runId,
+          delta: event.assistantMessageEvent.delta,
+        };
+      }
       return undefined;
     case "tool_execution_start":
       return undefined;

@@ -1,13 +1,20 @@
 import type {
+  FollowUpWsRequest,
+  ImageAttachment,
   PermissionWsResponse,
   RunEvent,
   RunWsRequest,
+  SteerWsRequest,
+  ThinkingLevel,
   WsClientMessage,
 } from "@agent2026/shared";
 
 const RUN_EVENT_TYPES = new Set<RunEvent["type"]>([
   "run_start",
   "message_delta",
+  "thinking_delta",
+  "interjection_accepted",
+  "interjection_rejected",
   "tool_start",
   "tool_end",
   "permission_request",
@@ -25,8 +32,50 @@ export function httpToWsUrl(baseUrl: string): string {
 export function createRunMessage(
   sessionId: string,
   content: string,
+  extras?: {
+    images?: ImageAttachment[];
+    thinkingLevel?: ThinkingLevel;
+  },
 ): RunWsRequest {
-  return { type: "run", sessionId, content };
+  return {
+    type: "run",
+    sessionId,
+    content,
+    ...(extras?.images && extras.images.length > 0
+      ? { images: extras.images }
+      : {}),
+    ...(extras?.thinkingLevel ? { thinkingLevel: extras.thinkingLevel } : {}),
+  };
+}
+
+export function createSteerMessage(
+  sessionId: string,
+  runId: string,
+  content: string,
+  images?: ImageAttachment[],
+): SteerWsRequest {
+  return {
+    type: "steer",
+    sessionId,
+    runId,
+    content,
+    ...(images && images.length > 0 ? { images } : {}),
+  };
+}
+
+export function createFollowUpMessage(
+  sessionId: string,
+  runId: string,
+  content: string,
+  images?: ImageAttachment[],
+): FollowUpWsRequest {
+  return {
+    type: "follow_up",
+    sessionId,
+    runId,
+    content,
+    ...(images && images.length > 0 ? { images } : {}),
+  };
 }
 
 export function createPermissionResponse(
@@ -75,8 +124,30 @@ export class RunSocket {
     this.open();
   }
 
-  sendRun(sessionId: string, content: string): void {
-    this.sendJson(createRunMessage(sessionId, content));
+  sendRun(
+    sessionId: string,
+    content: string,
+    extras?: { images?: ImageAttachment[]; thinkingLevel?: ThinkingLevel },
+  ): void {
+    this.sendJson(createRunMessage(sessionId, content, extras));
+  }
+
+  sendSteer(
+    sessionId: string,
+    runId: string,
+    content: string,
+    images?: ImageAttachment[],
+  ): void {
+    this.sendJson(createSteerMessage(sessionId, runId, content, images));
+  }
+
+  sendFollowUp(
+    sessionId: string,
+    runId: string,
+    content: string,
+    images?: ImageAttachment[],
+  ): void {
+    this.sendJson(createFollowUpMessage(sessionId, runId, content, images));
   }
 
   sendPermissionResponse(

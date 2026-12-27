@@ -6,6 +6,7 @@ import type {
   McpServerStatusView,
   OpenVikingStatusView,
   SystemPathsResponse,
+  ThinkingLevel,
 } from "@agent2026/shared";
 import { create } from "zustand";
 import {
@@ -50,6 +51,7 @@ export type AgentSaveInput = {
   builtin: Array<"http_fetch" | "read_file">;
   maxTurns?: number;
   maxToolCalls?: number | null;
+  thinkingLevel?: ThinkingLevel;
 };
 
 export type PermissionsSaveInput = {
@@ -619,6 +621,8 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
             },
             maxTurns: input.maxTurns,
             maxToolCalls: input.maxToolCalls,
+            thinkingLevel:
+              input.thinkingLevel ?? current.agents.default.thinkingLevel ?? "off",
           },
         },
       };

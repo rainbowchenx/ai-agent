@@ -23,6 +23,7 @@ export function piTestPaths(dir: string): {
  */
 export function createFauxAppModels(options?: {
   tokensPerSecond?: number;
+  reasoning?: boolean;
 }): {
   faux: ReturnType<typeof fauxProvider>;
   models: MutableModels;
@@ -30,7 +31,12 @@ export function createFauxAppModels(options?: {
 } {
   const faux = fauxProvider({
     provider: "openai",
-    models: [{ id: "gpt-4.1" }],
+    models: [
+      {
+        id: "gpt-4.1",
+        reasoning: options?.reasoning ?? false,
+      },
+    ],
     ...(options?.tokensPerSecond !== undefined
       ? { tokensPerSecond: options.tokensPerSecond }
       : {}),

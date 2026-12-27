@@ -45,12 +45,29 @@ export function MessageBubble({
     >
       <div
         className={cn(
-          "max-w-[85%] rounded-md px-3 py-2 text-sm whitespace-pre-wrap break-words",
+          "flex max-w-[85%] flex-col rounded-md px-3 py-2 text-sm whitespace-pre-wrap break-words",
           isUser
             ? "bg-primary text-primary-foreground"
             : "bg-secondary text-secondary-foreground",
         )}
       >
+        {item.kind === "assistant" && item.thinking ? (
+          <details data-thinking-block className="thinking-block">
+            <summary>思考</summary>
+            <div>{item.thinking}</div>
+          </details>
+        ) : null}
+        {item.kind === "user" && item.images
+          ? item.images.map((image, index) => (
+              <img
+                key={`${item.id}-${index}`}
+                data-message-image
+                className="message-image"
+                alt=""
+                src={`data:${image.mimeType};base64,${image.data}`}
+              />
+            ))
+          : null}
         {item.kind === "assistant" && item.streaming && !item.content
           ? "…"
           : item.content}

@@ -138,10 +138,8 @@ export function applyTraceEvent(
     }
 
     case "error": {
-      let next = finalizeOpenGeneration(nodes, "error");
-      next = finalizeOpenTools(next, "error");
       return [
-        ...next,
+        ...nodes,
         { id: `${event.runId}:error`, kind: "error", message: event.message },
       ];
     }

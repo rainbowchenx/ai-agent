@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+import {
+  projectPiMessageForDistill,
+  projectPiMessageRow,
+} from "./project-message.js";
+
+const assistantUsage = {
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  totalTokens: 0,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+};
+
+describe("projectPiMessageRow", () => {
+  it("keeps user images and assistant thinking", () => {
+    expect(
+      projectPiMessageRow({
+        id: "u1",
+        createdAt: "2026-12-27T00:00:00.000Z",
+        message: {
+          role: "user",
+          content: [
+            { type: "text", text: "看图" },
+            { type: "image", data: "abc", mimeType: "image/png" },
+          ],
+          timestamp: 1,
+        },
+      }),
+    ).toMatchObject({
+      role: "user",
+      content: "看图",
+      images: [{ mimeType: "image/png", data: "abc" }],
+    });
+
+    expect(
+      projectPiMessageRow({
+        id: "a1",
+        createdAt: "2026-12-27T00:00:00.000Z",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "先看路径" },
+            { type: "text", text: "好了" },
+          ],
+          api: "faux",
+          provider: "openai",
+          model: "gpt-4.1",
+          usage: assistantUsage,
+          stopReason: "stop",
+          timestamp: 1,
+        },
+      }),
+    ).toMatchObject({
+      role: "assistant",
+      content: "好了",
+      thinking: "先看路径",
+    });
+  });
+
+  it("hides redacted thinking text", () => {
+    expect(
+      projectPiMessageRow({
+        id: "a2",
+        createdAt: "2026-12-27T00:00:00.000Z",
+        message: {
+          role: "assistant",
+          content: [
+            {
+              type: "thinking",
+              thinking: "",
+              thinkingSignature: "secret",
+              redacted: true,
+            },
+            { type: "text", text: "可见" },
+          ],
+          api: "faux",
+          provider: "openai",
+          model: "gpt-4.1",
+          usage: assistantUsage,
+          stopReason: "stop",
+          timestamp: 1,
+        },
+      }),
+    ).toMatchObject({
+      thinking: "思考内容已隐藏",
+      content: "可见",
+    });
+  });
+
+  it("keeps assistant tool calls when the same message also has visible text", () => {
+    expect(
+      projectPiMessageRow({
+        id: "a3",
+        createdAt: "2026-12-27T00:00:00.000Z",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "text", text: "I'll try to read that file." },
+            {
+              type: "toolCall",
+              id: "call_1",
+              name: "read_file",
+              arguments: { path: "../outside-secret.txt" },
+            },
+          ],
+          api: "faux",
+          provider: "openai",
+          model: "gpt-4.1",
+          usage: assistantUsage,
+          stopReason: "toolUse",
+          timestamp: 1,
+        },
+      }),
+    ).toMatchObject({
+      role: "assistant",
+      content: "I'll try to read that file.",
+      toolCalls: [
+        {
+          id: "call_1",
+          name: "read_file",
+          arguments: { path: "../outside-secret.txt" },
+        },
+      ],
+    });
+  });
+
+  it("does not put thinking into distill text", () => {
+    expect(
+      projectPiMessageForDistill({
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "秘密" },
+          { type: "text", text: "可见" },
+        ],
+        api: "faux",
+        provider: "openai",
+        model: "gpt-4.1",
+        usage: assistantUsage,
+        stopReason: "stop",
+        timestamp: 1,
+      }),
+    ).toEqual({ role: "assistant", content: "可见" });
+  });
+});

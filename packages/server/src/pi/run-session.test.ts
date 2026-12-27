@@ -3,6 +3,8 @@ import {
   createModels,
   fauxAssistantMessage,
   fauxProvider,
+  fauxText,
+  fauxThinking,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import type { RunEvent } from "@agent2026/shared";
@@ -273,5 +275,142 @@ describe("runPiSession", () => {
       type: "run_end",
       reason: "stopped",
     });
+  });
+
+  it("emits thinking_delta when the faux model reasons", async () => {
+    const faux = fauxProvider({
+      models: [{ id: "faux-1", reasoning: true }],
+    });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    faux.setResponses([
+      fauxAssistantMessage([fauxThinking("先看问题"), fauxText("ok")]),
+    ]);
+    const events: RunEvent[] = [];
+    await runPiSession({
+      models,
+      model: faux.getModel(),
+      systemPrompt: "You are helpful.",
+      userText: "hi",
+      thinkingLevel: "low",
+      permissions: { mode: "default", allowlist: [] },
+      broker: new PermissionBroker(),
+      sessionId: "session-1",
+      runId: "run-1",
+      onEvent: (event) => events.push(event),
+    });
+    expect(events.some((event) => event.type === "thinking_delta")).toBe(true);
+  });
+
+  it("fails a non-off thinking level before run_start when the model cannot reason", async () => {
+    const { models, model } = createFauxRuntime();
+    const events: RunEvent[] = [];
+    const result = await runPiSession({
+      models,
+      model,
+      systemPrompt: "You are helpful.",
+      userText: "hi",
+      thinkingLevel: "low",
+      permissions: { mode: "default", allowlist: [] },
+      broker: new PermissionBroker(),
+      sessionId: "session-1",
+      runId: "run-1",
+      onEvent: (event) => events.push(event),
+    });
+    expect(result.reason).toBe("error");
+    expect(events.some((event) => event.type === "run_start")).toBe(false);
+    expect(
+      events.some(
+        (event) => event.type === "error" && /不支持该思考强度/.test(event.message),
+      ),
+    ).toBe(true);
+  });
+
+  it("fails image input before run_start when the model cannot see images", async () => {
+    const faux = fauxProvider({
+      models: [{ id: "faux-1", input: ["text"] }],
+    });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const events: RunEvent[] = [];
+    const result = await runPiSession({
+      models,
+      model: faux.getModel(),
+      systemPrompt: "You are helpful.",
+      userText: "看图",
+      images: [
+        {
+          mimeType: "image/png",
+          data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        },
+      ],
+      permissions: { mode: "default", allowlist: [] },
+      broker: new PermissionBroker(),
+      sessionId: "session-1",
+      runId: "run-1",
+      onEvent: (event) => events.push(event),
+    });
+    expect(result.reason).toBe("error");
+    expect(events.some((event) => event.type === "run_start")).toBe(false);
+    expect(
+      events.some(
+        (event) => event.type === "error" && /不支持图片输入/.test(event.message),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps the agent alive until a follow-up queued during prompt settles", async () => {
+    const { faux, models, model } = createFauxRuntime();
+    faux.setResponses([
+      fauxAssistantMessage("first"),
+      fauxAssistantMessage("later"),
+    ]);
+    const events: RunEvent[] = [];
+    const result = await runPiSession({
+      models,
+      model,
+      systemPrompt: "You are helpful.",
+      userText: "hi",
+      permissions: { mode: "default", allowlist: [] },
+      broker: new PermissionBroker(),
+      sessionId: "session-1",
+      runId: "run-1",
+      onAgent: (agent) => {
+        agent.followUp({
+          role: "user",
+          content: "continue",
+          timestamp: Date.now(),
+        });
+      },
+      onEvent: (event) => events.push(event),
+    });
+    expect(result.reason).toBe("completed");
+    expect(
+      events
+        .filter((event) => event.type === "message_delta")
+        .map((event) => (event.type === "message_delta" ? event.delta : ""))
+        .join(""),
+    ).toContain("later");
+  });
+
+  it("closes the interjection queue when the session throws", async () => {
+    const { models } = createFauxRuntime();
+    let closed = false;
+    const result = await runPiSession({
+      models,
+      modelRef: "missing/model",
+      systemPrompt: "You are helpful.",
+      userText: "hi",
+      permissions: { mode: "default", allowlist: [] },
+      broker: new PermissionBroker(),
+      sessionId: "session-1",
+      runId: "run-1",
+      onQueueClosed: () => {
+        closed = true;
+      },
+      onEvent: () => undefined,
+    });
+    expect(result.reason).toBe("error");
+    expect(closed).toBe(true);
   });
 });

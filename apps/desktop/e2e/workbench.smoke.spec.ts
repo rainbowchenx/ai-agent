@@ -1,5 +1,6 @@
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import {
+  appendThinkingHistory,
   createSession,
   expandToolCard,
   getServerBaseUrl,
@@ -7,6 +8,7 @@ import {
   openWorkbench,
   restoreDefaultPermissions,
   chooseGlassOption,
+  reselectSession,
   sendMessage,
   setPermissionMode,
   waitForRunStatus,
@@ -267,6 +269,44 @@ test("MCP ask_all allow and deny work for namespaced tools", async () => {
   );
   await expandToolCard(deniedTool);
   await expect(deniedTool).toContainText(/Permission denied/i);
+});
+
+test("history thinking block stays collapsed until expanded", async () => {
+  const sessionId = await createSession(window, `e2e-thinking-${Date.now()}`);
+  appendThinkingHistory(sessionId, "E2E_THINKING_BODY", "E2E_THINKING_TEXT");
+  await reselectSession(window, sessionId);
+  const block = window.locator("[data-thinking-block]");
+  await expect(block).toBeVisible();
+  await expect(block).not.toHaveAttribute("open", "");
+  await expect(window.locator("[data-chat-list]")).not.toContainText("E2E_THINKING_BODY", {
+    useInnerText: true,
+  });
+  await block.locator("summary").click();
+  await expect(block).toHaveAttribute("open", "");
+  await expect(block).toContainText("E2E_THINKING_BODY");
+});
+
+test("workbench exposes thinking level and accepts a steer while running", async () => {
+  await expect(window.locator("[data-thinking-level]")).toBeVisible();
+  await setPermissionMode(window, "ask_all");
+  const sessionId = await createSession(window, `e2e-steer-${Date.now()}`);
+  await sendMessage(
+    window,
+    "Use only the builtin read_file tool to read package.json. Then reply DONE.",
+  );
+  const permission = window.locator('[data-message-kind="permission"]');
+  await expect(permission).toBeVisible({ timeout: 90_000 });
+  await expect(window.locator("[data-composer-send]")).toHaveText("插话");
+  await expect(window.locator("[data-composer-follow-up]")).toBeVisible();
+  await window.locator("[data-composer-input]").fill("Instead reply with exactly: E2E_STEER_DONE");
+  await window.locator("[data-composer-send]").click();
+  await permission.locator('[data-permission-action="allow"]').click();
+  await waitForRunStatus(window, "completed");
+  await expect(window.locator("[data-chat-pane]")).toContainText(sessionId);
+  await expect(window.locator("[data-chat-list]")).toContainText(
+    "Instead reply with exactly: E2E_STEER_DONE",
+  );
+  await setPermissionMode(window, "default");
 });
 
 test("memory page is reachable", async () => {
