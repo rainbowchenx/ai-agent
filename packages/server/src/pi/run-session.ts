@@ -20,6 +20,8 @@ export type RunPiSessionInput = {
   systemPrompt: string;
   messages?: AgentMessage[];
   userText: string;
+  images?: import("@agent2026/shared").ImageAttachment[];
+  thinkingLevel?: import("@agent2026/shared").ThinkingLevel;
   tools?: AgentTool[];
   permissions: PermissionPolicy;
   broker: PermissionBroker;
@@ -29,6 +31,13 @@ export type RunPiSessionInput = {
   maxTurns?: number;
   maxToolCalls?: number;
   signal?: AbortSignal;
+  onAgent?: (agent: Agent) => void;
+  /** Synchronous in-flight steer/follow_up count check (no microtask yield). */
+  isInterjectionIdle?: () => boolean;
+  /** Await in-flight steer/follow_up handlers before declaring the run drained. */
+  waitInterjectionsIdle?: () => Promise<void>;
+  /** Called synchronously once agent queues are drained and interjections are idle. */
+  onQueueClosed?: () => void;
   onEvent: (event: RunEvent) => void;
 };
 
@@ -77,8 +86,6 @@ export async function runPiSession(
     input.onEvent(event);
   };
 
-  emit({ type: "run_start", runId, sessionId, traceId });
-
   let reason: RunEndReason = "completed";
   let agent: Agent | undefined;
 
@@ -89,6 +96,14 @@ export async function runPiSession(
 
   try {
     const model = resolveModel(input);
+    const thinkingLevel = input.thinkingLevel ?? "off";
+    if (thinkingLevel !== "off" && model.reasoning !== true) {
+      throw new Error("当前模型不支持该思考强度");
+    }
+    if ((input.images?.length ?? 0) > 0 && !model.input.includes("image")) {
+      throw new Error("当前模型不支持图片输入");
+    }
+
     const maxTurns = input.maxTurns ?? DEFAULT_MAX_TURNS;
     let turns = 0;
 
@@ -98,6 +113,7 @@ export async function runPiSession(
       initialState: {
         systemPrompt: input.systemPrompt,
         model,
+        thinkingLevel,
         messages: input.messages ?? [],
         tools: input.tools ?? [],
       },
@@ -119,11 +135,16 @@ export async function runPiSession(
       },
     });
 
+    input.onAgent?.(agent);
+
+    emit({ type: "run_start", runId, sessionId, traceId });
+
     agent.subscribe((event) => {
       emitMapped(mapAgentEvent(event, { runId }), emit);
     });
 
     const onAbort = (): void => {
+      agent?.clearAllQueues();
       agent?.abort();
     };
     input.signal?.addEventListener("abort", onAbort, { once: true });
@@ -134,7 +155,46 @@ export async function runPiSession(
         return finish(agent.state.messages);
       }
 
-      await agent.prompt(input.userText);
+      const images = input.images?.map((image) => ({
+        type: "image" as const,
+        data: image.data,
+        mimeType: image.mimeType,
+      }));
+      await agent.prompt(input.userText, images);
+      let settled = false;
+      while (!settled) {
+        if (!input.signal?.aborted) {
+          while (agent.hasQueuedMessages() && !input.signal?.aborted) {
+            await agent.continue();
+          }
+        }
+        if (input.signal?.aborted) {
+          while (
+            input.isInterjectionIdle &&
+            !input.isInterjectionIdle() &&
+            input.waitInterjectionsIdle
+          ) {
+            await input.waitInterjectionsIdle();
+          }
+          settled = true;
+          break;
+        }
+        while (
+          input.isInterjectionIdle &&
+          !input.isInterjectionIdle() &&
+          input.waitInterjectionsIdle
+        ) {
+          await input.waitInterjectionsIdle();
+        }
+        if (input.isInterjectionIdle && !input.isInterjectionIdle()) {
+          continue;
+        }
+        if (agent.hasQueuedMessages()) {
+          continue;
+        }
+        input.onQueueClosed?.();
+        settled = true;
+      }
 
       if (input.signal?.aborted) {
         reason = "stopped";
@@ -154,8 +214,12 @@ export async function runPiSession(
 
     return finish(agent.state.messages);
   } catch (err) {
+    input.onQueueClosed?.();
     if (input.signal?.aborted) {
       reason = "stopped";
+      if (!agent) {
+        emit({ type: "run_start", runId, sessionId, traceId });
+      }
       return finish(agent?.state.messages ?? input.messages ?? []);
     }
     const message = err instanceof Error ? err.message : String(err);

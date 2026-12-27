@@ -1,6 +1,9 @@
 export type RunEvent =
   | { type: "run_start"; runId: string; sessionId: string; traceId: string }
   | { type: "message_delta"; runId: string; delta: string }
+  | { type: "thinking_delta"; runId: string; delta: string }
+  | { type: "interjection_accepted"; runId: string }
+  | { type: "interjection_rejected"; runId: string; message: string }
   | {
       type: "tool_start";
       runId: string;

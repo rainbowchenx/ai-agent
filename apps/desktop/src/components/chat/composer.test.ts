@@ -1,0 +1,30 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const source = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), "composer.tsx"),
+  "utf8",
+);
+
+describe("composer runId window", () => {
+  it("disables steer and follow-up until runId exists", () => {
+    expect(source).toMatch(
+      /data-composer-send\s+disabled=\{!canSend\(\) \|\| \(running && !runId\)\}/,
+    );
+    expect(source).toMatch(
+      /data-composer-follow-up\s+disabled=\{!canSend\(\) \|\| !runId\}/,
+    );
+  });
+
+  it("does not clear the draft before steer or follow-up is accepted", () => {
+    expect(source).toMatch(/if\s*\(\s*running\s*&&\s*!runId\s*\)/);
+    expect(source).not.toMatch(
+      /sendMessage\(value, payloadImages\(\)\);\s*clearComposer\(\);/,
+    );
+    expect(source).not.toMatch(
+      /sendFollowUp\(value, payloadImages\(\)\);\s*clearComposer\(\);/,
+    );
+  });
+});

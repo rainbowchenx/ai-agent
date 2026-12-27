@@ -54,6 +54,46 @@ describe("JsonlPiSessionStore", () => {
     );
   });
 
+  it("removeMessageById drops only the matching JSONL row", async () => {
+    dir = await mkdtemp(join(tmpdir(), "pi-sess-remove-"));
+    const store = new JsonlPiSessionStore(dir);
+    const { id } = await store.create({ title: "remove" });
+    await store.appendMessages(id, [
+      { role: "user", content: "keep", timestamp: Date.now() },
+      { role: "assistant", content: "ok", timestamp: Date.now() },
+    ]);
+    const [dropId] = await store.appendMessages(id, [
+      { role: "user", content: "drop", timestamp: Date.now() },
+    ]);
+    await store.removeMessageById(id, dropId!);
+    const messages = await store.getMessages(id);
+    expect(messages.map((message) => message.content)).toEqual(["keep", "ok"]);
+  });
+
+  it("replaceMessages rewrites the session transcript in the given order", async () => {
+    dir = await mkdtemp(join(tmpdir(), "pi-sess-replace-"));
+    const store = new JsonlPiSessionStore(dir);
+    const { id } = await store.create({ title: "replace" });
+    await store.appendMessages(id, [
+      { role: "user", content: "start", timestamp: Date.now() },
+      { role: "user", content: "steer", timestamp: Date.now() },
+      { role: "assistant", content: "first", timestamp: Date.now() },
+    ]);
+    await store.replaceMessages(id, [
+      { role: "user", content: "start", timestamp: Date.now() },
+      { role: "assistant", content: "first", timestamp: Date.now() },
+      { role: "user", content: "steer", timestamp: Date.now() },
+      { role: "assistant", content: "second", timestamp: Date.now() },
+    ]);
+    const messages = await store.getMessages(id);
+    expect(messages.map((message) => message.content)).toEqual([
+      "start",
+      "first",
+      "steer",
+      "second",
+    ]);
+  });
+
   it("rejects session ids that are not safe filesystem tokens", async () => {
     dir = await mkdtemp(join(tmpdir(), "pi-sess-id-"));
     const store = new JsonlPiSessionStore(dir);

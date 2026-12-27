@@ -1,9 +1,15 @@
-import type { MessageDto, RunEvent } from "@agent2026/shared";
+import type { ImageAttachment, MessageDto, RunEvent } from "@agent2026/shared";
 import { applyTraceEvent, type TraceNode } from "./trace-nodes.js";
 
 export type ChatItem =
-  | { kind: "user"; id: string; content: string }
-  | { kind: "assistant"; id: string; content: string; streaming: boolean }
+  | { kind: "user"; id: string; content: string; images?: ImageAttachment[] }
+  | {
+      kind: "assistant";
+      id: string;
+      content: string;
+      thinking?: string;
+      streaming: boolean;
+    }
   | {
       kind: "tool";
       id: string;
@@ -65,6 +71,12 @@ export function shouldApplyRunEvent(
   if (projection.sessionId !== selectedSessionId) {
     return false;
   }
+  if (projection.runId === null && event.type === "error") {
+    return !/已有进行中的运行/.test(event.message);
+  }
+  if (projection.runId === null && event.type === "run_end") {
+    return true;
+  }
   return projection.runId !== null && event.runId === projection.runId;
 }
 
@@ -88,14 +100,41 @@ export function applyRunEvent(
       next.traceId = event.traceId;
       next.status = "running";
       return next;
-    case "message_delta": {
-      const last = next.items[next.items.length - 1];
-      if (last?.kind === "assistant" && last.streaming) {
-        next.items[next.items.length - 1] = {
-          ...last,
-          content: last.content + event.delta,
+    case "interjection_accepted":
+    case "interjection_rejected":
+      return next;
+    case "thinking_delta": {
+      const streamingIndex = findStreamingAssistantIndex(next.items);
+      const current =
+        streamingIndex >= 0 ? next.items[streamingIndex] : undefined;
+      if (current?.kind === "assistant" && current.streaming) {
+        next.items[streamingIndex] = {
+          ...current,
+          thinking: `${current.thinking ?? ""}${event.delta}`,
         };
       } else {
+        finalizeStreaming(next.items);
+        next.items.push({
+          kind: "assistant",
+          id: `delta-${event.runId}-${next.items.length}`,
+          content: "",
+          thinking: event.delta,
+          streaming: true,
+        });
+      }
+      return next;
+    }
+    case "message_delta": {
+      const streamingIndex = findStreamingAssistantIndex(next.items);
+      const current =
+        streamingIndex >= 0 ? next.items[streamingIndex] : undefined;
+      if (current?.kind === "assistant" && current.streaming) {
+        next.items[streamingIndex] = {
+          ...current,
+          content: current.content + event.delta,
+        };
+      } else {
+        finalizeStreaming(next.items);
         next.items.push({
           kind: "assistant",
           id: `delta-${event.runId}-${next.items.length}`,
@@ -152,14 +191,18 @@ export function applyRunEvent(
         status: "pending",
       });
       return next;
-    case "error":
-      finalizeStreaming(next.items);
+    case "error": {
+      const liveTurn = next.status === "running" && next.runId !== null;
+      if (!liveTurn) {
+        finalizeStreaming(next.items);
+      }
       next.items.push({
         kind: "error",
         id: `err-${event.runId}-${next.items.length}`,
         message: event.message,
       });
       return next;
+    }
     case "run_end":
       finalizeStreaming(next.items);
       next.status = event.reason;
@@ -201,11 +244,38 @@ export function appendUserMessage(
   state: RunProjection,
   content: string,
   id = crypto.randomUUID(),
+  images?: ImageAttachment[],
 ): RunProjection {
+  const items = state.items.slice();
+  finalizeStreaming(items);
+  items.push({
+    kind: "user",
+    id,
+    content,
+    ...(images && images.length > 0 ? { images } : {}),
+  });
   return {
     ...state,
-    items: [...state.items, { kind: "user", id, content }],
+    items,
   };
+}
+
+export function rollbackOptimisticUserMessage(
+  state: RunProjection,
+  id: string,
+  restoreStreaming = false,
+): RunProjection {
+  const items = state.items.filter((item) => item.id !== id);
+  if (state.status === "running" && restoreStreaming) {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i];
+      if (item?.kind === "assistant") {
+        items[i] = { ...item, streaming: true };
+        break;
+      }
+    }
+  }
+  return { ...state, items };
 }
 
 export function messagesToChatItems(messages: MessageDto[]): ChatItem[] {
@@ -214,12 +284,32 @@ export function messagesToChatItems(messages: MessageDto[]): ChatItem[] {
 
   for (const message of messages) {
     if (message.role === "user") {
-      items.push({ kind: "user", id: message.id, content: message.content });
+      items.push({
+        kind: "user",
+        id: message.id,
+        content: message.content,
+        ...(message.images ? { images: message.images } : {}),
+      });
       continue;
     }
     if (message.role === "assistant") {
-      const calls = parseToolCalls(message.content);
+      const calls =
+        message.toolCalls && message.toolCalls.length > 0
+          ? message.toolCalls
+          : parseToolCalls(message.content);
       if (calls) {
+        const visibleText = parseToolCalls(message.content)
+          ? ""
+          : message.content;
+        if (message.thinking || visibleText) {
+          items.push({
+            kind: "assistant",
+            id: message.id,
+            content: visibleText,
+            streaming: false,
+            ...(message.thinking ? { thinking: message.thinking } : {}),
+          });
+        }
         for (const call of calls) {
           const toolCallId = call.id || message.id;
           items.push({
@@ -239,6 +329,7 @@ export function messagesToChatItems(messages: MessageDto[]): ChatItem[] {
         id: message.id,
         content: message.content,
         streaming: false,
+        ...(message.thinking ? { thinking: message.thinking } : {}),
       });
       continue;
     }
@@ -310,10 +401,22 @@ function parseToolCalls(content: string): StoredToolCall[] | null {
   }
 }
 
+function findStreamingAssistantIndex(items: ChatItem[]): number {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i];
+    if (item?.kind === "assistant" && item.streaming) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 function finalizeStreaming(items: ChatItem[]): void {
-  const last = items[items.length - 1];
-  if (last?.kind === "assistant" && last.streaming) {
-    items[items.length - 1] = { ...last, streaming: false };
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (item?.kind === "assistant" && item.streaming) {
+      items[i] = { ...item, streaming: false };
+    }
   }
 }
 

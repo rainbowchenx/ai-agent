@@ -32,6 +32,43 @@ function assistantText(
   return contentText(message.content);
 }
 
+function userImages(
+  content: Extract<AgentMessage, { role: "user" }>["content"],
+): MessageDto["images"] {
+  if (!Array.isArray(content)) {
+    return undefined;
+  }
+  const images = content
+    .filter((block) => block.type === "image")
+    .flatMap((block) => {
+      if (
+        block.mimeType === "image/jpeg" ||
+        block.mimeType === "image/png" ||
+        block.mimeType === "image/webp" ||
+        block.mimeType === "image/gif"
+      ) {
+        return [{ mimeType: block.mimeType, data: block.data }];
+      }
+      return [];
+    });
+  return images.length > 0 ? images : undefined;
+}
+
+function assistantThinking(
+  message: Extract<AgentMessage, { role: "assistant" }>,
+): string | undefined {
+  const parts = message.content.flatMap((block) => {
+    if (block.type !== "thinking") {
+      return [];
+    }
+    if (block.redacted) {
+      return ["思考内容已隐藏"];
+    }
+    return block.thinking ? [block.thinking] : [];
+  });
+  return parts.length > 0 ? parts.join("\n") : undefined;
+}
+
 export function piMessageRole(message: AgentMessage): MessageRole | undefined {
   switch (message.role) {
     case "user":
@@ -70,11 +107,24 @@ export function projectPiMessageRow(row: PiStoredMessageRow): MessageDto | undef
   if (!role) {
     return undefined;
   }
+  const images =
+    row.message.role === "user" ? userImages(row.message.content) : undefined;
+  const thinking =
+    row.message.role === "assistant"
+      ? assistantThinking(row.message)
+      : undefined;
+  const toolCalls =
+    row.message.role === "assistant"
+      ? assistantToolCalls(row.message)
+      : [];
   return {
     id: row.id,
     role,
     content: piMessageContent(row.message),
     createdAt: row.createdAt,
+    ...(images ? { images } : {}),
+    ...(thinking ? { thinking } : {}),
+    ...(toolCalls.length > 0 ? { toolCalls } : {}),
   };
 }
 

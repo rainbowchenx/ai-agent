@@ -1,6 +1,6 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -92,6 +92,53 @@ export async function createSession(
   expect(sessionId).toBeTruthy();
   await expect(window.locator("[data-chat-pane]")).toContainText(sessionId!);
   return sessionId!;
+}
+
+export async function reselectSession(
+  window: Page,
+  sessionId: string,
+): Promise<void> {
+  await openWorkbench(window);
+  await window.locator(`[data-session-item][data-session-id="${sessionId}"]`).click();
+  await expect(window.locator("[data-chat-pane]")).toContainText(sessionId);
+}
+
+export function appendThinkingHistory(
+  sessionId: string,
+  thinking: string,
+  text: string,
+): void {
+  const path = join(homedir(), ".agent2026", "pi-sessions", `${sessionId}.jsonl`);
+  const lines = readFileSync(path, "utf8").trimEnd().split(/\r?\n/);
+  const now = new Date().toISOString();
+  lines.push(
+    JSON.stringify({
+      type: "message",
+      id: `e2e-thinking-${Date.now()}`,
+      createdAt: now,
+      message: {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking },
+          { type: "text", text },
+        ],
+        api: "e2e",
+        provider: "e2e",
+        model: "e2e",
+        usage: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: "stop",
+        timestamp: Date.now(),
+      },
+    }),
+  );
+  writeFileSync(path, `${lines.join("\n")}\n`);
 }
 
 export async function sendMessage(window: Page, content: string): Promise<void> {

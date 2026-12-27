@@ -1,7 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Models } from "@earendil-works/pi-ai";
 import type { PermissionPolicy } from "@agent2026/core";
-import type { AppConfig } from "@agent2026/shared";
+import type { AppConfig, ThinkingLevel } from "@agent2026/shared";
 import {
   createBuiltinAgentTools,
   type BuiltinToolName,
@@ -27,6 +27,7 @@ export type AssembledRuntime = {
   systemPrompt: string;
   maxTurns: number;
   maxToolCalls?: number;
+  thinkingLevel: ThinkingLevel;
 };
 
 export function assembleRuntime(input: AssembleRuntimeInput): AssembledRuntime {
@@ -92,5 +93,6 @@ export function assembleRuntime(input: AssembleRuntimeInput): AssembledRuntime {
     systemPrompt: agent.systemPrompt,
     maxTurns,
     maxToolCalls,
+    thinkingLevel: agent.thinkingLevel ?? "off",
   };
 }

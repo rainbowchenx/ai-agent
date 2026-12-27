@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { Models } from "@earendil-works/pi-ai";
+import { contentText, type Models } from "@earendil-works/pi-ai";
 import type {
   AppConfig,
   RunEvent,
@@ -16,6 +16,11 @@ import {
   isSafeSessionId,
   type JsonlPiSessionStore,
 } from "../pi/jsonl-session-store.js";
+import { parseModelRef } from "../pi/complete-text.js";
+import {
+  assertRunnablePayload,
+  toPiUserMessage,
+} from "../pi/image-attachment.js";
 import { projectPiMessageForDistill } from "../pi/project-message.js";
 import { runPiSession } from "../pi/run-session.js";
 import { dropUnpairedToolCalls } from "../pi/sanitize-messages.js";
@@ -122,10 +127,15 @@ async function handleClientMessage(
     return;
   }
 
+  if (parsed.type === "steer" || parsed.type === "follow_up") {
+    await handleQueuedMessage(socket, parsed, deps);
+    return;
+  }
+
   await startRun(socket, parsed, deps, socketRuns);
 }
 
-function newlyProducedMessages(
+function stripSystemPrefix(
   prior: AgentMessage[],
   resultMessages: AgentMessage[],
 ): AgentMessage[] {
@@ -134,12 +144,69 @@ function newlyProducedMessages(
   // returned transcript is `[system, ...prior, user, ...this-turn]`.
   const systemPrefix =
     resultMessages[0]?.role === "system" && prior[0]?.role !== "system" ? 1 : 0;
-  const produced = resultMessages.slice(systemPrefix + prior.length);
+  return resultMessages
+    .slice(systemPrefix)
+    .filter((message) => message.role !== "system");
+}
+
+function newlyProducedMessages(
+  prior: AgentMessage[],
+  resultMessages: AgentMessage[],
+): AgentMessage[] {
+  const produced = stripSystemPrefix(prior, resultMessages).slice(prior.length);
   const withoutPromptUser =
     produced[0]?.role === "user" ? produced.slice(1) : produced;
   return withoutPromptUser.filter(
     (message) => message.role === "assistant" || message.role === "toolResult",
   );
+}
+
+function userMessageKey(message: AgentMessage): string {
+  if (message.role !== "user") {
+    return "";
+  }
+  const images = Array.isArray(message.content)
+    ? message.content.flatMap((block) =>
+        block.type === "image" ? [`${block.mimeType}:${block.data}`] : [],
+      )
+    : [];
+  return JSON.stringify({ text: contentText(message.content), images });
+}
+
+function completedSessionMessages(
+  prior: AgentMessage[],
+  resultMessages: AgentMessage[],
+  startUser: AgentMessage,
+  persisted: AgentMessage[] = [],
+): AgentMessage[] {
+  const transcript = stripSystemPrefix(prior, resultMessages);
+  let completed =
+    transcript.length >= prior.length ? transcript : [...prior, ...transcript];
+  const thisTurn = completed.slice(prior.length);
+  if (thisTurn[0]?.role !== "user") {
+    completed = [...prior, startUser, ...thisTurn];
+  }
+  const consumedUsers = completed
+    .slice(prior.length)
+    .filter((message) => message.role === "user");
+  const persistedUsers = persisted
+    .slice(prior.length)
+    .filter((message) => message.role === "user");
+  const unmatched: AgentMessage[] = [];
+  for (const user of persistedUsers) {
+    const index = consumedUsers.findIndex(
+      (candidate) => userMessageKey(candidate) === userMessageKey(user),
+    );
+    if (index >= 0) {
+      consumedUsers.splice(index, 1);
+    } else {
+      unmatched.push(user);
+    }
+  }
+  return dropUnpairedToolCalls([...completed, ...unmatched], [
+    ...completed,
+    ...unmatched,
+  ]);
 }
 
 async function startRun(
@@ -181,31 +248,60 @@ async function startRun(
       return;
     }
 
-    const { traceId } = await deps.tracePort.startTrace({
-      runId,
-      sessionId: request.sessionId,
-    });
-    const recorder = createRunTraceRecorder(deps.tracePort);
-
+    let images: ReturnType<typeof assertRunnablePayload>;
+    let runtime: ReturnType<typeof assembleRuntime>;
+    let thinkingLevel: import("@agent2026/shared").ThinkingLevel;
     try {
-      const controller = deps.hub.create(runId);
-      socketRuns.add(runId);
-
-      const prior = await deps.sessionStore.getMessages(request.sessionId);
-      await deps.sessionStore.appendMessages(request.sessionId, [
-        {
-          role: "user",
-          content: request.content,
-          timestamp: Date.now(),
-        },
-      ]);
-
-      const runtime = assembleRuntime({
+      images = assertRunnablePayload(request.content, request.images);
+      runtime = assembleRuntime({
         config: deps.getConfig(),
         workspaceRoot: deps.workspaceRoot,
         models: deps.models,
         generalMcp: deps.generalMcp,
       });
+      const { provider, id } = parseModelRef(runtime.modelRef);
+      const model = runtime.models.getModel(provider, id);
+      if (!model) {
+        throw new Error(`Unknown model: ${runtime.modelRef}`);
+      }
+      thinkingLevel = request.thinkingLevel ?? runtime.thinkingLevel;
+      if (thinkingLevel !== "off" && model.reasoning !== true) {
+        throw new Error("当前模型不支持该思考强度");
+      }
+      if (images.length > 0 && !model.input.includes("image")) {
+        throw new Error("当前模型不支持图片输入");
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      send(socket, { type: "error", runId, message });
+      send(socket, { type: "run_end", runId, reason: "error" });
+      return;
+    }
+
+    const controller = deps.hub.reserve(runId, request.sessionId);
+    if (!controller) {
+      send(socket, {
+        type: "error",
+        runId,
+        message: "当前会话已有进行中的运行",
+      });
+      return;
+    }
+    socketRuns.add(runId);
+
+    let pendingEnd: Extract<RunEvent, { type: "run_end" }> | undefined;
+    let recorder: ReturnType<typeof createRunTraceRecorder> | undefined;
+
+    try {
+      const { traceId } = await deps.tracePort.startTrace({
+        runId,
+        sessionId: request.sessionId,
+      });
+      recorder = createRunTraceRecorder(deps.tracePort);
+
+      const prior = await deps.sessionStore.getMessages(request.sessionId);
+      const startUser = toPiUserMessage(request.content, images);
+      await deps.sessionStore.appendMessages(request.sessionId, [startUser]);
 
       let recallBlock = "";
       if (deps.memoryRecaller) {
@@ -228,7 +324,6 @@ async function startRun(
         .join("\n\n");
 
       const sessionId = request.sessionId;
-      let pendingEnd: Extract<RunEvent, { type: "run_end" }> | undefined;
       const result = await runPiSession({
         models: runtime.models,
         modelRef: runtime.modelRef,
@@ -243,7 +338,17 @@ async function startRun(
         traceId,
         maxTurns: runtime.maxTurns,
         maxToolCalls: runtime.maxToolCalls,
+        images,
+        thinkingLevel,
         signal: controller.signal,
+        onAgent: (agent) => {
+          deps.hub.attachAgent(runId, agent);
+        },
+        isInterjectionIdle: () => deps.hub.isInterjectionIdle(runId),
+        waitInterjectionsIdle: () => deps.hub.waitInterjectionsIdle(runId),
+        onQueueClosed: () => {
+          deps.hub.closeQueue(runId);
+        },
         onEvent: (event: RunEvent) => {
           if (event.type === "run_end") {
             pendingEnd = event;
@@ -254,19 +359,27 @@ async function startRun(
         },
       });
 
+      deps.hub.closeQueue(runId);
+      await deps.hub.waitInterjectionsIdle(runId);
+      await deps.hub.waitInterjectionTurn(runId);
+
+      const persisted = await deps.sessionStore.getMessages(request.sessionId);
+      const completed = completedSessionMessages(
+        prior,
+        result.messages,
+        startUser,
+        persisted,
+      );
+      await deps.sessionStore.replaceMessages(request.sessionId, completed);
       const newMessages = dropUnpairedToolCalls(
         newlyProducedMessages(prior, result.messages),
-        [...prior, ...result.messages],
+        completed,
       );
-      await deps.sessionStore.appendMessages(request.sessionId, newMessages);
 
       if (pendingEnd) {
         recorder.onEvent(pendingEnd);
-        await recorder.flush();
-        send(socket, pendingEnd);
-      } else {
-        await recorder.flush();
       }
+      await recorder.flush();
 
       if (pendingEnd?.reason === "completed" && deps.memory) {
         try {
@@ -291,18 +404,26 @@ async function startRun(
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      recorder.onEvent({ type: "error", runId, message });
-      recorder.onEvent({ type: "run_end", runId, reason: "error" });
-      await recorder.flush().catch(() => undefined);
+      pendingEnd = { type: "run_end", runId, reason: "error" };
+      if (recorder) {
+        recorder.onEvent({ type: "error", runId, message });
+        recorder.onEvent(pendingEnd);
+        await recorder.flush().catch(() => undefined);
+      }
       send(socket, { type: "error", runId, message });
-      send(socket, { type: "run_end", runId, reason: "error" });
     } finally {
-      deps.hub.forget(runId);
-      socketRuns.delete(runId);
+      await releaseLiveRunSlot(deps, runId, socketRuns);
+    }
+
+    if (pendingEnd) {
+      send(socket, pendingEnd);
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     send(socket, { type: "error", runId, message });
+    if (socketRuns.has(runId)) {
+      await releaseLiveRunSlot(deps, runId, socketRuns);
+    }
     send(socket, { type: "run_end", runId, reason: "error" });
   }
 }
@@ -311,6 +432,18 @@ function send(socket: WsSocket, event: RunEvent): void {
   if (socket.readyState === socket.OPEN) {
     socket.send(JSON.stringify(event));
   }
+}
+
+async function releaseLiveRunSlot(
+  deps: RunRouteDeps,
+  runId: string,
+  socketRuns: Set<string>,
+): Promise<void> {
+  deps.hub.closeQueue(runId);
+  await deps.hub.waitInterjectionsIdle(runId);
+  await deps.hub.waitInterjectionTurn(runId);
+  deps.hub.forget(runId);
+  socketRuns.delete(runId);
 }
 
 function rawToString(raw: unknown): string {
@@ -329,15 +462,30 @@ function rawToString(raw: unknown): string {
   return String(raw);
 }
 
+const WS_THINKING_LEVELS = new Set([
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
+
 function isWsClientMessage(value: unknown): value is WsClientMessage {
   if (!value || typeof value !== "object") {
     return false;
   }
   const message = value as Record<string, unknown>;
   if (message.type === "run") {
+    const thinkingOk =
+      message.thinkingLevel === undefined ||
+      (typeof message.thinkingLevel === "string" &&
+        WS_THINKING_LEVELS.has(message.thinkingLevel));
     return (
       typeof message.sessionId === "string" &&
-      typeof message.content === "string"
+      typeof message.content === "string" &&
+      thinkingOk
     );
   }
   if (message.type === "permission_response") {
@@ -351,5 +499,100 @@ function isWsClientMessage(value: unknown): value is WsClientMessage {
       scopeOk
     );
   }
+  if (message.type === "steer" || message.type === "follow_up") {
+    return (
+      typeof message.sessionId === "string" &&
+      typeof message.runId === "string" &&
+      typeof message.content === "string"
+    );
+  }
   return false;
+}
+
+async function handleQueuedMessage(
+  socket: WsSocket,
+  request: Extract<WsClientMessage, { type: "steer" | "follow_up" }>,
+  deps: RunRouteDeps,
+): Promise<void> {
+  const reject = (message: string): void => {
+    send(socket, {
+      type: "interjection_rejected",
+      runId: request.runId,
+      message,
+    });
+    send(socket, {
+      type: "error",
+      runId: request.runId,
+      message,
+    });
+  };
+
+  if (!deps.hub.canAcceptInterjection(request.runId, request.sessionId)) {
+    reject("当前没有可插话的运行");
+    return;
+  }
+
+  const live = deps.hub.getLiveRun(request.runId);
+  const agent = live?.agent;
+  if (!live || !agent) {
+    reject("当前没有可插话的运行");
+    return;
+  }
+
+  try {
+    await deps.hub.withInterjection(request.runId, async () => {
+      if (!deps.hub.canAcceptInterjection(request.runId, request.sessionId)) {
+        reject("当前没有可插话的运行");
+        return;
+      }
+
+      try {
+        const images = assertRunnablePayload(request.content, request.images);
+        if (images.length > 0 && !agent.state.model.input.includes("image")) {
+          throw new Error("当前模型不支持图片输入");
+        }
+
+        if (!deps.hub.canAcceptInterjection(request.runId, request.sessionId)) {
+          reject("当前没有可插话的运行");
+          return;
+        }
+
+        const message = toPiUserMessage(request.content, images);
+        const [messageLineId] = await deps.sessionStore.appendMessages(
+          request.sessionId,
+          [message],
+        );
+        if (!messageLineId) {
+          throw new Error("Failed to persist interjection message");
+        }
+
+        const stillLive = deps.hub.getLiveRun(request.runId);
+        const stillAgent = stillLive?.agent;
+        if (
+          !deps.hub.canAcceptInterjection(request.runId, request.sessionId) ||
+          stillAgent !== agent
+        ) {
+          await deps.sessionStore.removeMessageById(
+            request.sessionId,
+            messageLineId,
+          );
+          reject("当前没有可插话的运行");
+          return;
+        }
+        if (request.type === "steer") {
+          stillAgent.steer(message);
+        } else {
+          stillAgent.followUp(message);
+        }
+        send(socket, {
+          type: "interjection_accepted",
+          runId: request.runId,
+        });
+      } catch (err) {
+        reject(err instanceof Error ? err.message : String(err));
+      }
+    });
+  } catch (err) {
+    reject(err instanceof Error ? err.message : String(err));
+  }
 }

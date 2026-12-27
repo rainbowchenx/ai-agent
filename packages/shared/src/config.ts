@@ -34,6 +34,9 @@ const agentConfigSchema = z.object({
   tools: agentToolsSchema,
   maxTurns: z.number().int().positive().optional(),
   maxToolCalls: z.number().int().positive().nullable().optional(),
+  thinkingLevel: z
+    .enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"])
+    .optional(),
 });
 
 const mcpServerNamePattern = /^[a-zA-Z0-9_-]+$/;

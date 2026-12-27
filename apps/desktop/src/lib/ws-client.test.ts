@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  createFollowUpMessage,
   createPermissionResponse,
   createRunMessage,
+  createSteerMessage,
   httpToWsUrl,
   parseRunEvent,
 } from "./ws-client.js";
@@ -37,6 +39,45 @@ describe("parseRunEvent", () => {
     expect(parseRunEvent("{")).toBeNull();
     expect(parseRunEvent(JSON.stringify({ type: "nope" }))).toBeNull();
   });
+
+  it("parses interjection_rejected", () => {
+    expect(
+      parseRunEvent(
+        JSON.stringify({
+          type: "interjection_rejected",
+          runId: "r",
+          message: "当前没有可插话的运行",
+        }),
+      ),
+    ).toEqual({
+      type: "interjection_rejected",
+      runId: "r",
+      message: "当前没有可插话的运行",
+    });
+  });
+
+  it("parses interjection_accepted", () => {
+    expect(
+      parseRunEvent(
+        JSON.stringify({
+          type: "interjection_accepted",
+          runId: "r",
+        }),
+      ),
+    ).toEqual({ type: "interjection_accepted", runId: "r" });
+  });
+
+  it("parses thinking_delta", () => {
+    expect(
+      parseRunEvent(
+        JSON.stringify({
+          type: "thinking_delta",
+          runId: "r",
+          delta: "想",
+        }),
+      ),
+    ).toEqual({ type: "thinking_delta", runId: "r", delta: "想" });
+  });
 });
 
 describe("createRunMessage", () => {
@@ -45,6 +86,33 @@ describe("createRunMessage", () => {
       type: "run",
       sessionId: "s1",
       content: "hello",
+    });
+  });
+
+  it("builds run extras plus steer and follow-up messages", () => {
+    expect(
+      createRunMessage("s1", "hello", {
+        thinkingLevel: "low",
+        images: [{ mimeType: "image/png", data: "abc" }],
+      }),
+    ).toEqual({
+      type: "run",
+      sessionId: "s1",
+      content: "hello",
+      thinkingLevel: "low",
+      images: [{ mimeType: "image/png", data: "abc" }],
+    });
+    expect(createSteerMessage("s1", "r1", "wait", undefined)).toEqual({
+      type: "steer",
+      sessionId: "s1",
+      runId: "r1",
+      content: "wait",
+    });
+    expect(createFollowUpMessage("s1", "r1", "later")).toEqual({
+      type: "follow_up",
+      sessionId: "s1",
+      runId: "r1",
+      content: "later",
     });
   });
 });

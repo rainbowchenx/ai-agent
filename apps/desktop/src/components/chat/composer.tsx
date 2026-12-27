@@ -1,6 +1,11 @@
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  fileToAttachment,
+  validateComposerImages,
+  type ComposerImage,
+} from "@/lib/composer-images";
 import { useSessionStore } from "@/stores/session-store";
 
 export function Composer() {
@@ -8,17 +13,74 @@ export function Composer() {
   const status = useSessionStore((s) => s.run.status);
   const runId = useSessionStore((s) => s.run.runId);
   const sendMessage = useSessionStore((s) => s.sendMessage);
+  const sendFollowUp = useSessionStore((s) => s.sendFollowUp);
   const stopCurrentRun = useSessionStore((s) => s.stopCurrentRun);
   const [value, setValue] = useState("");
+  const [images, setImages] = useState<ComposerImage[]>([]);
+  const fileRef = useRef<HTMLInputElement>(null);
   const running = status === "running";
+
+  function payloadImages() {
+    return images.map(({ mimeType, data }) => ({ mimeType, data }));
+  }
+
+  function canSend() {
+    return Boolean(selectedSessionId) && (value.trim().length > 0 || images.length > 0);
+  }
+
+  async function onPickFiles(fileList: FileList | null) {
+    if (!fileList) {
+      return;
+    }
+    try {
+      const next = [...images];
+      for (const file of Array.from(fileList)) {
+        next.push(await fileToAttachment(file));
+      }
+      const error = validateComposerImages(next);
+      if (error) {
+        useSessionStore.setState({ error });
+        return;
+      }
+      setImages(next);
+      useSessionStore.setState({ error: null });
+    } catch (err) {
+      useSessionStore.setState({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  function clearComposer() {
+    setValue("");
+    setImages([]);
+  }
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!value.trim() || !selectedSessionId || running) {
+    if (!canSend()) {
       return;
     }
-    sendMessage(value);
-    setValue("");
+    if (running && !runId) {
+      return;
+    }
+    if (!sendMessage(value, payloadImages())) {
+      return;
+    }
+    clearComposer();
+  }
+
+  function onFollowUp() {
+    if (!canSend() || !running) {
+      return;
+    }
+    if (running && !runId) {
+      return;
+    }
+    if (!sendFollowUp(value, payloadImages())) {
+      return;
+    }
+    clearComposer();
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -32,34 +94,85 @@ export function Composer() {
     <form
       data-composer
       onSubmit={onSubmit}
-      className="flex min-w-0 items-center gap-2 p-3"
+      className="flex min-w-0 flex-col gap-2 p-3"
     >
-      <Input
-        data-composer-input
-        className="min-w-0 flex-1"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={onKeyDown}
-        disabled={!selectedSessionId || running}
-        placeholder={selectedSessionId ? "发给 Agent…" : "先新建或选择会话"}
-      />
-      <Button
-        type="submit"
-        data-composer-send
-        disabled={!selectedSessionId || running || !value.trim()}
-      >
-        发送
-      </Button>
-      <Button
-        type="button"
-        variant="destructive"
-        data-stop-run
-        data-run-id={runId ?? ""}
-        disabled={!running || !runId}
-        onClick={() => void stopCurrentRun()}
-      >
-        停止
-      </Button>
+      {images.length > 0 ? (
+        <div className="composer-previews">
+          {images.map((image, index) => (
+            <button
+              key={`${image.name}-${index}`}
+              type="button"
+              className="composer-preview"
+              onClick={() =>
+                setImages((current) => current.filter((_, i) => i !== index))
+              }
+            >
+              <img
+                alt={image.name}
+                src={`data:${image.mimeType};base64,${image.data}`}
+              />
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="flex min-w-0 items-center gap-2">
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/gif"
+          multiple
+          hidden
+          onChange={(event) => {
+            void onPickFiles(event.target.files);
+            event.target.value = "";
+          }}
+        />
+        <Button
+          type="button"
+          variant="secondary"
+          data-composer-attach
+          disabled={!selectedSessionId}
+          onClick={() => fileRef.current?.click()}
+        >
+          附图
+        </Button>
+        <Input
+          data-composer-input
+          className="min-w-0 flex-1"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={onKeyDown}
+          disabled={!selectedSessionId}
+          placeholder={selectedSessionId ? "发给 Agent…" : "先新建或选择会话"}
+        />
+        <Button
+          type="submit"
+          data-composer-send
+          disabled={!canSend() || (running && !runId)}
+        >
+          {running ? "插话" : "发送"}
+        </Button>
+        {running ? (
+          <Button
+            type="button"
+            data-composer-follow-up
+            disabled={!canSend() || !runId}
+            onClick={onFollowUp}
+          >
+            结束后发送
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          variant="destructive"
+          data-stop-run
+          data-run-id={runId ?? ""}
+          disabled={!running || !runId}
+          onClick={() => void stopCurrentRun()}
+        >
+          停止
+        </Button>
+      </div>
     </form>
   );
 }

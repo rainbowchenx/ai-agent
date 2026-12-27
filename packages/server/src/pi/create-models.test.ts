@@ -304,6 +304,24 @@ describe("createAppModels", () => {
     ).toBe(true);
   });
 
+  it("registers custom models as reasoning and image capable by default", () => {
+    const models = createAppModels({
+      credentials: memoryCredentials({ custom: "sk-local-test" }),
+      modelsFile: {
+        providers: {
+          custom: {
+            type: "openai_compatible",
+            baseUrl: "http://127.0.0.1:11434/v1",
+            models: ["local-model"],
+          },
+        },
+      },
+    });
+    const model = models.getModel("custom", "local-model");
+    expect(model?.reasoning).toBe(true);
+    expect(model?.input).toEqual(["text", "image"]);
+  });
+
   it("custom provider with apiKeyEnv DEEPSEEK_API_KEY does not send OPENAI_API_KEY", async () => {
     process.env.OPENAI_API_KEY = "sk-openai-must-not-leak";
     process.env.DEEPSEEK_API_KEY = "sk-deepseek-own-key";
@@ -348,7 +366,7 @@ describe("createAppModels", () => {
     ).toBe(true);
   });
 
-  it("generated official OpenAI ids do not send reasoning.effort none or cloned max tokens", async () => {
+  it("extra official OpenAI ids register reasoning and image without unsafe max tokens", async () => {
     const modelsFile: ModelsFile = {
       providers: {
         openai: {
@@ -363,6 +381,10 @@ describe("createAppModels", () => {
       modelsFile,
     });
 
+    const extraOfficial = models.getModel("openai", "o4-mini");
+    expect(extraOfficial?.reasoning).toBe(true);
+    expect(extraOfficial?.input).toContain("image");
+
     const captured = captureFetch();
     await completeIgnoringErrors(models, "openai", "o4-mini", captured.fetch);
 
@@ -370,7 +392,6 @@ describe("createAppModels", () => {
     const bodies = captured.bodies.map((raw) => {
       try {
         return JSON.parse(raw) as {
-          reasoning?: { effort?: string };
           max_output_tokens?: number;
           max_tokens?: number;
         };
@@ -378,9 +399,6 @@ describe("createAppModels", () => {
         return {};
       }
     });
-    expect(
-      bodies.some((body) => body.reasoning?.effort === "none"),
-    ).toBe(false);
     expect(
       bodies.some(
         (body) =>

@@ -283,6 +283,40 @@ describe("parseAppConfig", () => {
     expect(config.openviking?.autoRecall).toBe(false);
   });
 
+  it("accepts a saved thinkingLevel", () => {
+    const base = defaultAppConfig();
+    const config = parseAppConfig({
+      ...base,
+      agents: {
+        default: {
+          ...base.agents.default,
+          thinkingLevel: "low",
+        },
+      },
+    });
+    expect(config.agents.default.thinkingLevel).toBe("low");
+  });
+
+  it("treats a missing thinkingLevel as off at read time", () => {
+    const config = parseAppConfig(defaultAppConfig());
+    expect(config.agents.default.thinkingLevel ?? "off").toBe("off");
+  });
+
+  it("rejects an unknown thinkingLevel", () => {
+    const base = defaultAppConfig();
+    expect(() =>
+      parseAppConfig({
+        ...base,
+        agents: {
+          default: {
+            ...base.agents.default,
+            thinkingLevel: "turbo",
+          },
+        },
+      }),
+    ).toThrow();
+  });
+
   it("rejects illegal mcpServers key characters", () => {
     expect(() =>
       parseAppConfig({

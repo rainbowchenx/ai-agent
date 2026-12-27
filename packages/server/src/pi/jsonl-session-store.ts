@@ -238,12 +238,12 @@ export class JsonlPiSessionStore {
     });
   }
 
-  async appendMessages(id: string, messages: AgentMessage[]): Promise<void> {
+  async appendMessages(id: string, messages: AgentMessage[]): Promise<string[]> {
     if (messages.length === 0) {
-      return;
+      return [];
     }
     assertSafeSessionId(id);
-    await this.withLock(id, async () => {
+    return this.withLock(id, async () => {
       const path = sessionFilePath(this.rootDir, id);
       const { header, messages: existing } = await readSessionFile(path);
       const now = new Date().toISOString();
@@ -258,6 +258,21 @@ export class JsonlPiSessionStore {
         path,
         serializeSessionFile(header, [...existing, ...newLines]),
       );
+      return newLines.map((line) => line.id);
+    });
+  }
+
+  async removeMessageById(id: string, messageLineId: string): Promise<void> {
+    assertSafeSessionId(id);
+    await this.withLock(id, async () => {
+      const path = sessionFilePath(this.rootDir, id);
+      const { header, messages: existing } = await readSessionFile(path);
+      const kept = existing.filter((line) => line.id !== messageLineId);
+      if (kept.length === existing.length) {
+        throw new Error(`Message line not found: ${messageLineId}`);
+      }
+      header.updatedAt = new Date().toISOString();
+      await atomicWriteFile(path, serializeSessionFile(header, kept));
     });
   }
 }

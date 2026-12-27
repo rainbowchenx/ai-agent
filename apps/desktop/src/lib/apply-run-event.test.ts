@@ -7,6 +7,7 @@ import {
   messagesToChatItems,
   appendUserMessage,
   resolvePermissionLocally,
+  rollbackOptimisticUserMessage,
   shouldApplyRunEvent,
 } from "./apply-run-event.js";
 
@@ -97,6 +98,196 @@ describe("applyRunEvent", () => {
     expect(state.items[0]).toEqual({ kind: "user", id: "u1", content: "hi" });
     expect(state.items[1]).toMatchObject({ content: "ab", streaming: false });
   });
+
+  it("finalizes every streaming assistant when a user message is appended", () => {
+    let state = applyRunEvent(emptyProjection(), {
+      type: "run_start",
+      runId: "r1",
+      sessionId: "s1",
+      traceId: "t1",
+    });
+    state = applyRunEvent(state, {
+      type: "message_delta",
+      runId: "r1",
+      delta: "first",
+    });
+    state = appendUserMessage(state, "steer", "u-steer");
+    expect(state.items[0]).toMatchObject({
+      kind: "assistant",
+      content: "first",
+      streaming: false,
+    });
+    expect(state.items[1]).toMatchObject({
+      kind: "user",
+      id: "u-steer",
+      content: "steer",
+    });
+  });
+
+  it("does not revive a finished assistant when rolling back a user bubble", () => {
+    let state = applyRunEvent(emptyProjection(), {
+      type: "run_start",
+      runId: "r1",
+      sessionId: "s1",
+      traceId: "t1",
+    });
+    state = {
+      ...state,
+      items: [
+        {
+          kind: "assistant",
+          id: "a1",
+          content: "need a tool",
+          streaming: false,
+        },
+      ],
+    };
+    state = appendUserMessage(state, "during tool", "u-steer");
+    state = rollbackOptimisticUserMessage(state, "u-steer", false);
+    expect(state.items).toEqual([
+      {
+        kind: "assistant",
+        id: "a1",
+        content: "need a tool",
+        streaming: false,
+      },
+    ]);
+  });
+
+  it("finalizes the previous assistant when a new assistant stream starts", () => {
+    let state = applyRunEvent(emptyProjection(), {
+      type: "run_start",
+      runId: "r1",
+      sessionId: "s1",
+      traceId: "t1",
+    });
+    state = applyRunEvent(state, {
+      type: "message_delta",
+      runId: "r1",
+      delta: "first",
+    });
+    state = appendUserMessage(state, "steer", "u-steer");
+    state = applyRunEvent(state, {
+      type: "message_delta",
+      runId: "r1",
+      delta: "second",
+    });
+    expect(state.items[0]).toMatchObject({
+      kind: "assistant",
+      content: "first",
+      streaming: false,
+    });
+    expect(state.items[2]).toMatchObject({
+      kind: "assistant",
+      content: "second",
+      streaming: true,
+    });
+  });
+
+  it("finalizes every streaming assistant when the run ends", () => {
+    let state = applyRunEvent(emptyProjection(), {
+      type: "run_start",
+      runId: "r1",
+      sessionId: "s1",
+      traceId: "t1",
+    });
+    state = applyRunEvent(state, {
+      type: "message_delta",
+      runId: "r1",
+      delta: "first",
+    });
+    state = {
+      ...state,
+      items: [
+        ...state.items,
+        { kind: "user", id: "u-steer", content: "steer" },
+        {
+          kind: "assistant",
+          id: "delta-r1-2",
+          content: "second",
+          streaming: true,
+        },
+      ],
+    };
+    state = applyRunEvent(state, {
+      type: "run_end",
+      runId: "r1",
+      reason: "completed",
+    });
+    expect(
+      state.items
+        .filter((item) => item.kind === "assistant")
+        .every((item) => item.kind === "assistant" && item.streaming === false),
+    ).toBe(true);
+  });
+
+  it("keeps a live assistant streaming when an interjection is rejected", () => {
+    let state = applyRunEvent(emptyProjection(), {
+      type: "run_start",
+      runId: "r1",
+      sessionId: "s1",
+      traceId: "t1",
+    });
+    state = applyRunEvent(state, {
+      type: "message_delta",
+      runId: "r1",
+      delta: "working",
+    });
+    state = appendUserMessage(state, "too late", "u-steer");
+    expect(state.items.find((item) => item.kind === "assistant")).toMatchObject({
+      content: "working",
+      streaming: false,
+    });
+    state = applyRunEvent(state, {
+      type: "error",
+      runId: "r1",
+      message: "当前没有可插话的运行",
+    });
+    expect(state.status).toBe("running");
+    expect(
+      state.traceNodes.find((node) => node.kind === "generation"),
+    ).toMatchObject({ status: "running" });
+    state = applyRunEvent(state, {
+      type: "message_delta",
+      runId: "r1",
+      delta: " more",
+    });
+    expect(state.status).toBe("running");
+    expect(
+      state.items.filter((item) => item.kind === "assistant").at(-1),
+    ).toMatchObject({
+      streaming: true,
+    });
+  });
+
+  it("collects thinking_delta onto a collapsed assistant item", () => {
+    let state = emptyProjection();
+    state = applyRunEvent(state, {
+      type: "run_start",
+      runId: "r1",
+      sessionId: "s1",
+      traceId: "t1",
+    });
+    state = applyRunEvent(state, {
+      type: "thinking_delta",
+      runId: "r1",
+      delta: "先想",
+    });
+    state = applyRunEvent(state, {
+      type: "message_delta",
+      runId: "r1",
+      delta: "答案",
+    });
+    expect(state.items).toEqual([
+      {
+        kind: "assistant",
+        id: "delta-r1-0",
+        content: "答案",
+        thinking: "先想",
+        streaming: true,
+      },
+    ]);
+  });
 });
 
 describe("messagesToChatItems", () => {
@@ -126,6 +317,117 @@ describe("messagesToChatItems", () => {
         status: "done",
       },
       { kind: "assistant", id: "m4", content: "done", streaming: false },
+    ]);
+  });
+
+  it("restores thinking and images from session history", () => {
+    expect(
+      messagesToChatItems([
+        {
+          id: "u1",
+          role: "user",
+          content: "看图",
+          createdAt: "t",
+          images: [{ mimeType: "image/png", data: "abc" }],
+        },
+        {
+          id: "a1",
+          role: "assistant",
+          content: "好了",
+          createdAt: "t",
+          thinking: "先看路径",
+        },
+      ]),
+    ).toEqual([
+      {
+        kind: "user",
+        id: "u1",
+        content: "看图",
+        images: [{ mimeType: "image/png", data: "abc" }],
+      },
+      {
+        kind: "assistant",
+        id: "a1",
+        content: "好了",
+        thinking: "先看路径",
+        streaming: false,
+      },
+    ]);
+  });
+
+  it("keeps the tool name when a tool-call assistant message also has visible text", () => {
+    expect(
+      messagesToChatItems([
+        {
+          id: "a1",
+          role: "assistant",
+          content: "I'll try to read that file.",
+          createdAt: "t",
+          toolCalls: [
+            {
+              id: "c1",
+              name: "read_file",
+              arguments: { path: "../outside-secret.txt" },
+            },
+          ],
+        },
+        {
+          id: "t1",
+          role: "tool",
+          content: "path traversal rejected",
+          createdAt: "t",
+        },
+      ]),
+    ).toEqual([
+      {
+        kind: "assistant",
+        id: "a1",
+        content: "I'll try to read that file.",
+        streaming: false,
+      },
+      {
+        kind: "tool",
+        id: "c1",
+        toolCallId: "c1",
+        name: "read_file",
+        arguments: { path: "../outside-secret.txt" },
+        result: "path traversal rejected",
+        status: "done",
+      },
+    ]);
+  });
+
+  it("keeps thinking when a tool-call assistant message has no visible text", () => {
+    expect(
+      messagesToChatItems([
+        {
+          id: "a1",
+          role: "assistant",
+          content: JSON.stringify([
+            { id: "c1", name: "read_file", arguments: { path: "a.txt" } },
+          ]),
+          createdAt: "t",
+          thinking: "先看路径",
+        },
+        { id: "t1", role: "tool", content: "file body", createdAt: "t" },
+      ]),
+    ).toEqual([
+      {
+        kind: "assistant",
+        id: "a1",
+        content: "",
+        thinking: "先看路径",
+        streaming: false,
+      },
+      {
+        kind: "tool",
+        id: "c1",
+        toolCallId: "c1",
+        name: "read_file",
+        arguments: { path: "a.txt" },
+        result: "file body",
+        status: "done",
+      },
     ]);
   });
 });
@@ -180,6 +482,95 @@ describe("shouldApplyRunEvent", () => {
         runId: "r-old",
         delta: "x",
       }, "s1"),
+    ).toBe(false);
+  });
+
+  it("accepts error and run_end while waiting for run_start after send", () => {
+    const projection = {
+      ...appendUserMessage(emptyProjection(), "hi", "u1"),
+      sessionId: "s1",
+      status: "running" as const,
+      runId: null,
+      traceId: null,
+    };
+    expect(
+      shouldApplyRunEvent(
+        projection,
+        { type: "error", runId: "r-new", message: "当前模型不支持图片输入" },
+        "s1",
+      ),
+    ).toBe(true);
+    expect(
+      shouldApplyRunEvent(
+        projection,
+        { type: "run_end", runId: "r-new", reason: "error" },
+        "s1",
+      ),
+    ).toBe(true);
+    expect(
+      shouldApplyRunEvent(
+        projection,
+        { type: "message_delta", runId: "r-old", delta: "x" },
+        "s1",
+      ),
+    ).toBe(false);
+  });
+
+  it("does not let a rejected overlapping run finish the waiting first run", () => {
+    const projection = {
+      ...appendUserMessage(emptyProjection(), "hi", "u1"),
+      sessionId: "s1",
+      status: "running" as const,
+      runId: null,
+      traceId: null,
+    };
+    expect(
+      shouldApplyRunEvent(
+        projection,
+        {
+          type: "error",
+          runId: "r-overlap",
+          message: "当前会话已有进行中的运行",
+        },
+        "s1",
+      ),
+    ).toBe(false);
+    expect(
+      shouldApplyRunEvent(
+        projection,
+        { type: "error", runId: "r-new", message: "当前模型不支持图片输入" },
+        "s1",
+      ),
+    ).toBe(true);
+    expect(
+      shouldApplyRunEvent(
+        projection,
+        { type: "run_end", runId: "r-new", reason: "error" },
+        "s1",
+      ),
+    ).toBe(true);
+  });
+
+  it("ignores a foreign run_end after the live run has started", () => {
+    let projection = applyRunEvent(emptyProjection(), {
+      type: "run_start",
+      runId: "r1",
+      sessionId: "s1",
+      traceId: "t1",
+    });
+    expect(
+      shouldApplyRunEvent(
+        projection,
+        { type: "run_end", runId: "r-overlap", reason: "error" },
+        "s1",
+      ),
+    ).toBe(false);
+    expect(
+      shouldApplyRunEvent(
+        projection,
+        { type: "error", runId: "r-overlap", message: "当前会话已有进行中的运行" },
+        "s1",
+      ),
     ).toBe(false);
   });
 });

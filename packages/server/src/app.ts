@@ -452,7 +452,9 @@ export async function createApp(
     allowedHeaders: ["Content-Type", "Authorization"],
   });
 
-  await app.register(websocket);
+  await app.register(websocket, {
+    options: { maxPayload: 24 * 1024 * 1024 },
+  });
 
   registerHealthRoutes(app, { version });
   registerSystemRoutes(app, {
