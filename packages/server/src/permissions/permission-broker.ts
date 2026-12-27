@@ -122,6 +122,10 @@ export class PermissionBroker {
     return true;
   }
 
+  clearSession(sessionId: string): void {
+    this.sessionAllow.delete(sessionId);
+  }
+
   clearAllows(): void {
     this.sessionAllow.clear();
   }

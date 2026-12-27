@@ -1,0 +1,7 @@
+{
+  "id": "missing-5",
+  "category": "missing",
+  "kind": "compare-fixture",
+  "fixtureDir": "docs/eval/fixtures/missing-5",
+  "liveEval": "incomplete"
+}

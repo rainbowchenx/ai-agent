@@ -10,6 +10,7 @@ import {
   evaluateDraft,
   normalizeDoFingerprint,
 } from "./validate.js";
+import { redactSecrets } from "../privacy/redact.js";
 import { writeFrozenMemory } from "./write-openviking.js";
 
 export type DistillJob = {
@@ -250,7 +251,17 @@ export function createMemoryConsolidator(
         return;
       }
 
-      queue.push(job);
+      queue.push({
+        ...job,
+        messages: job.messages.map((message) => ({
+          ...message,
+          content: redactSecrets(message.content),
+        })),
+        toolSummaries: job.toolSummaries?.map((item) => ({
+          ...item,
+          snippet: item.snippet ? redactSecrets(item.snippet) : item.snippet,
+        })),
+      });
       void pump();
     },
 

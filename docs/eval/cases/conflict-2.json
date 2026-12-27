@@ -1,0 +1,7 @@
+{
+  "id": "conflict-2",
+  "category": "conflict",
+  "kind": "compare-fixture",
+  "fixtureDir": "docs/eval/fixtures/conflict-2",
+  "liveEval": "incomplete"
+}

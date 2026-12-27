@@ -601,4 +601,41 @@ describe("runPiSession", () => {
       taskOutcome: "partial",
     });
   });
+
+  it("stops a run that repeats the same tool call without progress", async () => {
+    const { faux, models, model } = createFauxRuntime();
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("echo", { text: "same" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage([fauxToolCall("echo", { text: "same" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage([fauxToolCall("echo", { text: "same" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("should-not-run"),
+    ]);
+    const events: RunEvent[] = [];
+    const broker = new PermissionBroker();
+    await runPiSession({
+      models,
+      model,
+      systemPrompt: "You are helpful.",
+      userText: "repeat echo",
+      tools: [echoTool],
+      permissions: { mode: "default", allowlist: [] },
+      broker,
+      sessionId: "session-1",
+      runId: "run-noprogress",
+      maxTurns: 8,
+      noProgressLimit: 3,
+      onEvent: allowPermissionRequests(broker, events),
+    });
+    expect(events.some((event) => event.type === "error")).toBe(true);
+    expect(events.at(-1)).toMatchObject({
+      type: "run_end",
+      reason: "error",
+    });
+  });
 });

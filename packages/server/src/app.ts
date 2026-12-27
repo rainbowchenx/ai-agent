@@ -74,8 +74,11 @@ import { registerHealthRoutes } from "./routes/health.js";
 import { registerMcpRoutes } from "./routes/mcp.js";
 import { registerMemoryRoutes } from "./routes/memory.js";
 import { registerOpenVikingRoutes } from "./routes/openviking.js";
-import { registerRunRoutes } from "./routes/runs.js";
+import { flushSidecarWrites, registerRunRoutes } from "./routes/runs.js";
 import { registerSessionsRoutes } from "./routes/sessions.js";
+import { registerSetupRoutes } from "./routes/setup.js";
+import { registerPrivacyRoutes } from "./routes/privacy.js";
+import { RequestLedger } from "./ws/request-ledger.js";
 import { registerWorkspaceRoutes } from "./routes/workspace.js";
 import { WorkspaceTrustStore } from "./workspace/workspace-trust.js";
 import { registerSystemRoutes } from "./routes/system.js";
@@ -301,6 +304,7 @@ export async function createApp(
 
   const hub = new RunHub();
   const permissionBroker = new PermissionBroker();
+  const requestLedger = new RequestLedger();
   const mcp = options.mcp ?? createMcpSupervisor();
   const generalMcp = options.generalMcp ?? createGeneralMcpSupervisor();
 
@@ -460,6 +464,7 @@ export async function createApp(
   });
   app.addHook("onClose", async () => {
     unsubscribeConfig();
+    await flushSidecarWrites();
     await memory.shutdown().catch(() => undefined);
     await openViking.shutdown().catch(() => undefined);
     await generalMcp.shutdown().catch(() => undefined);
@@ -524,6 +529,20 @@ export async function createApp(
     defaultPath: workspaceRoot,
     requireTrust: requireWorkspaceTrust,
   });
+  registerPrivacyRoutes(app, {
+    getConfig: () => configService.get(),
+    credentialsPath: piAuthPath,
+  });
+  registerSetupRoutes(app, {
+    getConfig: () => configService.get(),
+    setConfig: (next) => {
+      configService.set(next);
+    },
+    models: runtimeModels,
+    piCredentials,
+    trust: trustStore,
+    configPath,
+  });
   registerSessionsRoutes(app, {
     sessionStore,
     hub,
@@ -535,6 +554,7 @@ export async function createApp(
     workspaceRoot,
     trust: trustStore,
     requireTrust: requireWorkspaceTrust,
+    permissionBroker,
   });
   registerRunRoutes(app, {
     getConfig: () => configService.get(),
@@ -550,6 +570,7 @@ export async function createApp(
     generalMcp,
     memory,
     memoryRecaller,
+    requestLedger,
   });
   registerTraceRoutes(app, {
     sessionStore,

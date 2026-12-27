@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -64,10 +64,58 @@ describe("workspace files", () => {
     expect(slice.complete).toBe(true);
   });
 
+  it("marks oversized files as incomplete", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ws-oversize-"));
+    await writeFile(join(root, "big.md"), `${"a".repeat(64)}\nsecond\n`, "utf8");
+    const read = await readWorkspaceText(root, {
+      path: "big.md",
+      maxFileBytes: 16,
+    });
+    expect(read.complete).toBe(false);
+    expect(read.excerpt.length).toBeLessThanOrEqual(16);
+  });
+
   it("rejects path escape", async () => {
     const root = await mkdtemp(join(tmpdir(), "ws-escape-"));
     await expect(
       readWorkspaceText(root, { path: "../secret.txt" }),
     ).rejects.toThrow(/path traversal|outside workspace/i);
+  });
+
+  it("rejects a symlink that resolves outside the workspace", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ws-link-"));
+    const outside = await mkdtemp(join(tmpdir(), "ws-outside-"));
+    await writeFile(join(outside, "secret.txt"), "hidden", "utf8");
+    try {
+      await symlink(join(outside, "secret.txt"), join(root, "alias.txt"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EPERM") {
+        return;
+      }
+      throw error;
+    }
+    await expect(
+      readWorkspaceText(root, { path: "alias.txt" }),
+    ).rejects.toThrow(/outside workspace|path traversal/i);
+  });
+
+  it("rejects a Windows directory junction that leaves the workspace", async () => {
+    if (process.platform !== "win32") {
+      return;
+    }
+    const root = await mkdtemp(join(tmpdir(), "ws-junc-"));
+    const outside = await mkdtemp(join(tmpdir(), "ws-junc-out-"));
+    await writeFile(join(outside, "secret.txt"), "hidden", "utf8");
+    try {
+      await symlink(outside, join(root, "linked"), "junction");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EPERM") {
+        return;
+      }
+      throw error;
+    }
+    await expect(
+      readWorkspaceText(root, { path: "linked/secret.txt" }),
+    ).rejects.toThrow(/outside workspace|path traversal/i);
   });
 });

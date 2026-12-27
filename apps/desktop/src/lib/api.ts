@@ -8,6 +8,10 @@ import type {
   DeleteSessionResponse,
   GetSessionResponse,
   HealthResponse,
+  SetupProbeResponse,
+  SetupSampleWorkspaceResponse,
+  SetupStatusResponse,
+  PrivacyDestinationsResponse,
   PatchSessionResponse,
   ListCredentialsResponse,
   ListMcpStatusResponse,
@@ -411,6 +415,49 @@ export async function fetchSessionPreview(
     throw new Error(`preview ${res.status}`);
   }
   return (await res.json()) as SessionPreviewResponse;
+}
+
+export async function fetchPrivacy(
+  baseUrl: string,
+): Promise<PrivacyDestinationsResponse> {
+  const res = await apiFetch(`${baseUrl}/privacy`);
+  if (!res.ok) {
+    throw new Error(`privacy ${res.status}`);
+  }
+  return (await res.json()) as PrivacyDestinationsResponse;
+}
+
+export async function fetchSetupStatus(
+  baseUrl: string,
+): Promise<SetupStatusResponse> {
+  const res = await apiFetch(`${baseUrl}/setup/status`);
+  if (!res.ok) {
+    throw new Error(`setup status ${res.status}`);
+  }
+  return (await res.json()) as SetupStatusResponse;
+}
+
+export async function probeSetup(
+  baseUrl: string,
+): Promise<SetupProbeResponse> {
+  const res = await apiFetch(`${baseUrl}/setup/probe`, { method: "POST" });
+  const body = (await res.json()) as SetupProbeResponse;
+  if (!res.ok) {
+    throw new Error(body.message || `setup probe ${res.status}`);
+  }
+  return body;
+}
+
+export async function createSampleWorkspace(
+  baseUrl: string,
+): Promise<SetupSampleWorkspaceResponse> {
+  const res = await apiFetch(`${baseUrl}/setup/sample-workspace`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    throw new Error(`sample workspace ${res.status}`);
+  }
+  return (await res.json()) as SetupSampleWorkspaceResponse;
 }
 
 export async function bindSessionWorkspace(

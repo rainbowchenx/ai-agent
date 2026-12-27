@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { open, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { isSensitiveFileName } from "./workspace-trust.js";
 
@@ -14,6 +14,7 @@ const TEXT_EXTENSIONS = new Set([".txt", ".md", ".markdown"]);
 const DEFAULT_LIST_LIMIT = 50;
 const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_READ_CHARS = 80_000;
+const DEFAULT_MAX_FILE_BYTES = 1_048_576;
 
 export type WorkspaceListEntry = {
   path: string;
@@ -172,6 +173,7 @@ export async function searchWorkspaceText(
     path?: string;
     offset?: number;
     limit?: number;
+    maxFileBytes?: number;
     signal?: AbortSignal;
   },
 ): Promise<WorkspaceSearchResult> {
@@ -186,7 +188,11 @@ export async function searchWorkspaceText(
   );
   const hits: WorkspaceSearchHit[] = [];
   await walkTextFiles(workspaceRoot, start.absolutePath, input.signal, async (file) => {
-    const read = await readUtf8(file.absolutePath);
+    const read = await readUtf8(
+      file.absolutePath,
+      input.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES,
+      input.signal,
+    );
     if (!read.ok) {
       return;
     }
@@ -226,6 +232,7 @@ export async function readWorkspaceText(
     path: string;
     startLine?: number;
     endLine?: number;
+    maxFileBytes?: number;
     signal?: AbortSignal;
   },
 ): Promise<WorkspaceReadResult> {
@@ -238,7 +245,11 @@ export async function readWorkspaceText(
   if (isSensitiveFileName(path.basename(resolved.absolutePath))) {
     throw new Error("read_file: sensitive file rejected");
   }
-  const read = await readUtf8(resolved.absolutePath);
+  const read = await readUtf8(
+    resolved.absolutePath,
+    input.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES,
+    input.signal,
+  );
   if (!read.ok) {
     const evidence = createEvidence({
       path: resolved.relativePath,
@@ -318,18 +329,46 @@ async function walkTextFiles(
 
 async function readUtf8(
   absolutePath: string,
+  maxFileBytes: number,
+  signal?: AbortSignal,
 ): Promise<{ ok: true; text: string; complete: boolean } | { ok: false }> {
-  const buffer = await readFile(absolutePath);
+  throwIfAborted(signal);
+  const info = await stat(absolutePath);
+  const bytesToRead = Math.min(info.size, Math.max(1, maxFileBytes));
+  const handle = await open(absolutePath, "r");
   try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    throwIfAborted(signal);
+    const buffer = Buffer.alloc(bytesToRead);
+    const { bytesRead } = await handle.read(buffer, 0, bytesToRead, 0);
+    throwIfAborted(signal);
+    const slice = buffer.subarray(0, bytesRead);
+    const decoded = decodeUtf8Prefix(slice, info.size > bytesRead);
+    if (!decoded) {
+      return { ok: false };
+    }
     return {
       ok: true,
-      text,
-      complete: text.length <= MAX_READ_CHARS,
+      text: decoded,
+      complete: info.size <= bytesRead && decoded.length <= MAX_READ_CHARS,
     };
-  } catch {
-    return { ok: false };
+  } finally {
+    await handle.close();
   }
+}
+
+function decodeUtf8Prefix(buffer: Buffer, truncated: boolean): string | null {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const minEnd = truncated ? Math.max(0, buffer.length - 3) : buffer.length;
+  for (let end = buffer.length; end >= minEnd; end -= 1) {
+    try {
+      return decoder.decode(buffer.subarray(0, end));
+    } catch {
+      if (!truncated) {
+        return null;
+      }
+    }
+  }
+  return truncated ? "" : null;
 }
 
 function isTextFile(filePath: string): boolean {

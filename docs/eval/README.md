@@ -10,4 +10,6 @@
 - 期望 `reason` / `detail` / `taskOutcome`
 - 当前版本是否已具备判定能力
 
-正常聊天、最后一轮达成、预算耗尽、缺件、拒绝工具都已纳入基线。完整资料比对、矛盾、超长、改版和中断样本留待后续批次补齐。
+正常聊天、最后一轮达成、预算耗尽、缺件、拒绝工具都已纳入假模型基线。
+
+`cases/` 另含正常、矛盾、缺件、超长、改版、中断各 5 例资料夹具，标准差异写在 `fixtures/*/gold.json`。自动化核对见 `packages/server/src/eval/a02-compare-fixtures.test.ts`。真实模型比对尚未跑通，基线记为 `incomplete`，结果写入 `docs/eval/baseline.json`。

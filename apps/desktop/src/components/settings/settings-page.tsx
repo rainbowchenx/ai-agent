@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-import type { AppConfig, CredentialInfo, ThinkingLevel } from "@agent2026/shared";
+import type {
+  AppConfig,
+  CredentialInfo,
+  PrivacyDestinationsResponse,
+  ThinkingLevel,
+} from "@agent2026/shared";
 import {
   Bot,
   Brain,
@@ -24,6 +29,7 @@ import {
 import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useUiStore } from "@/stores/ui-store";
+import { fetchPrivacy } from "@/lib/api";
 import { GlassSelect } from "@/components/ui/select";
 import {
   THINKING_LEVEL_OPTIONS,
@@ -152,6 +158,9 @@ export function SettingsPage() {
 
   const [active, setActive] = useState<SectionId>("section-models");
   const [appearanceHint, setAppearanceHint] = useState<string | null>(null);
+  const [privacy, setPrivacy] = useState<PrivacyDestinationsResponse | null>(
+    null,
+  );
 
   // Provider form
   const [providerId, setProviderId] = useState<ProviderId>("openai");
@@ -183,6 +192,9 @@ export function SettingsPage() {
       return;
     }
     void hydrate(baseUrl);
+    void fetchPrivacy(baseUrl)
+      .then(setPrivacy)
+      .catch(() => setPrivacy(null));
   }, [baseUrl, hydrate]);
 
   useEffect(() => {
@@ -998,6 +1010,19 @@ export function SettingsPage() {
                       </dd>
                     </div>
                   </dl>
+                  <div data-privacy-destinations>
+                    <p className="helper-text">数据去向</p>
+                    <ul>
+                      {(privacy?.destinations ?? []).map((line) => (
+                        <li key={line}>{line}</li>
+                      ))}
+                    </ul>
+                    {privacy?.credentialStore.recommendation ? (
+                      <p className="helper-text">
+                        {privacy.credentialStore.recommendation}
+                      </p>
+                    ) : null}
+                  </div>
                   <div className="action-row">
                     <button className="btn btn-primary" type="button" disabled>
                       <Check width={16} height={16} aria-hidden />

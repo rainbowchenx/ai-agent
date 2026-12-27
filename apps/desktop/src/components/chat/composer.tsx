@@ -47,6 +47,10 @@ export function Composer() {
   )?.workspaceRoot;
   const sessionRuns = useSessionStore((s) => s.sessionRuns);
   const stopCurrentRun = useSessionStore((s) => s.stopCurrentRun);
+  const interrupt = useSessionStore((s) => s.interrupt);
+  const confirmInterruptContinue = useSessionStore(
+    (s) => s.confirmInterruptContinue,
+  );
   const [value, setValue] = useState("");
   const [images, setImages] = useState<ComposerImage[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -144,7 +148,33 @@ export function Composer() {
       onSubmit={onSubmit}
       className="flex min-w-0 flex-col gap-2 p-3"
     >
-      {canContinue || canCompact ? (
+      {interrupt ? (
+        <div
+          className="flex min-w-0 flex-wrap items-center gap-2 text-sm"
+          data-interrupt-banner
+        >
+          <span>
+            上次运行已中断（
+            {interrupt.reason === "disconnected"
+              ? "连接断开"
+              : interrupt.reason === "stopped"
+                ? "已停止"
+                : "出错"}
+            ）。确认后从最近可靠位置继续。
+          </span>
+          <Button
+            type="button"
+            data-interrupt-confirm
+            onClick={() => {
+              confirmInterruptContinue();
+              sendContinue();
+            }}
+          >
+            确认并继续
+          </Button>
+        </div>
+      ) : null}
+      {!interrupt && (canContinue || canCompact) ? (
         <div className="flex min-w-0 items-center gap-2">
           {canContinue ? (
             <Button

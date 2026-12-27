@@ -13,6 +13,10 @@ export function ChatPane() {
   const selectedSessionId = useSessionStore((s) => s.selectedSessionId);
   const status = useSessionStore((s) => s.run.status);
   const taskOutcome = useSessionStore((s) => s.run.taskOutcome);
+  const runUsage = useSessionStore((s) => s.run.runUsage);
+  const startedAt = useSessionStore((s) => s.run.startedAt);
+  const toolCalls = items.filter((item) => item.kind === "tool").length;
+  const elapsedMs = startedAt ? Date.now() - startedAt : 0;
   const tracePanelOpen = useSessionStore((s) => s.tracePanelOpen);
   const setTracePanelOpen = useSessionStore((s) => s.setTracePanelOpen);
   const respondPermission = useSessionStore((s) => s.respondPermission);
@@ -37,6 +41,13 @@ export function ChatPane() {
           <span className="session-header-meta font-mono">
             {selectedSessionId ?? "未选择会话"} · {status}
             {taskOutcome && taskOutcome !== "achieved" ? ` · ${taskOutcome}` : ""}
+          </span>
+          <span className="session-header-meta font-mono" data-run-budget>
+            调用 {toolCalls}
+            {runUsage ? ` · 用量 ${runUsage.totalTokens}` : ""}
+            {startedAt && status === "running"
+              ? ` · ${Math.max(1, Math.round(elapsedMs / 1000))}s`
+              : ""}
           </span>
           {interjectionStatus ? (
             <span data-interjection-status className="text-xs text-muted-foreground">

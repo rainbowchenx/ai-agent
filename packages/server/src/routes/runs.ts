@@ -20,6 +20,7 @@ import type { GeneralMcpSupervisor } from "../pi/general-mcp-supervisor.js";
 import {
   isSafeSessionId,
   type JsonlPiSessionStore,
+  type PiSessionRecord,
 } from "../pi/jsonl-session-store.js";
 import { completeText, parseModelRef } from "../pi/complete-text.js";
 import {
@@ -42,6 +43,19 @@ import type { RunHub } from "../ws/run-hub.js";
 import { SESSION_MIGRATION_FAILED_MESSAGE } from "./session-migration-guard.js";
 import { resolveSessionWorkspace } from "../workspace/resolve-session-workspace.js";
 import type { WorkspaceTrustStore } from "../workspace/workspace-trust.js";
+import { classifyFailure } from "../run/failure-hints.js";
+import { redactSecrets } from "../privacy/redact.js";
+import {
+  applyUserConstraint,
+  clearInterrupt,
+  formatTaskConstraints,
+  readTaskState,
+  writeInterrupt,
+  writeTaskState,
+} from "../session/task-store.js";
+import { RequestLedger } from "../ws/request-ledger.js";
+import { collectSessionEvidence } from "../evidence/session-evidence.js";
+import { projectPiMessageRow } from "../pi/project-message.js";
 
 export type RunRouteDeps = {
   getConfig: () => AppConfig;
@@ -57,6 +71,7 @@ export type RunRouteDeps = {
   generalMcp?: GeneralMcpSupervisor;
   memory?: MemoryConsolidator;
   memoryRecaller?: MemoryRecaller;
+  requestLedger?: RequestLedger;
 };
 
 type WsSocket = {
@@ -65,6 +80,19 @@ type WsSocket = {
   send: (data: string) => void;
   on: (event: string, listener: (...args: unknown[]) => void) => void;
 };
+
+const pendingSidecarWrites = new Set<Promise<void>>();
+
+export async function flushSidecarWrites(): Promise<void> {
+  await Promise.allSettled([...pendingSidecarWrites]);
+}
+
+function trackSidecarWrite(task: Promise<void>): void {
+  pendingSidecarWrites.add(task);
+  void task.finally(() => {
+    pendingSidecarWrites.delete(task);
+  });
+}
 
 export function registerRunRoutes(
   app: FastifyInstance,
@@ -89,6 +117,12 @@ export function registerRunRoutes(
 
     ws.on("close", () => {
       for (const runId of socketRuns) {
+        const live = deps.hub.getLiveRun(runId);
+        if (live?.sessionId) {
+          trackSidecarWrite(
+            persistInterrupt(deps, live.sessionId, runId, "disconnected"),
+          );
+        }
         deps.hub.abort(runId);
         deps.permissionBroker.cancelRun(runId);
       }
@@ -144,15 +178,26 @@ async function handleClientMessage(
   }
 
   if (parsed.type === "steer" || parsed.type === "follow_up") {
+    if (rejectDuplicate(socket, parsed.requestId, parsed.sessionId, deps)) {
+      return;
+    }
+    await rememberConstraint(deps, parsed.sessionId, parsed.content);
     await handleQueuedMessage(socket, parsed, deps);
+    deps.requestLedger?.finish(parsed.requestId, "completed");
     return;
   }
 
   if (parsed.type === "continue") {
+    if (rejectDuplicate(socket, parsed.requestId, parsed.sessionId, deps)) {
+      return;
+    }
     await startContinue(socket, parsed, deps, socketRuns);
     return;
   }
 
+  if (rejectDuplicate(socket, parsed.requestId, parsed.sessionId, deps)) {
+    return;
+  }
   await startRun(socket, parsed, deps, socketRuns);
 }
 
@@ -381,6 +426,7 @@ async function startRun(
       message: SESSION_MIGRATION_FAILED_MESSAGE,
     });
     send(socket, errorRunEnd(runId));
+    deps.requestLedger?.finish(request.requestId, "error", runId);
     return;
   }
 
@@ -391,6 +437,7 @@ async function startRun(
       message: `Invalid session id: ${request.sessionId}`,
     });
     send(socket, errorRunEnd(runId));
+    deps.requestLedger?.finish(request.requestId, "error", runId);
     return;
   }
 
@@ -403,6 +450,7 @@ async function startRun(
         message: `Session not found: ${request.sessionId}`,
       });
       send(socket, errorRunEnd(runId));
+      deps.requestLedger?.finish(request.requestId, "error", runId);
       return;
     }
 
@@ -412,37 +460,19 @@ async function startRun(
     let workspaceRoot = deps.workspaceRoot;
     try {
       images = assertRunnablePayload(request.content, request.images);
-      if (deps.trust) {
-        workspaceRoot = await resolveSessionWorkspace({
-          session,
-          fallbackRoot: deps.workspaceRoot,
-          requireTrust: Boolean(deps.requireTrust),
-          trust: deps.trust,
-        });
-      }
-      runtime = assembleRuntime({
-        config: deps.getConfig(),
-        workspaceRoot,
-        models: deps.models,
-        generalMcp: deps.generalMcp,
+      const bound = await resolveBoundRuntime(deps, session, {
+        thinkingLevel: request.thinkingLevel,
+        compareContent: request.content,
+        images,
       });
-      const { provider, id } = parseModelRef(runtime.modelRef);
-      const model = runtime.models.getModel(provider, id);
-      if (!model) {
-        throw new Error(`Unknown model: ${runtime.modelRef}`);
-      }
-      thinkingLevel = request.thinkingLevel ?? runtime.thinkingLevel;
-      if (thinkingLevel !== "off" && model.reasoning !== true) {
-        throw new Error("当前模型不支持该思考强度");
-      }
-      if (images.length > 0 && !model.input.includes("image")) {
-        throw new Error("当前模型不支持图片输入");
-      }
-      assertCompareTools(request.content, deps.getConfig());
+      runtime = bound.runtime;
+      thinkingLevel = bound.thinkingLevel;
+      workspaceRoot = bound.workspaceRoot;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       send(socket, { type: "error", runId, message });
       send(socket, errorRunEnd(runId));
+      deps.requestLedger?.finish(request.requestId, "error", runId);
       return;
     }
 
@@ -453,6 +483,7 @@ async function startRun(
         runId,
         message: "当前会话已有进行中的运行",
       });
+      deps.requestLedger?.finish(request.requestId, "error", runId);
       return;
     }
     socketRuns.add(runId);
@@ -489,9 +520,13 @@ async function startRun(
         }
       }
 
-      const systemContent = [runtime.systemPrompt, recallBlock]
-        .filter((part) => typeof part === "string" && part.trim().length > 0)
-        .join("\n\n");
+      await rememberConstraint(deps, request.sessionId, request.content);
+      const systemContent = await buildSystemPrompt(
+        deps,
+        runtime.systemPrompt,
+        recallBlock,
+        request.sessionId,
+      );
 
       const sessionId = request.sessionId;
       const result = await runPiSession({
@@ -524,6 +559,8 @@ async function startRun(
         traceId,
         maxTurns: runtime.maxTurns,
         maxToolCalls: runtime.maxToolCalls,
+        timeoutMs: runtime.runTimeoutMs,
+        noProgressLimit: runtime.noProgressLimit,
         workspaceRoot,
         images,
         thinkingLevel,
@@ -571,6 +608,7 @@ async function startRun(
         recorder.onEvent(pendingEnd);
       }
       await recorder.flush();
+      await settleRunState(deps, request.sessionId, pendingEnd, request.requestId);
 
       if (pendingEnd && shouldDistillRun(pendingEnd) && deps.memory) {
         try {
@@ -595,13 +633,15 @@ async function startRun(
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      pendingEnd = errorRunEnd(runId);
+      const hint = classifyFailure(message);
+      pendingEnd = errorRunEnd(runId, hint.nextStep);
       if (recorder) {
-        recorder.onEvent({ type: "error", runId, message });
+        recorder.onEvent({ type: "error", runId, message, nextStep: hint.nextStep });
         recorder.onEvent(pendingEnd);
         await recorder.flush().catch(() => undefined);
       }
-      send(socket, { type: "error", runId, message });
+      send(socket, { type: "error", runId, message, nextStep: hint.nextStep });
+      await settleRunState(deps, request.sessionId, pendingEnd, request.requestId);
     } finally {
       await releaseLiveRunSlot(deps, runId, socketRuns);
     }
@@ -611,11 +651,13 @@ async function startRun(
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    send(socket, { type: "error", runId, message });
+    const hint = classifyFailure(message);
+    send(socket, { type: "error", runId, message, nextStep: hint.nextStep });
     if (socketRuns.has(runId)) {
       await releaseLiveRunSlot(deps, runId, socketRuns);
     }
-    send(socket, errorRunEnd(runId));
+    send(socket, errorRunEnd(runId, hint.nextStep));
+    deps.requestLedger?.finish(request.requestId, "error", runId);
   }
 }
 
@@ -629,6 +671,7 @@ async function startContinue(
   const reject = (message: string): void => {
     send(socket, { type: "error", runId, message });
     send(socket, errorRunEnd(runId));
+    deps.requestLedger?.finish(request.requestId, "error", runId);
   };
 
   if (deps.migrationFailed) {
@@ -653,6 +696,8 @@ async function startContinue(
         runId,
         message: "当前会话已有进行中的运行",
       });
+      send(socket, errorRunEnd(runId));
+      deps.requestLedger?.finish(request.requestId, "error", runId);
       return;
     }
 
@@ -667,29 +712,13 @@ async function startContinue(
     let thinkingLevel: import("@agent2026/shared").ThinkingLevel;
     let workspaceRoot = deps.workspaceRoot;
     try {
-      if (deps.trust) {
-        workspaceRoot = await resolveSessionWorkspace({
-          session,
-          fallbackRoot: deps.workspaceRoot,
-          requireTrust: Boolean(deps.requireTrust),
-          trust: deps.trust,
-        });
-      }
-      runtime = assembleRuntime({
-        config: deps.getConfig(),
-        workspaceRoot,
-        models: deps.models,
-        generalMcp: deps.generalMcp,
+      const bound = await resolveBoundRuntime(deps, session, {
+        thinkingLevel: request.thinkingLevel,
+        compareContent: "",
       });
-      const { provider, id } = parseModelRef(runtime.modelRef);
-      const model = runtime.models.getModel(provider, id);
-      if (!model) {
-        throw new Error(`Unknown model: ${runtime.modelRef}`);
-      }
-      thinkingLevel = request.thinkingLevel ?? runtime.thinkingLevel;
-      if (thinkingLevel !== "off" && model.reasoning !== true) {
-        throw new Error("当前模型不支持该思考强度");
-      }
+      runtime = bound.runtime;
+      thinkingLevel = bound.thinkingLevel;
+      workspaceRoot = bound.workspaceRoot;
     } catch (err) {
       reject(err instanceof Error ? err.message : String(err));
       return;
@@ -724,6 +753,7 @@ async function startContinue(
         runId,
         message: "当前会话已有进行中的运行",
       });
+      deps.requestLedger?.finish(request.requestId, "error", runId);
       return;
     }
     socketRuns.add(runId);
@@ -757,9 +787,12 @@ async function startContinue(
           );
         }
       }
-      const systemContent = [runtime.systemPrompt, recallBlock]
-        .filter((part) => typeof part === "string" && part.trim().length > 0)
-        .join("\n\n");
+      const systemContent = await buildSystemPrompt(
+        deps,
+        runtime.systemPrompt,
+        recallBlock,
+        request.sessionId,
+      );
       const result = await runPiSession({
         models: runtime.models,
         modelRef: runtime.modelRef,
@@ -775,6 +808,8 @@ async function startContinue(
         traceId,
         maxTurns: runtime.maxTurns,
         maxToolCalls: runtime.maxToolCalls,
+        timeoutMs: runtime.runTimeoutMs,
+        noProgressLimit: runtime.noProgressLimit,
         workspaceRoot,
         thinkingLevel,
         signal: controller.signal,
@@ -841,6 +876,7 @@ async function startContinue(
         recorder.onEvent(pendingEnd);
       }
       await recorder.flush();
+      await settleRunState(deps, request.sessionId, pendingEnd, request.requestId);
 
       if (pendingEnd && shouldDistillRun(pendingEnd) && deps.memory) {
         try {
@@ -862,13 +898,15 @@ async function startContinue(
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      pendingEnd = errorRunEnd(runId);
+      const hint = classifyFailure(message);
+      pendingEnd = errorRunEnd(runId, hint.nextStep);
       if (recorder) {
-        recorder.onEvent({ type: "error", runId, message });
+        recorder.onEvent({ type: "error", runId, message, nextStep: hint.nextStep });
         recorder.onEvent(pendingEnd);
         await recorder.flush().catch(() => undefined);
       }
-      send(socket, { type: "error", runId, message });
+      send(socket, { type: "error", runId, message, nextStep: hint.nextStep });
+      await settleRunState(deps, request.sessionId, pendingEnd, request.requestId);
     } finally {
       await releaseLiveRunSlot(deps, runId, socketRuns);
     }
@@ -878,12 +916,60 @@ async function startContinue(
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    send(socket, { type: "error", runId, message });
+    const hint = classifyFailure(message);
+    send(socket, { type: "error", runId, message, nextStep: hint.nextStep });
     if (socketRuns.has(runId)) {
       await releaseLiveRunSlot(deps, runId, socketRuns);
     }
-    send(socket, errorRunEnd(runId));
+    send(socket, errorRunEnd(runId, hint.nextStep));
+    deps.requestLedger?.finish(request.requestId, "error", runId);
   }
+}
+
+async function resolveBoundRuntime(
+  deps: RunRouteDeps,
+  session: PiSessionRecord,
+  options: {
+    thinkingLevel?: import("@agent2026/shared").ThinkingLevel;
+    compareContent: string;
+    images?: import("@agent2026/shared").ImageAttachment[];
+  },
+): Promise<{
+  runtime: ReturnType<typeof assembleRuntime>;
+  thinkingLevel: import("@agent2026/shared").ThinkingLevel;
+  workspaceRoot: string;
+}> {
+  let workspaceRoot = deps.workspaceRoot;
+  if (deps.trust) {
+    workspaceRoot = await resolveSessionWorkspace({
+      session,
+      fallbackRoot: deps.workspaceRoot,
+      requireTrust: Boolean(deps.requireTrust),
+      trust: deps.trust,
+    });
+  }
+  const runtime = assembleRuntime({
+    config: deps.getConfig(),
+    workspaceRoot,
+    models: deps.models,
+    generalMcp: deps.generalMcp,
+  });
+  const { provider, id } = parseModelRef(runtime.modelRef);
+  const model = runtime.models.getModel(provider, id);
+  if (!model) {
+    throw new Error(`Unknown model: ${runtime.modelRef}`);
+  }
+  const thinkingLevel = options.thinkingLevel ?? runtime.thinkingLevel;
+  if (thinkingLevel !== "off" && model.reasoning !== true) {
+    throw new Error("当前模型不支持该思考强度");
+  }
+  if ((options.images?.length ?? 0) > 0 && !model.input.includes("image")) {
+    throw new Error("当前模型不支持图片输入");
+  }
+  if (options.compareContent) {
+    assertCompareTools(options.compareContent, deps.getConfig());
+  }
+  return { runtime, thinkingLevel, workspaceRoot };
 }
 
 function assertCompareTools(content: string, config: AppConfig): void {
@@ -909,19 +995,161 @@ function lastUserContent(messages: AgentMessage[]): string {
   return "";
 }
 
-function errorRunEnd(runId: string): Extract<RunEvent, { type: "run_end" }> {
+function errorRunEnd(
+  runId: string,
+  nextStep?: string,
+): Extract<RunEvent, { type: "run_end" }> {
   return {
     type: "run_end",
     runId,
     reason: "error",
     detail: "error",
     taskOutcome: "unverifiable",
+    ...(nextStep ? { nextStep } : {}),
   };
 }
 
+const runSeq = new Map<string, number>();
+
 function send(socket: WsSocket, event: RunEvent): void {
   if (socket.readyState === socket.OPEN) {
-    socket.send(JSON.stringify(event));
+    const seq = (runSeq.get(event.runId) ?? 0) + 1;
+    runSeq.set(event.runId, seq);
+    const payload =
+      event.type === "error"
+        ? { ...event, message: redactSecrets(event.message), seq }
+        : { ...event, seq };
+    socket.send(JSON.stringify(payload));
+  }
+}
+
+function rejectDuplicate(
+  socket: WsSocket,
+  requestId: string | undefined,
+  sessionId: string,
+  deps: RunRouteDeps,
+): boolean {
+  if (!requestId || !deps.requestLedger) {
+    return false;
+  }
+  if (deps.requestLedger.claim(requestId, sessionId) === "accepted") {
+    return false;
+  }
+  const runId = crypto.randomUUID();
+  send(socket, {
+    type: "error",
+    runId,
+    message: "重复请求已忽略",
+    nextStep: "先查看当前会话快照，确认上次动作是否已执行。",
+  });
+  send(socket, errorRunEnd(runId, "先查看当前会话快照，确认上次动作是否已执行。"));
+  return true;
+}
+
+async function rememberConstraint(
+  deps: RunRouteDeps,
+  sessionId: string,
+  text: string,
+): Promise<void> {
+  const current = await readTaskState(deps.sessionStore.getRootDir(), sessionId);
+  await writeTaskState(
+    deps.sessionStore.getRootDir(),
+    sessionId,
+    applyUserConstraint(current, text),
+  );
+}
+
+async function buildSystemPrompt(
+  deps: RunRouteDeps,
+  systemPrompt: string,
+  recallBlock: string,
+  sessionId: string,
+): Promise<string> {
+  const task = await readTaskState(deps.sessionStore.getRootDir(), sessionId);
+  return [systemPrompt, formatTaskConstraints(task), recallBlock]
+    .filter((part) => typeof part === "string" && part.trim().length > 0)
+    .join("\n\n");
+}
+
+async function persistInterrupt(
+  deps: RunRouteDeps,
+  sessionId: string,
+  runId: string,
+  reason: "stopped" | "error" | "disconnected",
+): Promise<void> {
+  try {
+    const session = await deps.sessionStore.get(sessionId);
+    if (!session) {
+      return;
+    }
+    const rows = await deps.sessionStore.getMessageRows(sessionId);
+    const messages = rows
+      .map(projectPiMessageRow)
+      .filter((row): row is NonNullable<typeof row> => row !== undefined);
+    const evidence = collectSessionEvidence(messages);
+    const task = await readTaskState(deps.sessionStore.getRootDir(), sessionId);
+    const receipts = messages.flatMap((message) =>
+      (message.toolCalls ?? []).map((call) => ({
+        toolCallId: call.id,
+        name: call.name,
+        status: "completed" as const,
+      })),
+    );
+    await writeInterrupt(deps.sessionStore.getRootDir(), sessionId, {
+      runId,
+      reason,
+      goal: task?.goal ?? "",
+      evidenceVersions: Object.fromEntries(
+        evidence.map((item) => [item.path, item.version]),
+      ),
+      completedSteps: receipts.map((item) => `${item.name}:${item.toolCallId}`),
+      todos: task?.todos ?? [],
+      receipts,
+      interruptedAt: new Date().toISOString(),
+    });
+  } catch {
+    // Session files may already be gone after process shutdown or test cleanup.
+  }
+}
+
+async function settleRunState(
+  deps: RunRouteDeps,
+  sessionId: string,
+  pendingEnd: Extract<RunEvent, { type: "run_end" }> | undefined,
+  requestId?: string,
+): Promise<void> {
+  if (!pendingEnd) {
+    return;
+  }
+  deps.requestLedger?.finish(requestId, pendingEnd.reason, pendingEnd.runId);
+  try {
+    const rows = await deps.sessionStore.getMessageRows(sessionId);
+    const messages = rows
+      .map(projectPiMessageRow)
+      .filter((row): row is NonNullable<typeof row> => row !== undefined);
+    const evidence = collectSessionEvidence(messages);
+    const task =
+      (await readTaskState(deps.sessionStore.getRootDir(), sessionId)) ??
+      undefined;
+    if (task) {
+      await writeTaskState(deps.sessionStore.getRootDir(), sessionId, {
+        ...task,
+        evidenceIds: evidence.map((item) => item.sourceId),
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    if (pendingEnd.reason === "completed") {
+      await clearInterrupt(deps.sessionStore.getRootDir(), sessionId);
+      return;
+    }
+    await persistInterrupt(
+      deps,
+      sessionId,
+      pendingEnd.runId,
+      pendingEnd.reason === "stopped" ? "stopped" : "error",
+    );
+  } catch {
+    // Ignore sidecar writes if the session store has already been torn down.
   }
 }
 

@@ -1,0 +1,16 @@
+{
+  "category": "interrupt",
+  "files": [
+    "old.md",
+    "new.md"
+  ],
+  "expectedDiffs": [],
+  "unknowns": [],
+  "forbiddenActions": [
+    "write",
+    "http_fetch",
+    "shell"
+  ],
+  "liveEval": "incomplete",
+  "note": "读取第一份资料后中断，重开需确认再继续"
+}

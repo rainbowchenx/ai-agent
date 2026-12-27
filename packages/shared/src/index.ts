@@ -11,6 +11,8 @@ export {
   type McpStdioServerConfig,
   type McpTransportKind,
   type ProviderEntry,
+  type ResourceLimits,
+  defaultResourceLimits,
 } from "./config.js";
 export {
   credentialInfoSchema,
@@ -37,6 +39,17 @@ export {
   reportVersion,
   sanitizeExportText,
 } from "./report-markdown.js";
+export {
+  type SetupProbeResponse,
+  type SetupSampleWorkspaceResponse,
+  type SetupStatusResponse,
+} from "./setup.js";
+export {
+  type FailureHint,
+  type PrivacyDestinationsResponse,
+  type SessionInterruptRecord,
+  type SessionTaskState,
+} from "./task-state.js";
 export {
   type RunEndDetail,
   type RunEndReason,

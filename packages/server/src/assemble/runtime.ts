@@ -28,6 +28,8 @@ export type AssembledRuntime = {
   maxTurns: number;
   maxToolCalls?: number;
   thinkingLevel: ThinkingLevel;
+  runTimeoutMs: number;
+  noProgressLimit: number;
 };
 
 export function assembleRuntime(input: AssembleRuntimeInput): AssembledRuntime {
@@ -43,6 +45,7 @@ export function assembleRuntime(input: AssembleRuntimeInput): AssembledRuntime {
     ...createBuiltinAgentTools(
       workspaceRoot,
       agent.tools.builtin as BuiltinToolName[],
+      config.resources,
     ),
   ];
 
@@ -94,6 +97,8 @@ export function assembleRuntime(input: AssembleRuntimeInput): AssembledRuntime {
     maxTurns,
     maxToolCalls,
     thinkingLevel: agent.thinkingLevel ?? "off",
+    runTimeoutMs: config.resources.runTimeoutMs,
+    noProgressLimit: config.resources.noProgressLimit,
   };
 }
 

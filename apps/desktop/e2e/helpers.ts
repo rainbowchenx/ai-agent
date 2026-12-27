@@ -584,7 +584,7 @@ export async function waitForRunStatus(
   timeout = 90_000,
 ): Promise<void> {
   await expect(
-    window.locator("[data-chat-pane] .session-header span.font-mono"),
+    window.locator("[data-chat-pane] .session-header span.font-mono").first(),
   ).toContainText(`· ${status}`, { timeout });
 }
 

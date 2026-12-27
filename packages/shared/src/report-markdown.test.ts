@@ -38,6 +38,12 @@ describe("report markdown", () => {
     expect(html).not.toContain("<img");
   });
 
+  it("does not turn markdown links into navigable anchors", () => {
+    const html = renderSafeMarkdown("[外部](https://evil.example)");
+    expect(html).not.toContain("<a ");
+    expect(html).toContain("[外部](https://evil.example)");
+  });
+
   it("exports relative report markdown without secrets or absolute paths", () => {
     const markdown = reportToMarkdown(report, {
       evidence: [

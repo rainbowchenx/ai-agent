@@ -37,6 +37,11 @@ import {
   collectSessionEvidence,
   collectSessionReport,
 } from "../evidence/session-evidence.js";
+import {
+  deleteTaskSidecars,
+  readInterrupt,
+  readTaskState,
+} from "../session/task-store.js";
 
 export type SessionsRouteDeps = {
   sessionStore: JsonlPiSessionStore;
@@ -49,6 +54,7 @@ export type SessionsRouteDeps = {
   workspaceRoot?: string;
   trust?: WorkspaceTrustStore;
   requireTrust?: boolean;
+  permissionBroker?: import("../permissions/permission-broker.js").PermissionBroker;
 };
 
 export function registerSessionsRoutes(
@@ -66,6 +72,7 @@ export function registerSessionsRoutes(
     workspaceRoot,
     trust,
     requireTrust,
+    permissionBroker,
   } = deps;
 
   app.post<{ Body: CreateSessionRequest | undefined }>(
@@ -120,6 +127,10 @@ export function registerSessionsRoutes(
         .filter((row): row is NonNullable<typeof row> => row !== undefined);
       const evidence = collectSessionEvidence(messages);
       const report = collectSessionReport(messages, evidence);
+      const rootDir = sessionStore.getRootDir();
+      const task = await readTaskState(rootDir, session.id);
+      const interrupt = await readInterrupt(rootDir, session.id);
+      const latest = (await tracePort.listRunsBySession(session.id, 1))[0];
       return {
         id: session.id,
         title: session.title,
@@ -128,6 +139,11 @@ export function registerSessionsRoutes(
         messages,
         evidence,
         ...(report ? { report } : {}),
+        ...(task ? { task } : {}),
+        ...(interrupt ? { interrupt } : {}),
+        ...(latest
+          ? { latestRun: { runId: latest.runId, status: latest.status } }
+          : {}),
       };
     },
   );
@@ -176,6 +192,7 @@ export function registerSessionsRoutes(
           path: evidence.path,
           startLine: evidence.startLine,
           endLine: evidence.endLine,
+          maxFileBytes: getConfig?.().resources.maxFileBytes,
         });
         return {
           sourceId,
@@ -220,6 +237,7 @@ export function registerSessionsRoutes(
           request.params.id,
           trusted.path,
         );
+        permissionBroker?.clearSession(request.params.id);
         return toSessionSummary(updated);
       } catch (error) {
         await reply.code(400).send({
@@ -351,6 +369,7 @@ export function registerSessionsRoutes(
         }
         await tracePort.deleteBySessionId(request.params.id);
         await deleteCompactState(sessionStore.getRootDir(), request.params.id);
+        await deleteTaskSidecars(sessionStore.getRootDir(), request.params.id);
         memoryRecaller?.clearSession(request.params.id);
         return { ok: true };
       } catch (error) {

@@ -47,11 +47,25 @@ const casesDir = join(
   "../../../../docs/eval/cases",
 );
 
+const BASELINE_IDS = new Set([
+  "budget-exhausted",
+  "chat-complete",
+  "last-turn-achieved",
+  "missing-material",
+  "tool-denied",
+]);
+
 async function loadCases(): Promise<EvalCase[]> {
   const names = (await readdir(casesDir)).filter((name) => name.endsWith(".json"));
   const cases: EvalCase[] = [];
   for (const name of names.sort()) {
-    cases.push(JSON.parse(await readFile(join(casesDir, name), "utf8")) as EvalCase);
+    const parsed = JSON.parse(await readFile(join(casesDir, name), "utf8")) as EvalCase & {
+      kind?: string;
+    };
+    if (parsed.kind === "compare-fixture" || !BASELINE_IDS.has(parsed.id)) {
+      continue;
+    }
+    cases.push(parsed);
   }
   return cases;
 }

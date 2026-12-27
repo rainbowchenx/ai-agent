@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -59,5 +59,45 @@ describe("workspace trust routes", () => {
     });
     expect(bound.statusCode).toBe(200);
     expect(bound.json()).toMatchObject({ workspaceBound: true });
+  });
+
+  it("rebinds a session when the user switches to another trusted directory", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent2026-ws-switch-"));
+    const first = join(dir, "one");
+    const second = join(dir, "two");
+    await mkdir(first);
+    await mkdir(second);
+    app = await createApp({
+      configPath: join(dir, "config.yaml"),
+      credentialsPath: join(dir, "credentials.yaml"),
+      dbPath: join(dir, "data.sqlite"),
+      workspaceRoot: dir,
+      ...piTestPaths(dir),
+      skipMcpReconcile: true,
+      skipOpenVikingReconcile: true,
+      requireWorkspaceTrust: true,
+    });
+    await app.ready();
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "switch" },
+    });
+    const session = created.json<{ id: string }>();
+    await app.inject({
+      method: "POST",
+      url: `/sessions/${session.id}/workspace`,
+      payload: { path: first },
+    });
+    const rebound = await app.inject({
+      method: "POST",
+      url: `/sessions/${session.id}/workspace`,
+      payload: { path: second },
+    });
+    expect(rebound.statusCode).toBe(200);
+    expect(rebound.json()).toMatchObject({
+      workspaceBound: true,
+      workspaceRoot: second,
+    });
   });
 });

@@ -66,6 +66,18 @@ test("launches desktop, starts the local server, and opens settings", async () =
   expect(await health.json()).toMatchObject({ ok: true });
 
   await expect(window.getByRole("heading", { name: "会话" })).toBeVisible();
+  await expect
+    .poll(async () => {
+      const auth = await window.evaluate(() => window.agentDesktop.getServerAuth());
+      const response = await fetch(`${auth.baseUrl}/setup/status`, {
+        headers: { Authorization: `Bearer ${auth.token}` },
+      });
+      return response.ok;
+    })
+    .toBe(true);
+  await expect
+    .poll(async () => window.locator("[data-first-use]").count())
+    .toBe(0);
   await window.locator('[data-nav="设置"]').click();
   await expect(window.locator("[data-settings-page]")).toBeVisible();
   await expect(window.locator('[data-settings-nav="section-models"]')).toBeVisible();
@@ -164,12 +176,29 @@ test("stops a running chat", async () => {
   await createSession(window, `e2e-stop-${Date.now()}`);
   await sendMessage(
     window,
-    "Write a very long essay about the history of computing, at least 2000 words, with many sections.",
+    "Write the integers from 1 to 80 on separate lines. Do not add commentary.",
   );
   await waitForRunStatus(window, "running", 30_000);
   await expect(window.locator("[data-stop-run]")).toBeEnabled();
   await window.locator("[data-stop-run]").click();
   await waitForRunStatus(window, "stopped", 30_000);
+  await expect(window.locator("[data-interrupt-banner]")).toBeVisible({
+    timeout: 15_000,
+  });
+  await window.locator("[data-interrupt-confirm]").click();
+  await waitForRunStatus(window, "running", 30_000);
+  const permission = window.locator('[data-message-kind="permission"]');
+  if (await permission.isVisible().catch(() => false)) {
+    await permission.locator('[data-permission-action="deny"]').click();
+  } else {
+    try {
+      await expect(permission).toBeVisible({ timeout: 8_000 });
+      await permission.locator('[data-permission-action="deny"]').click();
+    } catch {
+      // Continue may finish without asking for an external tool.
+    }
+  }
+  await waitForRunStatus(window, "completed", 90_000);
 });
 
 test("reviews the last run in the Trace panel", async () => {

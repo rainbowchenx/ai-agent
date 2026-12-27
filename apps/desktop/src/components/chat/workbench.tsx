@@ -9,6 +9,7 @@ import {
   resolveThinkingLevel,
 } from "@/lib/thinking-level";
 import { ChatPane } from "./chat-pane";
+import { FirstUsePanel } from "./first-use-panel";
 import { EvidenceSidebar } from "./evidence-sidebar";
 import { RunDetails } from "./run-details";
 import { SessionList } from "./session-list";
@@ -98,6 +99,7 @@ export function Workbench() {
           <User />
         </button>
       </header>
+      <FirstUsePanel />
       {needsWorkspace ? (
         <p className="border-b px-7 py-2 text-sm" data-workspace-required>
           当前会话尚未绑定工作区。

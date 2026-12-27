@@ -14,9 +14,9 @@ let stopping = false;
 let windowMaterial: WindowMaterial = "none";
 
 function resolvePreloadPath(): string {
-  const mjs = join(__dirname, "../preload/index.mjs");
   const js = join(__dirname, "../preload/index.js");
-  return existsSync(mjs) ? mjs : js;
+  const mjs = join(__dirname, "../preload/index.mjs");
+  return existsSync(js) ? js : mjs;
 }
 
 function createBrowserWindow(material: WindowMaterial): BrowserWindow {
@@ -31,7 +31,7 @@ function createBrowserWindow(material: WindowMaterial): BrowserWindow {
       preload: resolvePreloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 }
@@ -63,6 +63,19 @@ function createWindow(): BrowserWindow {
   } else {
     void win.loadFile(join(__dirname, "../renderer/index.html"));
   }
+
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (event, url) => {
+    const allowed =
+      url.startsWith("file:") ||
+      Boolean(
+        process.env.ELECTRON_RENDERER_URL &&
+          url.startsWith(process.env.ELECTRON_RENDERER_URL),
+      );
+    if (!allowed) {
+      event.preventDefault();
+    }
+  });
 
   return win;
 }

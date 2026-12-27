@@ -41,6 +41,8 @@ export type RunPiSessionInput = {
   traceId?: string;
   maxTurns?: number;
   maxToolCalls?: number;
+  timeoutMs?: number;
+  noProgressLimit?: number;
   workspaceRoot?: string;
   signal?: AbortSignal;
   onAgent?: (agent: Agent) => void;
@@ -102,9 +104,27 @@ export async function runPiSession(
   let agent: Agent | undefined;
   let hitMaxTurns = false;
   const toolResults: ToolResultSignal[] = [];
+  const noProgressLimit = input.noProgressLimit ?? 3;
+  let lastToolSignature = "";
+  let repeatedTools = 0;
+  let timedOut = false;
+  let noProgress = false;
   const emit = (event: RunEvent): void => {
     if (event.type === "tool_end") {
       toolResults.push({ result: event.result, isError: event.isError });
+    }
+    if (event.type === "tool_start") {
+      const signature = `${event.name}:${JSON.stringify(event.arguments ?? {})}`;
+      if (signature === lastToolSignature) {
+        repeatedTools += 1;
+      } else {
+        lastToolSignature = signature;
+        repeatedTools = 1;
+      }
+      if (repeatedTools >= noProgressLimit) {
+        noProgress = true;
+        agent?.abort();
+      }
     }
     input.onEvent(event);
   };
@@ -193,6 +213,15 @@ export async function runPiSession(
       agent?.abort();
     };
     input.signal?.addEventListener("abort", onAbort, { once: true });
+    const timeoutMs = input.timeoutMs;
+    const timeout =
+      typeof timeoutMs === "number" && timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            agent?.clearAllQueues();
+            agent?.abort();
+          }, timeoutMs)
+        : undefined;
 
     try {
       if (input.signal?.aborted) {
@@ -245,7 +274,23 @@ export async function runPiSession(
         settled = true;
       }
 
-      if (input.signal?.aborted) {
+      if (timedOut) {
+        reason = "error";
+        emit({
+          type: "error",
+          runId,
+          message: "运行超时",
+          nextStep: "缩小资料范围或稍后重试只读步骤。",
+        });
+      } else if (noProgress) {
+        reason = "error";
+        emit({
+          type: "error",
+          runId,
+          message: "连续重复同一工具调用，已停止无进展运行",
+          nextStep: "改用不同检索条件，或确认资料后继续。",
+        });
+      } else if (input.signal?.aborted) {
         reason = "stopped";
       } else if (agent.state.errorMessage) {
         reason = "error";
@@ -258,12 +303,25 @@ export async function runPiSession(
         reason = "completed";
       }
     } finally {
+      if (timeout) {
+        clearTimeout(timeout);
+      }
       input.signal?.removeEventListener("abort", onAbort);
     }
 
     return finish(agent.state.messages);
   } catch (err) {
     input.onQueueClosed?.();
+    if (timedOut) {
+      reason = "error";
+      emit({
+        type: "error",
+        runId,
+        message: "运行超时",
+        nextStep: "缩小资料范围或稍后重试只读步骤。",
+      });
+      return finish(agent?.state.messages ?? input.messages ?? []);
+    }
     if (input.signal?.aborted) {
       reason = "stopped";
       if (!agent) {

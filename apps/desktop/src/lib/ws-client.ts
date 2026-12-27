@@ -52,6 +52,7 @@ export function createRunMessage(
       ? { images: extras.images }
       : {}),
     ...(extras?.thinkingLevel ? { thinkingLevel: extras.thinkingLevel } : {}),
+    requestId: crypto.randomUUID(),
   };
 }
 
@@ -67,6 +68,7 @@ export function createSteerMessage(
     runId,
     content,
     ...(images && images.length > 0 ? { images } : {}),
+    requestId: crypto.randomUUID(),
   };
 }
 
@@ -77,6 +79,7 @@ export function createContinueMessage(
   return {
     type: "continue",
     sessionId,
+    requestId: crypto.randomUUID(),
     ...(thinkingLevel ? { thinkingLevel } : {}),
   };
 }
@@ -93,6 +96,7 @@ export function createFollowUpMessage(
     runId,
     content,
     ...(images && images.length > 0 ? { images } : {}),
+    requestId: crypto.randomUUID(),
   };
 }
 
@@ -130,12 +134,14 @@ export class RunSocket {
   private queue: string[] = [];
   private closed = true;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private openedOnce = false;
 
   constructor(
     private readonly getBaseUrl: () => string,
     private readonly onEvent: (event: RunEvent) => void,
     private readonly onDisconnect?: () => void,
     private readonly getToken?: () => string,
+    private readonly onReconnect?: () => void,
   ) {}
 
   connect(): void {
@@ -219,6 +225,10 @@ export class RunSocket {
         socket.send(payload);
       }
       this.queue = [];
+      if (this.openedOnce) {
+        this.onReconnect?.();
+      }
+      this.openedOnce = true;
     };
     socket.onmessage = (event) => {
       const parsed = parseRunEvent(String(event.data));

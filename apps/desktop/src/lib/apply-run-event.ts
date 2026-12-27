@@ -29,7 +29,7 @@ export type ChatItem =
       isError?: boolean;
       status: "running" | "done";
     }
-  | { kind: "error"; id: string; message: string }
+  | { kind: "error"; id: string; message: string; nextStep?: string }
   | { kind: "compact"; id: string; message: string }
   | {
       kind: "permission";
@@ -54,6 +54,8 @@ export type RunProjection = {
   runUsage?: MessageUsage;
   taskOutcome?: TaskOutcome;
   taskDetail?: RunEndDetail;
+  lastSeq?: number;
+  startedAt?: number;
 };
 
 export function emptyProjection(): RunProjection {
@@ -87,6 +89,17 @@ export function shouldApplyRunEvent(
   event: RunEvent,
   selectedSessionId: string | null,
 ): boolean {
+  const seq = (event as RunEvent & { seq?: number }).seq;
+  if (
+    event.type !== "run_start" &&
+    projection.runId !== null &&
+    event.runId === projection.runId &&
+    typeof seq === "number" &&
+    projection.lastSeq !== undefined &&
+    seq <= projection.lastSeq
+  ) {
+    return false;
+  }
   if (!selectedSessionId) {
     return false;
   }
@@ -112,6 +125,7 @@ export function applyRunEvent(
   state: RunProjection,
   event: RunEvent,
 ): RunProjection {
+  const seq = (event as RunEvent & { seq?: number }).seq;
   const next: RunProjection = {
     ...state,
     items: state.items.slice(),
@@ -119,6 +133,7 @@ export function applyRunEvent(
       event.type === "run_start"
         ? applyTraceEvent([], event)
         : applyTraceEvent(state.traceNodes, event),
+    ...(typeof seq === "number" ? { lastSeq: seq } : {}),
   };
 
   switch (event.type) {
@@ -130,6 +145,7 @@ export function applyRunEvent(
       next.runUsage = undefined;
       next.taskOutcome = undefined;
       next.taskDetail = undefined;
+      next.startedAt = Date.now();
       return next;
     case "usage": {
       next.runUsage = addUsage(next.runUsage, event.usage);
@@ -260,7 +276,10 @@ export function applyRunEvent(
       next.items.push({
         kind: "error",
         id: `err-${event.runId}-${next.items.length}`,
-        message: event.message,
+        message: event.nextStep
+          ? `${event.message}。下一步：${event.nextStep}`
+          : event.message,
+        nextStep: event.nextStep,
       });
       return next;
     }

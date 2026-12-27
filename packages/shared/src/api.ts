@@ -97,6 +97,12 @@ export type GetSessionResponse = {
   messages: MessageDto[];
   evidence?: import("./evidence.js").EvidenceRef[];
   report?: import("./evidence.js").DiffReportView;
+  task?: import("./task-state.js").SessionTaskState;
+  interrupt?: import("./task-state.js").SessionInterruptRecord;
+  latestRun?: {
+    runId: string;
+    status: "running" | "completed" | "stopped" | "error";
+  };
 };
 
 export type SessionPreviewResponse = {
@@ -138,6 +144,7 @@ export type RunWsRequest = {
   content: string;
   images?: ImageAttachment[];
   thinkingLevel?: ThinkingLevel;
+  requestId?: string;
 };
 
 export type SteerWsRequest = {
@@ -146,6 +153,7 @@ export type SteerWsRequest = {
   runId: string;
   content: string;
   images?: ImageAttachment[];
+  requestId?: string;
 };
 
 export type FollowUpWsRequest = {
@@ -154,12 +162,14 @@ export type FollowUpWsRequest = {
   runId: string;
   content: string;
   images?: ImageAttachment[];
+  requestId?: string;
 };
 
 export type ContinueWsRequest = {
   type: "continue";
   sessionId: string;
   thinkingLevel?: ThinkingLevel;
+  requestId?: string;
 };
 
 export type PermissionWsResponse = {

@@ -101,6 +101,8 @@ type SessionStore = {
   mainView: "chat" | "result";
   setMainView: (view: "chat" | "result") => void;
   interjectionStatus: string | null;
+  interrupt: import("@agent2026/shared").SessionInterruptRecord | null;
+  confirmInterruptContinue: () => void;
 };
 
 let socket: RunSocket | null = null;
@@ -161,6 +163,7 @@ async function reloadSessionHistoryAfterRun(
       report: session.report ?? null,
       evidence: session.evidence ?? [],
       mainView: session.report ? "result" : current.mainView,
+      interrupt: session.interrupt ?? null,
     });
   } catch {
     // Keep the live projection if history reload fails.
@@ -248,6 +251,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   preview: null,
   mainView: "chat",
   interjectionStatus: null,
+  interrupt: null,
 
   init: async () => {
     try {
@@ -304,6 +308,12 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
           set((state) => ({ run: markRunDisconnected(state.run) }));
         },
         () => auth.token,
+        () => {
+          const selectedSessionId = get().selectedSessionId;
+          if (selectedSessionId) {
+            void get().selectSession(selectedSessionId);
+          }
+        },
       );
       socket.connect();
       try {
@@ -581,6 +591,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         preview: null,
         mainView: session.report ? "result" : "chat",
         interjectionStatus: null,
+        interrupt: session.interrupt ?? null,
         ...clearHistoricalTraceState(),
         error: null,
       });
@@ -632,6 +643,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         status: "running",
         runId: null,
         traceId: null,
+        lastSeq: undefined,
       },
       error: null,
     }));
@@ -646,9 +658,16 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     return true;
   },
 
+  confirmInterruptContinue: () => {
+    set({ interrupt: null });
+  },
+
   sendContinue: () => {
-    const { selectedSessionId, run: previousRun, thinkingLevel, sessionRuns } =
+    const { selectedSessionId, run: previousRun, thinkingLevel, sessionRuns, interrupt } =
       get();
+    if (interrupt) {
+      return false;
+    }
     const lastContinuable =
       previousRun.status === "error" ||
       previousRun.status === "stopped" ||
@@ -670,6 +689,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         status: "running",
         runId: null,
         traceId: null,
+        lastSeq: undefined,
       },
       error: null,
     }));

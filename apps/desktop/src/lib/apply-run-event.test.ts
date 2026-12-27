@@ -441,6 +441,51 @@ describe("messagesToChatItems", () => {
 });
 
 describe("shouldApplyRunEvent", () => {
+  it("drops duplicate sequence numbers except a new run_start", () => {
+    let projection = emptyProjection();
+    projection = applyRunEvent(projection, {
+      type: "run_start",
+      runId: "r1",
+      sessionId: "s1",
+      traceId: "t1",
+      seq: 1,
+    } as RunEvent);
+    const delta = {
+      type: "message_delta" as const,
+      runId: "r1",
+      delta: "x",
+      seq: 2,
+    };
+    expect(shouldApplyRunEvent(projection, delta as RunEvent, "s1")).toBe(true);
+    projection = applyRunEvent(projection, delta as RunEvent);
+    expect(shouldApplyRunEvent(projection, delta as RunEvent, "s1")).toBe(false);
+    expect(
+      shouldApplyRunEvent(
+        { ...projection, runId: null, lastSeq: 9, status: "running" },
+        {
+          type: "run_end",
+          runId: "r-continue",
+          reason: "error",
+          seq: 1,
+        } as RunEvent,
+        "s1",
+      ),
+    ).toBe(true);
+    expect(
+      shouldApplyRunEvent(
+        projection,
+        {
+          type: "run_start",
+          runId: "r2",
+          sessionId: "s1",
+          traceId: "t2",
+          seq: 1,
+        } as RunEvent,
+        "s1",
+      ),
+    ).toBe(true);
+  });
+
   it("accepts run_start only for the selected session", () => {
     const event = {
       type: "run_start" as const,
