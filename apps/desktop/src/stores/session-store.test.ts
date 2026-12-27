@@ -555,7 +555,7 @@ describe("session store", () => {
     expect(patchSession).toHaveBeenCalledWith(
       "http://127.0.0.1:9800",
       "s1",
-      "new",
+      { title: "new" },
     );
     expect(useSessionStore.getState().sessions[0]?.title).toBe("new");
   });

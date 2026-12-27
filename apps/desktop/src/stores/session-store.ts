@@ -36,6 +36,7 @@ import {
   emptyProjection,
   markRunDisconnected,
   projectionFromMessages,
+  resolveAskUserLocally,
   resolvePermissionLocally,
   rollbackOptimisticUserMessage,
   shouldApplyRunEvent,
@@ -75,6 +76,9 @@ type SessionStore = {
   createAndSelect: (title?: string) => Promise<boolean>;
   selectSession: (id: string) => Promise<void>;
   renameSession: (id: string, title: string) => Promise<boolean>;
+  pinSession: (id: string, pinned: boolean) => Promise<boolean>;
+  archiveSession: (id: string, archived: boolean) => Promise<boolean>;
+  exportSession: (id: string) => Promise<boolean>;
   deleteSession: (id: string) => Promise<boolean>;
   setThinkingLevel: (level: ThinkingLevel) => void;
   sendMessage: (content: string, images?: ImageAttachment[]) => boolean;
@@ -89,6 +93,7 @@ type SessionStore = {
     allow: boolean,
     scope?: "once" | "session",
   ) => void;
+  answerAskUser: (requestId: string, answer: string) => void;
   setTracePanelOpen: (open: boolean) => void;
   selectTraceRun: (runId: string | null) => Promise<void>;
   injectDemoTool: () => void;
@@ -145,6 +150,7 @@ async function reloadSessionHistoryAfterRun(
     const liveOnly = current.run.items.filter(
       (item) =>
         item.kind === "permission" ||
+        item.kind === "ask_user" ||
         item.kind === "error" ||
         item.kind === "compact",
     );
@@ -514,10 +520,86 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       if (!baseUrl) {
         throw new Error("Server base URL 未就绪，请打开「设置」查看 health");
       }
-      await patchSession(baseUrl, id, title.trim());
+      await patchSession(baseUrl, id, { title: title.trim() });
       await get().refreshSessions();
       set({ error: null });
       return true;
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
+  },
+
+  pinSession: async (id, pinned) => {
+    try {
+      const { baseUrl } = get();
+      if (!baseUrl) {
+        throw new Error("Server base URL 未就绪，请打开「设置」查看 health");
+      }
+      await patchSession(baseUrl, id, { pinned });
+      await get().refreshSessions();
+      set({ error: null });
+      return true;
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
+  },
+
+  archiveSession: async (id, archived) => {
+    try {
+      const { baseUrl, selectedSessionId, run } = get();
+      if (!baseUrl) {
+        throw new Error("Server base URL 未就绪，请打开「设置」查看 health");
+      }
+      if (archived && run.status === "running" && (run.sessionId ?? selectedSessionId) === id) {
+        throw new Error("请先停止当前运行");
+      }
+      await patchSession(baseUrl, id, { archived });
+      await get().refreshSessions();
+      if (archived && selectedSessionId === id) {
+        const next = get().sessions.find((session) => !session.archived);
+        if (next) {
+          await get().selectSession(next.id);
+        } else {
+          pendingInterjections.length = 0;
+          set({
+            selectedSessionId: null,
+            run: emptyProjection(),
+            selectedTraceRunId: null,
+            sessionRuns: [],
+            sessionRunsError: null,
+            ...clearHistoricalTraceState(),
+          });
+        }
+      }
+      set({ error: null });
+      return true;
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
+  },
+
+  exportSession: async (id) => {
+    try {
+      const { baseUrl } = get();
+      if (!baseUrl) {
+        throw new Error("Server base URL 未就绪，请打开「设置」查看 health");
+      }
+      const session = await getSession(baseUrl, id);
+      const { sessionToMarkdown } = await import("@/lib/session-export");
+      const markdown = sessionToMarkdown(session);
+      const fileName = `${(session.title || "session").replace(/[\\/:*?"<>|]/g, "_")}.md`;
+      const saved = await window.agentDesktop.saveReportFile(fileName, markdown);
+      set({ error: saved ? null : get().error });
+      return saved;
     } catch (err) {
       set({
         error: err instanceof Error ? err.message : String(err),
@@ -538,7 +620,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         set({ error: null });
         return true;
       }
-      const next = get().sessions[0];
+      const next =
+        get().sessions.find((session) => !session.archived) ?? get().sessions[0];
       if (next) {
         await get().selectSession(next.id);
         return true;
@@ -809,6 +892,16 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         requestId,
         !allow ? "denied" : scope === "session" ? "session_allowed" : "allowed",
       ),
+    }));
+  },
+
+  answerAskUser: (requestId, answer) => {
+    if (!socket) {
+      return;
+    }
+    socket.sendUserAnswer(requestId, answer);
+    set((state) => ({
+      run: resolveAskUserLocally(state.run, requestId, answer),
     }));
   },
 

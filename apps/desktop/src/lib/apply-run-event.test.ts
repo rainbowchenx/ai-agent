@@ -6,6 +6,7 @@ import {
   markRunDisconnected,
   messagesToChatItems,
   appendUserMessage,
+  resolveAskUserLocally,
   resolvePermissionLocally,
   rollbackOptimisticUserMessage,
   shouldApplyRunEvent,
@@ -804,6 +805,57 @@ describe("permission projection", () => {
     expect(state.items[0]).toMatchObject({
       kind: "compact",
       message: "已压缩较早上下文，完整记录仍可回看",
+    });
+  });
+});
+
+describe("ask user projection", () => {
+  it("creates a pending ask_user card and stores the local answer", () => {
+    let state = applyRunEvent(emptyProjection(), {
+      type: "run_start",
+      runId: "r1",
+      sessionId: "s1",
+      traceId: "t1",
+    });
+    state = applyRunEvent(state, {
+      type: "user_question",
+      runId: "r1",
+      requestId: "ask-1",
+      question: "下一步怎么做？",
+      options: ["继续", "停止"],
+    });
+
+    expect(state.items[0]).toMatchObject({
+      kind: "ask_user",
+      requestId: "ask-1",
+      question: "下一步怎么做？",
+      options: ["继续", "停止"],
+      status: "pending",
+    });
+
+    state = resolveAskUserLocally(state, "ask-1", "继续");
+    expect(state.items[0]).toMatchObject({
+      kind: "ask_user",
+      status: "answered",
+      answer: "继续",
+    });
+  });
+
+  it("marks pending ask_user cards as expired on run_end", () => {
+    let state = applyRunEvent(emptyProjection(), {
+      type: "user_question",
+      runId: "r1",
+      requestId: "ask-1",
+      question: "还要继续吗？",
+    });
+    state = applyRunEvent(state, {
+      type: "run_end",
+      runId: "r1",
+      reason: "stopped",
+    });
+    expect(state.items[0]).toMatchObject({
+      kind: "ask_user",
+      status: "expired",
     });
   });
 });

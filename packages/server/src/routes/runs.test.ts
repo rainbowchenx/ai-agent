@@ -490,6 +490,64 @@ describe("WebSocket run + stop", () => {
     expect(ended.at(-1)).toMatchObject({ type: "run_end", reason: "completed" });
   });
 
+  it("ask_user: user_answer continues the run without a permission card", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        fauxAssistantMessage(
+          [
+            fauxToolCall(
+              "ask_user",
+              { question: "选哪个方案？", options: ["A", "B"] },
+              { id: "call_ask" },
+            ),
+          ],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("answered"),
+      ]);
+    });
+
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "ask user" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+
+    const ws = await app.injectWS("/ws");
+    const pending = collectUntilEnd(ws, 5000);
+    ws.on("message", (data) => {
+      const event = JSON.parse(data.toString()) as RunEvent;
+      if (event.type === "user_question") {
+        ws.send(
+          JSON.stringify({
+            type: "user_answer",
+            requestId: event.requestId,
+            answer: "B",
+          } satisfies WsClientMessage),
+        );
+      }
+    });
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "ask me",
+      } satisfies WsClientMessage),
+    );
+    const ended = await pending;
+    ws.terminate();
+
+    expect(ended.some((e) => e.type === "user_question")).toBe(true);
+    expect(ended.some((e) => e.type === "permission_request")).toBe(false);
+    expect(
+      ended.some(
+        (e) => e.type === "tool_end" && e.name === "ask_user" && !e.isError,
+      ),
+    ).toBe(true);
+    expect(ended.at(-1)).toMatchObject({ type: "run_end", reason: "completed" });
+  });
+
   it("ask_all session scope: second run skips permission_request", async () => {
     const app = await appWithFaux(({ faux }) => {
       faux.setResponses([

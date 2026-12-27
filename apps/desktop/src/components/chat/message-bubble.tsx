@@ -1,6 +1,8 @@
 import type { ChatItem } from "@/lib/apply-run-event";
-import { stripDiffReportFence, type MessageUsage } from "@agent2026/shared";
+import { renderAssistantMarkdown } from "@/lib/assistant-markdown";
+import type { MessageUsage } from "@agent2026/shared";
 import { cn } from "@/lib/utils";
+import { AskUserCard } from "./ask-user-card";
 import { PermissionCard } from "./permission-card";
 import { UsageMeter } from "./usage-meter";
 
@@ -13,16 +15,26 @@ function formatUsage(usage: MessageUsage): string {
 export function MessageBubble({
   item,
   onRespondPermission,
+  onAnswerAskUser,
 }: {
   item: Extract<
     ChatItem,
-    { kind: "user" | "assistant" | "error" | "permission" | "compact" }
+    {
+      kind:
+        | "user"
+        | "assistant"
+        | "error"
+        | "permission"
+        | "compact"
+        | "ask_user";
+    }
   >;
   onRespondPermission?: (
     requestId: string,
     allow: boolean,
     scope?: "once" | "session",
   ) => void;
+  onAnswerAskUser?: (requestId: string, answer: string) => void;
 }) {
   if (item.kind === "compact") {
     return (
@@ -60,6 +72,15 @@ export function MessageBubble({
     );
   }
 
+  if (item.kind === "ask_user") {
+    return (
+      <AskUserCard
+        item={item}
+        onAnswer={onAnswerAskUser ?? (() => undefined)}
+      />
+    );
+  }
+
   const isUser = item.kind === "user";
   return (
     <div
@@ -70,9 +91,9 @@ export function MessageBubble({
     >
       <div
         className={cn(
-          "flex max-w-[85%] flex-col rounded-md px-3 py-2 text-sm whitespace-pre-wrap break-words",
+          "flex max-w-[85%] flex-col rounded-md px-3 py-2 text-sm break-words",
           isUser
-            ? "bg-primary text-primary-foreground"
+            ? "whitespace-pre-wrap bg-primary text-primary-foreground"
             : "bg-secondary text-secondary-foreground",
         )}
       >
@@ -93,11 +114,19 @@ export function MessageBubble({
               />
             ))
           : null}
-        {item.kind === "assistant" && item.streaming && !item.content
-          ? "…"
-          : item.kind === "assistant"
-            ? stripDiffReportFence(item.content)
-            : item.content}
+        {item.kind === "assistant" && item.streaming && !item.content ? (
+          "…"
+        ) : item.kind === "assistant" ? (
+          <div
+            data-message-markdown
+            className="message-markdown"
+            dangerouslySetInnerHTML={{
+              __html: renderAssistantMarkdown(item.content),
+            }}
+          />
+        ) : (
+          item.content
+        )}
         {item.kind === "assistant" && item.streaming && item.content ? (
           <span className="ml-0.5 inline-block animate-pulse">▍</span>
         ) : null}

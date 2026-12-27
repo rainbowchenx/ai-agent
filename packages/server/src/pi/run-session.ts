@@ -11,7 +11,9 @@ import type {
   RunEvent,
   TaskOutcome,
 } from "@agent2026/shared";
+import type { AskUserBroker } from "../permissions/ask-user-broker.js";
 import type { PermissionBroker } from "../permissions/permission-broker.js";
+import { createAskUserTool } from "./ask-user-tool.js";
 import { parseModelRef } from "./complete-text.js";
 import { mapAgentEvent } from "./map-agent-event.js";
 import { createBeforeToolCall } from "./permission-hook.js";
@@ -36,6 +38,7 @@ export type RunPiSessionInput = {
   tools?: AgentTool[];
   permissions: PermissionPolicy;
   broker: PermissionBroker;
+  askUserBroker?: AskUserBroker;
   sessionId: string;
   runId: string;
   traceId?: string;
@@ -173,7 +176,20 @@ export async function runPiSession(
         model,
         thinkingLevel,
         messages: input.messages ?? [],
-        tools: input.tools ?? [],
+        tools: [
+          ...(input.tools ?? []),
+          ...(input.askUserBroker
+            ? [
+                createAskUserTool({
+                  broker: input.askUserBroker,
+                  sessionId,
+                  runId,
+                  onEvent: emit,
+                  signal: input.signal,
+                }),
+              ]
+            : []),
+        ],
       },
       sessionId,
       toolExecution: "sequential",

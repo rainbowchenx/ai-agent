@@ -7,7 +7,7 @@ import { createBeforeToolCall } from "./permission-hook.js";
 
 function toolContext(
   name: string,
-  args: { path: string } = { path: "a.txt" },
+  args: Record<string, unknown> = { path: "a.txt" },
 ): BeforeToolCallContext {
   const assistantMessage = fauxAssistantMessage([
     {
@@ -257,6 +257,33 @@ describe("createBeforeToolCall", () => {
       reason: "Operation aborted",
     });
     expect(events.some((event) => event.type === "tool_start")).toBe(false);
+  });
+
+  it("auto-allows ask_user without a permission_request", async () => {
+    const events: RunEvent[] = [];
+    const beforeToolCall = createBeforeToolCall({
+      policy: { mode: "ask_all", allowlist: [] },
+      broker: new PermissionBroker(),
+      sessionId: "session-1",
+      runId: "run-1",
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+
+    await expect(
+      beforeToolCall(toolContext("ask_user", { question: "下一步？" })),
+    ).resolves.toBeUndefined();
+    expect(events.some((event) => event.type === "permission_request")).toBe(
+      false,
+    );
+    expect(events).toContainEqual({
+      type: "tool_start",
+      runId: "run-1",
+      toolCallId: "call-1",
+      name: "ask_user",
+      arguments: { question: "下一步？" },
+    });
   });
 });
 

@@ -7,6 +7,7 @@ import type {
   RunWsRequest,
   SteerWsRequest,
   ThinkingLevel,
+  UserAnswerWsResponse,
   WsClientMessage,
 } from "@agent2026/shared";
 
@@ -22,6 +23,7 @@ const RUN_EVENT_TYPES = new Set<RunEvent["type"]>([
   "tool_start",
   "tool_end",
   "permission_request",
+  "user_question",
   "error",
   "run_end",
 ]);
@@ -113,6 +115,17 @@ export function createPermissionResponse(
   };
 }
 
+export function createUserAnswer(
+  requestId: string,
+  answer: string,
+): UserAnswerWsResponse {
+  return {
+    type: "user_answer",
+    requestId,
+    answer,
+  };
+}
+
 export function parseRunEvent(raw: string): RunEvent | null {
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -185,6 +198,10 @@ export class RunSocket {
     scope?: "once" | "session",
   ): void {
     this.sendJson(createPermissionResponse(requestId, allow, scope));
+  }
+
+  sendUserAnswer(requestId: string, answer: string): void {
+    this.sendJson(createUserAnswer(requestId, answer));
   }
 
   sendJson(message: WsClientMessage): void {

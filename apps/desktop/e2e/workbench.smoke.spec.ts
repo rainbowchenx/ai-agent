@@ -1,5 +1,5 @@
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -323,11 +323,67 @@ test("MCP ask_all allow and deny work for namespaced tools", async () => {
 
 test("shows compact context after more than four turns", async () => {
   const sessionId = await createSession(window, `e2e-compact-${Date.now()}`);
+  await expect(window.locator("[data-compact-context]")).toBeVisible();
+  await expect(window.locator("[data-compact-context]")).toBeDisabled();
+  await expect(window.locator("[data-compact-hint]")).toContainText("再完成");
   appendTurnHistory(sessionId, 5);
   await reselectSession(window, sessionId);
   await expect(window.locator("[data-chat-list]")).toContainText("E2E_TURN_USER_5");
   await expect(window.locator("[data-compact-context]")).toBeVisible();
+  await expect(window.locator("[data-compact-context]")).toBeEnabled();
   await expect(window.locator("[data-continue-run]")).toHaveCount(0);
+});
+
+test("composer @ mentions files and / lists commands", async () => {
+  const workspaceRoot = await getWorkspaceDefaultPath(window);
+  const mentionName = `e2e-mention-${Date.now()}.md`;
+  writeFileSync(join(workspaceRoot, mentionName), "mention fixture\n", "utf8");
+  try {
+    await createSession(window, `e2e-mention-${Date.now()}`);
+    const input = window.locator("[data-composer-input]");
+    await input.fill(`@${mentionName.slice(0, 12)}`);
+    await expect(window.locator("[data-composer-suggest]")).toBeVisible();
+    await window
+      .locator(`[data-composer-suggest-item="${mentionName}"]`)
+      .click();
+    await expect(input).toHaveValue(new RegExp(mentionName.replace(".", "\\.")));
+
+    await input.fill("/");
+    await expect(window.locator("[data-composer-suggest]")).toContainText(
+      "/compact",
+    );
+    await expect(window.locator("[data-composer-suggest]")).toContainText(
+      "/help",
+    );
+    await expect(window.locator("[data-composer-suggest]")).toContainText(
+      "没有已安装的 skill",
+    );
+  } finally {
+    try {
+      unlinkSync(join(workspaceRoot, mentionName));
+    } catch {
+      // ignore leftover fixture cleanup
+    }
+  }
+});
+
+test("history assistant markdown renders headings without scripts", async () => {
+  const sessionId = await createSession(window, `e2e-md-${Date.now()}`);
+  appendUsageHistory(
+    sessionId,
+    "# E2E_MD_TITLE\n\n<script>alert(1)</script>",
+    {
+      input: 1,
+      output: 1,
+      totalTokens: 2,
+    },
+  );
+  await reselectSession(window, sessionId);
+  await expect(window.locator("[data-message-markdown] h1")).toHaveText(
+    "E2E_MD_TITLE",
+  );
+  await expect(window.locator("[data-chat-list] script")).toHaveCount(0);
+  await expect(window.locator("[data-chat-list]")).toContainText("<script>");
 });
 
 test("history assistant bubble shows stored usage", async () => {
@@ -401,6 +457,52 @@ test("renames a session from the session list", async () => {
   await expect(
     window.locator(`[data-session-item][data-session-id="${sessionId}"]`),
   ).toContainText(renamed);
+});
+
+test("pins archives and exports a session from the session list", async () => {
+  const first = `e2e-pin-a-${Date.now()}`;
+  const second = `e2e-pin-b-${Date.now()}`;
+  const firstId = await createSession(window, first);
+  const secondId = await createSession(window, second);
+  const firstItem = window.locator(
+    `[data-session-item][data-session-id="${firstId}"]`,
+  );
+  await firstItem.hover();
+  await firstItem
+    .locator("xpath=ancestor::div[contains(@class,'session-row')]")
+    .locator("[data-session-pin]")
+    .click();
+  await expect(window.locator("[data-session-list] [data-session-item]").first()).toHaveAttribute(
+    "data-session-id",
+    firstId,
+  );
+
+  const exportPath = join(tmpdir(), `e2e-session-${Date.now()}.md`);
+  await stubSaveDialog(app, exportPath, "allow");
+  await firstItem.hover();
+  await firstItem
+    .locator("xpath=ancestor::div[contains(@class,'session-row')]")
+    .locator("[data-session-export]")
+    .click();
+  await expect.poll(() => existsSync(exportPath)).toBe(true);
+  expect(readFileSync(exportPath, "utf8")).toContain(first);
+
+  await firstItem.hover();
+  await firstItem
+    .locator("xpath=ancestor::div[contains(@class,'session-row')]")
+    .locator("[data-session-archive]")
+    .click();
+  await expect(
+    window.locator(`[data-session-item][data-session-id="${firstId}"]`),
+  ).toHaveCount(0);
+  await window.locator("[data-session-show-archived]").click();
+  await expect(
+    window.locator(`[data-session-item][data-session-id="${firstId}"]`),
+  ).toBeVisible();
+  await window.locator("[data-session-show-archived]").click();
+  await expect(
+    window.locator(`[data-session-item][data-session-id="${secondId}"]`),
+  ).toBeVisible();
 });
 
 test("deletes a session after confirm", async () => {

@@ -6,6 +6,7 @@ import {
   hashContent,
   listWorkspaceDir,
   readWorkspaceText,
+  searchWorkspaceFiles,
   searchWorkspaceText,
 } from "./workspace-files.js";
 
@@ -144,5 +145,24 @@ describe("workspace files", () => {
     const found = await searchWorkspaceText(root, { query: "token" });
     expect(found.hits.map((hit) => hit.path)).toEqual(["inside.md"]);
     expect(found.hits.some((hit) => hit.excerpt.includes("outside"))).toBe(false);
+  });
+
+  it("lists mention files matching a query and skips ignored names", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ws-mention-"));
+    await writeFile(join(root, "readme.md"), "hello", "utf8");
+    await mkdir(join(root, "src"));
+    await writeFile(join(root, "src", "app.ts"), "export {}", "utf8");
+    await writeFile(join(root, ".env"), "SECRET=1", "utf8");
+    await mkdir(join(root, "node_modules"));
+    await writeFile(join(root, "node_modules", "pkg.js"), "x", "utf8");
+
+    const listed = await searchWorkspaceFiles(root, { query: "app" });
+    expect(listed.files.map((item) => item.path)).toEqual(["src/app.ts"]);
+
+    const all = await searchWorkspaceFiles(root, { query: "" });
+    expect(all.files.map((item) => item.path).sort()).toEqual([
+      "readme.md",
+      "src/app.ts",
+    ]);
   });
 });
