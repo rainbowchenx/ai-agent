@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
@@ -167,6 +167,31 @@ describe("session mutation routes", () => {
     expect(await sessionStore.get(id)).toBeUndefined();
     expect(await tracePort.listRunsBySession(id, 20)).toEqual([]);
     expect(clearSession).toHaveBeenCalledWith(id);
+  });
+
+  it("DELETE /sessions/:id also removes the compact sidecar", async () => {
+    const { app, sessionStore } = await fresh();
+    const { id } = await sessionStore.create({ title: "drop-compact" });
+    const sidecar = join(dir, "pi-sessions", `${id}.compact.json`);
+    await writeFile(
+      sidecar,
+      JSON.stringify({
+        summary: "old",
+        compactedThroughMessageId: "a1",
+        keptFromMessageId: "u2",
+        updatedAt: "2026-12-27T00:00:00.000Z",
+      }),
+      "utf8",
+    );
+    const res = await app.inject({
+      method: "DELETE",
+      url: `/sessions/${id}`,
+    });
+    await app.close();
+    expect(res.statusCode).toBe(200);
+    await expect(readFile(sidecar, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   });
 
   it("DELETE /sessions/:id returns 409 while a live run exists", async () => {

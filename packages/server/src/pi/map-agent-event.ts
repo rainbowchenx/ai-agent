@@ -1,6 +1,7 @@
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import { contentText } from "@earendil-works/pi-ai";
 import type { RunEvent } from "@agent2026/shared";
+import { projectUsage } from "./project-message.js";
 
 function toolResultText(result: unknown): string {
   if (typeof result === "string") {
@@ -42,8 +43,26 @@ export function mapAgentEvent(
         };
       }
       return undefined;
+    case "message_end": {
+      if (event.message.role !== "assistant") {
+        return undefined;
+      }
+      const usage = projectUsage(event.message.usage);
+      if (!usage) {
+        return undefined;
+      }
+      return { type: "usage", runId: ids.runId, usage };
+    }
     case "tool_execution_start":
       return undefined;
+    case "tool_execution_update":
+      return {
+        type: "tool_progress",
+        runId: ids.runId,
+        toolCallId: event.toolCallId,
+        name: event.toolName,
+        text: toolResultText(event.partialResult),
+      };
     case "tool_execution_end":
       return {
         type: "tool_end",

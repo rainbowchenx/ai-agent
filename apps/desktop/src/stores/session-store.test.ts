@@ -30,6 +30,7 @@ let socketOnEvent: ((event: RunEvent) => void) | undefined;
 const sendSteer = vi.fn();
 const sendFollowUp = vi.fn();
 const sendRun = vi.fn();
+const sendContinue = vi.fn();
 
 vi.mock("@/lib/ws-client", () => ({
   RunSocket: class {
@@ -49,6 +50,9 @@ vi.mock("@/lib/ws-client", () => ({
     }
     sendFollowUp(...args: unknown[]): void {
       sendFollowUp(...args);
+    }
+    sendContinue(...args: unknown[]): void {
+      sendContinue(...args);
     }
     sendPermissionResponse(): void {}
   },
@@ -94,6 +98,7 @@ describe("session store", () => {
     sendSteer.mockReset();
     sendFollowUp.mockReset();
     sendRun.mockReset();
+    sendContinue.mockReset();
     socketOnEvent = undefined;
     fetchHealth.mockResolvedValue({ ok: true, version: "test" });
     getServerBaseUrl.mockResolvedValue("http://127.0.0.1:9800");
@@ -628,5 +633,28 @@ describe("session store", () => {
     expect(useSessionStore.getState().error).toBe("请先停止当前运行");
     expect(useSessionStore.getState().selectedSessionId).toBe("s1");
     expect(useSessionStore.getState().sessions).toHaveLength(1);
+  });
+
+  it("sends continue after an error without adding a user bubble", async () => {
+    const { useSessionStore } = await import("./session-store.js");
+    await useSessionStore.getState().init();
+    useSessionStore.setState({
+      selectedSessionId: "s1",
+      thinkingLevel: "low",
+      run: {
+        ...emptyProjection(),
+        sessionId: "s1",
+        status: "error",
+        runId: "r1",
+        items: [{ kind: "error", id: "e1", message: "model failed" }],
+      },
+    });
+
+    expect(useSessionStore.getState().sendContinue()).toBe(true);
+    expect(sendContinue).toHaveBeenCalledWith("s1", "low");
+    expect(
+      useSessionStore.getState().run.items.some((item) => item.kind === "user"),
+    ).toBe(false);
+    expect(useSessionStore.getState().run.status).toBe("running");
   });
 });

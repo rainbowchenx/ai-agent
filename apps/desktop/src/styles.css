@@ -2881,6 +2881,12 @@ html[data-window-material="none"] #root {
   transform: scale(0.97);
 }
 
+.message-usage {
+  margin-top: 6px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+
 .thinking-block {
   margin-bottom: 8px;
   color: var(--muted-foreground);

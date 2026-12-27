@@ -1,4 +1,5 @@
 import type { SpanKind, TracePort } from "@agent2026/core";
+import type { MessageUsage } from "@agent2026/shared";
 import type Database from "better-sqlite3";
 
 export type TraceRunStatus = "running" | "completed" | "stopped" | "error";
@@ -20,6 +21,7 @@ export type TraceSpanRow = {
   startedAt: string;
   endedAt?: string;
   summary?: string;
+  usage?: MessageUsage;
 };
 
 type TraceRow = {
@@ -42,15 +44,44 @@ type SpanRow = {
   ended_at: string | null;
 };
 
-function parseSpanSummary(metadata: string | null): string | undefined {
+function parseSpanMetadata(metadata: string | null): {
+  summary?: string;
+  usage?: MessageUsage;
+} {
   if (!metadata) {
-    return undefined;
+    return {};
   }
   try {
-    const parsed = JSON.parse(metadata) as { summary?: unknown };
-    return typeof parsed.summary === "string" ? parsed.summary : undefined;
+    const parsed = JSON.parse(metadata) as {
+      summary?: unknown;
+      usage?: unknown;
+    };
+    const usage = parsed.usage;
+    const projected =
+      usage &&
+      typeof usage === "object" &&
+      typeof (usage as MessageUsage).input === "number" &&
+      typeof (usage as MessageUsage).output === "number" &&
+      typeof (usage as MessageUsage).cacheRead === "number" &&
+      typeof (usage as MessageUsage).cacheWrite === "number" &&
+      typeof (usage as MessageUsage).totalTokens === "number"
+        ? {
+            input: (usage as MessageUsage).input,
+            output: (usage as MessageUsage).output,
+            cacheRead: (usage as MessageUsage).cacheRead,
+            cacheWrite: (usage as MessageUsage).cacheWrite,
+            totalTokens: (usage as MessageUsage).totalTokens,
+            ...(typeof (usage as MessageUsage).costTotal === "number"
+              ? { costTotal: (usage as MessageUsage).costTotal }
+              : {}),
+          }
+        : undefined;
+    return {
+      ...(typeof parsed.summary === "string" ? { summary: parsed.summary } : {}),
+      ...(projected ? { usage: projected } : {}),
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -73,7 +104,7 @@ function toTraceSpanRow(row: SpanRow): TraceSpanRow {
     status: row.status === "ok" || row.status === "error" ? row.status : undefined,
     startedAt: row.started_at,
     endedAt: row.ended_at ?? undefined,
-    summary: parseSpanSummary(row.metadata),
+    ...parseSpanMetadata(row.metadata),
   };
 }
 

@@ -393,6 +393,35 @@ describe("runPiSession", () => {
     ).toContain("later");
   });
 
+  it("continues from a trailing user message without adding a new prompt", async () => {
+    const { faux, models, model } = createFauxRuntime();
+    faux.setResponses([fauxAssistantMessage("continued")]);
+    const events: RunEvent[] = [];
+    const result = await runPiSession({
+      models,
+      model,
+      systemPrompt: "You are helpful.",
+      messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
+      userText: "",
+      mode: "continue",
+      permissions: { mode: "default", allowlist: [] },
+      broker: new PermissionBroker(),
+      sessionId: "session-1",
+      runId: "run-continue",
+      onEvent: (event) => events.push(event),
+    });
+    expect(result.reason).toBe("completed");
+    expect(
+      result.messages.filter((message) => message.role === "user"),
+    ).toHaveLength(1);
+    expect(
+      events
+        .filter((event) => event.type === "message_delta")
+        .map((event) => (event.type === "message_delta" ? event.delta : ""))
+        .join(""),
+    ).toContain("continued");
+  });
+
   it("closes the interjection queue when the session throws", async () => {
     const { models } = createFauxRuntime();
     let closed = false;

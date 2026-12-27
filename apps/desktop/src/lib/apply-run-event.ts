@@ -1,4 +1,9 @@
-import type { ImageAttachment, MessageDto, RunEvent } from "@agent2026/shared";
+import type {
+  ImageAttachment,
+  MessageDto,
+  MessageUsage,
+  RunEvent,
+} from "@agent2026/shared";
 import { applyTraceEvent, type TraceNode } from "./trace-nodes.js";
 
 export type ChatItem =
@@ -9,6 +14,7 @@ export type ChatItem =
       content: string;
       thinking?: string;
       streaming: boolean;
+      usage?: MessageUsage;
     }
   | {
       kind: "tool";
@@ -17,10 +23,12 @@ export type ChatItem =
       name: string;
       arguments?: unknown;
       result?: string;
+      progress?: string;
       isError?: boolean;
       status: "running" | "done";
     }
   | { kind: "error"; id: string; message: string }
+  | { kind: "compact"; id: string; message: string }
   | {
       kind: "permission";
       id: string;
@@ -41,6 +49,7 @@ export type RunProjection = {
   traceId: string | null;
   status: RunStatus;
   traceNodes: TraceNode[];
+  runUsage?: MessageUsage;
 };
 
 export function emptyProjection(): RunProjection {
@@ -51,6 +60,21 @@ export function emptyProjection(): RunProjection {
     traceId: null,
     status: "idle",
     traceNodes: [],
+  };
+}
+
+function addUsage(current: MessageUsage | undefined, next: MessageUsage): MessageUsage {
+  return {
+    input: (current?.input ?? 0) + next.input,
+    output: (current?.output ?? 0) + next.output,
+    cacheRead: (current?.cacheRead ?? 0) + next.cacheRead,
+    cacheWrite: (current?.cacheWrite ?? 0) + next.cacheWrite,
+    totalTokens: (current?.totalTokens ?? 0) + next.totalTokens,
+    ...((current?.costTotal ?? 0) + (next.costTotal ?? 0) > 0 ||
+    current?.costTotal !== undefined ||
+    next.costTotal !== undefined
+      ? { costTotal: (current?.costTotal ?? 0) + (next.costTotal ?? 0) }
+      : {}),
   };
 }
 
@@ -99,6 +123,37 @@ export function applyRunEvent(
       next.sessionId = event.sessionId;
       next.traceId = event.traceId;
       next.status = "running";
+      next.runUsage = undefined;
+      return next;
+    case "usage": {
+      next.runUsage = addUsage(next.runUsage, event.usage);
+      for (let i = next.items.length - 1; i >= 0; i -= 1) {
+        const item = next.items[i];
+        if (item?.kind === "assistant") {
+          next.items[i] = { ...item, usage: event.usage };
+          break;
+        }
+      }
+      return next;
+    }
+    case "tool_progress": {
+      const index = next.items.findIndex(
+        (item) => item.kind === "tool" && item.toolCallId === event.toolCallId,
+      );
+      if (index >= 0 && next.items[index]?.kind === "tool") {
+        next.items[index] = {
+          ...next.items[index],
+          progress: event.text,
+        };
+      }
+      return next;
+    }
+    case "context_compacted":
+      next.items.push({
+        kind: "compact",
+        id: `compact-${event.runId}-${next.items.length}`,
+        message: event.message,
+      });
       return next;
     case "interjection_accepted":
     case "interjection_rejected":
@@ -301,13 +356,14 @@ export function messagesToChatItems(messages: MessageDto[]): ChatItem[] {
         const visibleText = parseToolCalls(message.content)
           ? ""
           : message.content;
-        if (message.thinking || visibleText) {
+        if (message.thinking || visibleText || message.usage) {
           items.push({
             kind: "assistant",
             id: message.id,
             content: visibleText,
             streaming: false,
             ...(message.thinking ? { thinking: message.thinking } : {}),
+            ...(message.usage ? { usage: message.usage } : {}),
           });
         }
         for (const call of calls) {
@@ -330,6 +386,7 @@ export function messagesToChatItems(messages: MessageDto[]): ChatItem[] {
         content: message.content,
         streaming: false,
         ...(message.thinking ? { thinking: message.thinking } : {}),
+        ...(message.usage ? { usage: message.usage } : {}),
       });
       continue;
     }

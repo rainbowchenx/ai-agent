@@ -2,6 +2,15 @@ export type RunEvent =
   | { type: "run_start"; runId: string; sessionId: string; traceId: string }
   | { type: "message_delta"; runId: string; delta: string }
   | { type: "thinking_delta"; runId: string; delta: string }
+  | { type: "usage"; runId: string; usage: import("./api.js").MessageUsage }
+  | {
+      type: "tool_progress";
+      runId: string;
+      toolCallId: string;
+      name: string;
+      text: string;
+    }
+  | { type: "context_compacted"; runId: string; message: string }
   | { type: "interjection_accepted"; runId: string }
   | { type: "interjection_rejected"; runId: string; message: string }
   | {

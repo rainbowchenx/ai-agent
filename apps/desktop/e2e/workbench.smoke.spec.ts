@@ -1,6 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import {
   appendThinkingHistory,
+  appendUsageHistory,
   createSession,
   expandToolCard,
   getServerBaseUrl,
@@ -92,6 +93,7 @@ test("creates a session and streams a chat reply", async () => {
   await expect(window.locator('[data-message-kind="assistant"]')).toContainText(
     "E2E_SMOKE_OK",
   );
+  await expect(window.locator("[data-continue-run]")).toHaveCount(0);
 });
 
 test("reloads a finished session with its messages", async () => {
@@ -269,6 +271,21 @@ test("MCP ask_all allow and deny work for namespaced tools", async () => {
   );
   await expandToolCard(deniedTool);
   await expect(deniedTool).toContainText(/Permission denied/i);
+});
+
+test("history assistant bubble shows stored usage", async () => {
+  const sessionId = await createSession(window, `e2e-usage-${Date.now()}`);
+  appendUsageHistory(sessionId, "E2E_USAGE_TEXT", {
+    input: 12,
+    output: 4,
+    totalTokens: 16,
+    costTotal: 0.02,
+  });
+  await reselectSession(window, sessionId);
+  await expect(window.locator("[data-chat-list]")).toContainText("E2E_USAGE_TEXT");
+  await expect(window.locator("[data-message-usage]")).toContainText(
+    "输入 12 · 输出 4 · 合计 16 · 0.02",
+  );
 });
 
 test("history thinking block stays collapsed until expanded", async () => {

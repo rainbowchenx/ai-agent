@@ -677,6 +677,82 @@ describe("permission projection", () => {
       status: "expired",
     });
   });
+
+  it("writes usage onto the current assistant bubble", () => {
+    let state = applyRunEvent(emptyProjection(), {
+      type: "run_start",
+      runId: "r1",
+      sessionId: "s1",
+      traceId: "t1",
+    });
+    state = applyRunEvent(state, {
+      type: "message_delta",
+      runId: "r1",
+      delta: "hello",
+    });
+    state = applyRunEvent(state, {
+      type: "usage",
+      runId: "r1",
+      usage: {
+        input: 5,
+        output: 2,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 7,
+      },
+    });
+    expect(state.items[0]).toMatchObject({
+      kind: "assistant",
+      usage: { input: 5, output: 2, totalTokens: 7 },
+    });
+    expect(state.runUsage).toMatchObject({ totalTokens: 7 });
+  });
+
+  it("updates running tool cards with partial output", () => {
+    let state = applyRunEvent(emptyProjection(), {
+      type: "run_start",
+      runId: "r1",
+      sessionId: "s1",
+      traceId: "t1",
+    });
+    state = applyRunEvent(state, {
+      type: "tool_start",
+      runId: "r1",
+      toolCallId: "c1",
+      name: "http_fetch",
+      arguments: { url: "https://example.com" },
+    });
+    state = applyRunEvent(state, {
+      type: "tool_progress",
+      runId: "r1",
+      toolCallId: "c1",
+      name: "http_fetch",
+      text: "partial",
+    });
+    expect(state.items[0]).toMatchObject({
+      kind: "tool",
+      progress: "partial",
+      status: "running",
+    });
+  });
+
+  it("inserts a live compact notice", () => {
+    let state = applyRunEvent(emptyProjection(), {
+      type: "run_start",
+      runId: "r1",
+      sessionId: "s1",
+      traceId: "t1",
+    });
+    state = applyRunEvent(state, {
+      type: "context_compacted",
+      runId: "r1",
+      message: "已压缩较早上下文，完整记录仍可回看",
+    });
+    expect(state.items[0]).toMatchObject({
+      kind: "compact",
+      message: "已压缩较早上下文，完整记录仍可回看",
+    });
+  });
 });
 
 describe("trace nodes", () => {

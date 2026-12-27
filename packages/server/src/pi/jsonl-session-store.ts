@@ -121,6 +121,10 @@ export class JsonlPiSessionStore {
     mkdirSync(rootDir, { recursive: true });
   }
 
+  getRootDir(): string {
+    return this.rootDir;
+  }
+
   private withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
     const previous = this.locks.get(id) ?? Promise.resolve();
     const next = previous.then(fn, fn);

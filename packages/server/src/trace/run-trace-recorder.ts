@@ -1,4 +1,4 @@
-import type { RunEvent } from "@agent2026/shared";
+import type { MessageUsage, RunEvent } from "@agent2026/shared";
 import type { TraceRunStatus } from "../store/sqlite-trace-port.js";
 
 export type RunTraceRecorderPort = {
@@ -26,6 +26,7 @@ type RecorderState = {
   traceId?: string;
   runId?: string;
   openGenerationSpanId?: string;
+  pendingUsage?: MessageUsage;
   toolSpanIds: Map<string, string>;
 };
 
@@ -50,7 +51,13 @@ export function createRunTraceRecorder(port: RunTraceRecorderPort): {
     }
     const spanId = state.openGenerationSpanId;
     state.openGenerationSpanId = undefined;
-    await port.endSpan({ spanId, status });
+    const usage = state.pendingUsage;
+    state.pendingUsage = undefined;
+    await port.endSpan({
+      spanId,
+      status,
+      ...(usage ? { metadata: { usage } } : {}),
+    });
   }
 
   async function endOpenToolSpans(status: "ok" | "error"): Promise<void> {
@@ -66,6 +73,7 @@ export function createRunTraceRecorder(port: RunTraceRecorderPort): {
         state.traceId = event.traceId;
         state.runId = event.runId;
         state.openGenerationSpanId = undefined;
+        state.pendingUsage = undefined;
         state.toolSpanIds.clear();
         return;
 
@@ -79,6 +87,22 @@ export function createRunTraceRecorder(port: RunTraceRecorderPort): {
           kind: "generation",
         });
         state.openGenerationSpanId = spanId;
+        return;
+      }
+
+      case "usage": {
+        if (!state.traceId) {
+          return;
+        }
+        if (!state.openGenerationSpanId) {
+          const { spanId } = await port.startSpan({
+            traceId: state.traceId,
+            name: "generation",
+            kind: "generation",
+          });
+          state.openGenerationSpanId = spanId;
+        }
+        state.pendingUsage = event.usage;
         return;
       }
 

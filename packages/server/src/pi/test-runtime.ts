@@ -24,6 +24,7 @@ export function piTestPaths(dir: string): {
 export function createFauxAppModels(options?: {
   tokensPerSecond?: number;
   reasoning?: boolean;
+  contextWindow?: number;
 }): {
   faux: ReturnType<typeof fauxProvider>;
   models: MutableModels;
@@ -35,6 +36,9 @@ export function createFauxAppModels(options?: {
       {
         id: "gpt-4.1",
         reasoning: options?.reasoning ?? false,
+        ...(options?.contextWindow !== undefined
+          ? { contextWindow: options.contextWindow }
+          : {}),
       },
     ],
     ...(options?.tokensPerSecond !== undefined

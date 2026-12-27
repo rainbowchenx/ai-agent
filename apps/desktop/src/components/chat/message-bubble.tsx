@@ -1,18 +1,42 @@
 import type { ChatItem } from "@/lib/apply-run-event";
+import type { MessageUsage } from "@agent2026/shared";
 import { cn } from "@/lib/utils";
 import { PermissionCard } from "./permission-card";
+
+function formatUsage(usage: MessageUsage): string {
+  const cost =
+    usage.costTotal !== undefined ? ` · ${usage.costTotal}` : "";
+  return `输入 ${usage.input} · 输出 ${usage.output} · 合计 ${usage.totalTokens}${cost}`;
+}
 
 export function MessageBubble({
   item,
   onRespondPermission,
 }: {
-  item: Extract<ChatItem, { kind: "user" | "assistant" | "error" | "permission" }>;
+  item: Extract<
+    ChatItem,
+    { kind: "user" | "assistant" | "error" | "permission" | "compact" }
+  >;
   onRespondPermission?: (
     requestId: string,
     allow: boolean,
     scope?: "once" | "session",
   ) => void;
 }) {
+  if (item.kind === "compact") {
+    return (
+      <div
+        data-context-compacted
+        data-message
+        data-message-kind="compact"
+        data-message-id={item.id}
+        className="rounded-md border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+      >
+        {item.message}
+      </div>
+    );
+  }
+
   if (item.kind === "error") {
     return (
       <div
@@ -73,6 +97,11 @@ export function MessageBubble({
           : item.content}
         {item.kind === "assistant" && item.streaming && item.content ? (
           <span className="ml-0.5 inline-block animate-pulse">▍</span>
+        ) : null}
+        {item.kind === "assistant" && item.usage ? (
+          <div data-message-usage className="message-usage">
+            {formatUsage(item.usage)}
+          </div>
         ) : null}
       </div>
     </div>

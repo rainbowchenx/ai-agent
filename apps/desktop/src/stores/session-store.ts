@@ -72,6 +72,7 @@ type SessionStore = {
   setThinkingLevel: (level: ThinkingLevel) => void;
   sendMessage: (content: string, images?: ImageAttachment[]) => boolean;
   sendFollowUp: (content: string, images?: ImageAttachment[]) => boolean;
+  sendContinue: () => boolean;
   stopCurrentRun: () => Promise<void>;
   respondPermission: (
     requestId: string,
@@ -121,7 +122,10 @@ async function reloadSessionHistoryAfterRun(
     }
     const history = projectionFromMessages(selectedSessionId, session.messages);
     const liveOnly = current.run.items.filter(
-      (item) => item.kind === "permission" || item.kind === "error",
+      (item) =>
+        item.kind === "permission" ||
+        item.kind === "error" ||
+        item.kind === "compact",
     );
     set({
       run: {
@@ -131,6 +135,7 @@ async function reloadSessionHistoryAfterRun(
         traceId: current.run.traceId,
         status: current.run.status,
         traceNodes: current.run.traceNodes,
+        runUsage: current.run.runUsage,
       },
     });
   } catch {
@@ -590,6 +595,40 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     }));
     try {
       socket.sendRun(selectedSessionId, trimmed, { images, thinkingLevel });
+    } catch (err) {
+      set({
+        run: previousRun,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return true;
+  },
+
+  sendContinue: () => {
+    const { selectedSessionId, run: previousRun, thinkingLevel, sessionRuns } =
+      get();
+    const lastError =
+      previousRun.status === "error" ||
+      (previousRun.status === "idle" && sessionRuns[0]?.status === "error");
+    if (
+      !selectedSessionId ||
+      !socket ||
+      previousRun.status === "running" ||
+      !lastError
+    ) {
+      return false;
+    }
+    set((state) => ({
+      run: {
+        ...state.run,
+        status: "running",
+        runId: null,
+        traceId: null,
+      },
+      error: null,
+    }));
+    try {
+      socket.sendContinue(selectedSessionId, thinkingLevel);
     } catch (err) {
       set({
         run: previousRun,

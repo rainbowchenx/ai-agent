@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { contentText } from "@earendil-works/pi-ai";
-import type { MessageDto, MessageRole } from "@agent2026/shared";
+import type { MessageDto, MessageRole, MessageUsage } from "@agent2026/shared";
 import type { PiStoredMessageRow } from "./jsonl-session-store.js";
 
 export type DistillMessage = {
@@ -52,6 +52,39 @@ function userImages(
       return [];
     });
   return images.length > 0 ? images : undefined;
+}
+
+export function projectUsage(usage: unknown): MessageUsage | undefined {
+  if (!usage || typeof usage !== "object") {
+    return undefined;
+  }
+  const value = usage as {
+    input?: unknown;
+    output?: unknown;
+    cacheRead?: unknown;
+    cacheWrite?: unknown;
+    totalTokens?: unknown;
+    cost?: { total?: unknown };
+  };
+  if (
+    typeof value.input !== "number" ||
+    typeof value.output !== "number" ||
+    typeof value.cacheRead !== "number" ||
+    typeof value.cacheWrite !== "number" ||
+    typeof value.totalTokens !== "number"
+  ) {
+    return undefined;
+  }
+  return {
+    input: value.input,
+    output: value.output,
+    cacheRead: value.cacheRead,
+    cacheWrite: value.cacheWrite,
+    totalTokens: value.totalTokens,
+    ...(typeof value.cost?.total === "number"
+      ? { costTotal: value.cost.total }
+      : {}),
+  };
 }
 
 function assistantThinking(
@@ -117,6 +150,10 @@ export function projectPiMessageRow(row: PiStoredMessageRow): MessageDto | undef
     row.message.role === "assistant"
       ? assistantToolCalls(row.message)
       : [];
+  const usage =
+    row.message.role === "assistant"
+      ? projectUsage(row.message.usage)
+      : undefined;
   return {
     id: row.id,
     role,
@@ -125,6 +162,7 @@ export function projectPiMessageRow(row: PiStoredMessageRow): MessageDto | undef
     ...(images ? { images } : {}),
     ...(thinking ? { thinking } : {}),
     ...(toolCalls.length > 0 ? { toolCalls } : {}),
+    ...(usage ? { usage } : {}),
   };
 }
 

@@ -56,6 +56,15 @@ export type MessageToolCall = {
   arguments?: unknown;
 };
 
+export type MessageUsage = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  totalTokens: number;
+  costTotal?: number;
+};
+
 export type MessageDto = {
   id: string;
   role: MessageRole;
@@ -64,6 +73,7 @@ export type MessageDto = {
   thinking?: string;
   images?: ImageAttachment[];
   toolCalls?: MessageToolCall[];
+  usage?: MessageUsage;
 };
 
 export type GetSessionResponse = {
@@ -114,6 +124,12 @@ export type FollowUpWsRequest = {
   images?: ImageAttachment[];
 };
 
+export type ContinueWsRequest = {
+  type: "continue";
+  sessionId: string;
+  thinkingLevel?: ThinkingLevel;
+};
+
 export type PermissionWsResponse = {
   type: "permission_response";
   requestId: string;
@@ -150,6 +166,7 @@ export type GetRunTraceResponse = {
     startedAt: string;
     endedAt?: string;
     summary?: string;
+    usage?: MessageUsage;
   }>;
 };
 
@@ -157,6 +174,7 @@ export type WsClientMessage =
   | RunWsRequest
   | SteerWsRequest
   | FollowUpWsRequest
+  | ContinueWsRequest
   | PermissionWsResponse;
 
 export type McpServerStatus =

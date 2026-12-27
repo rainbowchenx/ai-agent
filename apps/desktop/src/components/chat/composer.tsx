@@ -6,6 +6,7 @@ import {
   validateComposerImages,
   type ComposerImage,
 } from "@/lib/composer-images";
+import { canShowContinue } from "@/lib/continue-run";
 import { useSessionStore } from "@/stores/session-store";
 
 export function Composer() {
@@ -14,11 +15,18 @@ export function Composer() {
   const runId = useSessionStore((s) => s.run.runId);
   const sendMessage = useSessionStore((s) => s.sendMessage);
   const sendFollowUp = useSessionStore((s) => s.sendFollowUp);
+  const sendContinue = useSessionStore((s) => s.sendContinue);
+  const sessionRuns = useSessionStore((s) => s.sessionRuns);
   const stopCurrentRun = useSessionStore((s) => s.stopCurrentRun);
   const [value, setValue] = useState("");
   const [images, setImages] = useState<ComposerImage[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const running = status === "running";
+  const canContinue = canShowContinue({
+    selectedSessionId,
+    status,
+    latestRunStatus: sessionRuns[0]?.status,
+  });
 
   function payloadImages() {
     return images.map(({ mimeType, data }) => ({ mimeType, data }));
@@ -96,6 +104,17 @@ export function Composer() {
       onSubmit={onSubmit}
       className="flex min-w-0 flex-col gap-2 p-3"
     >
+      {canContinue ? (
+        <Button
+          type="button"
+          data-continue-run
+          onClick={() => {
+            sendContinue();
+          }}
+        >
+          继续
+        </Button>
+      ) : null}
       {images.length > 0 ? (
         <div className="composer-previews">
           {images.map((image, index) => (

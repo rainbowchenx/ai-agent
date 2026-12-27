@@ -46,9 +46,11 @@ export type {
   MemoryTreeView,
 } from "./memory-browser.js";
 export {
+  type ContinueWsRequest,
   type CreateSessionRequest,
   type CreateSessionResponse,
   type FollowUpWsRequest,
+  type MessageUsage,
   type GetConfigResponse,
   type GetRunTraceResponse,
   type GetSessionResponse,

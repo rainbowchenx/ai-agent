@@ -20,6 +20,7 @@ export type RunPiSessionInput = {
   systemPrompt: string;
   messages?: AgentMessage[];
   userText: string;
+  mode?: "prompt" | "continue";
   images?: import("@agent2026/shared").ImageAttachment[];
   thinkingLevel?: import("@agent2026/shared").ThinkingLevel;
   tools?: AgentTool[];
@@ -32,6 +33,7 @@ export type RunPiSessionInput = {
   maxToolCalls?: number;
   signal?: AbortSignal;
   onAgent?: (agent: Agent) => void;
+  afterRunStart?: (agent: Agent) => Promise<void>;
   /** Synchronous in-flight steer/follow_up count check (no microtask yield). */
   isInterjectionIdle?: () => boolean;
   /** Await in-flight steer/follow_up handlers before declaring the run drained. */
@@ -44,6 +46,7 @@ export type RunPiSessionInput = {
 export type RunPiSessionResult = {
   reason: RunEndReason;
   messages: AgentMessage[];
+  modelPrior: AgentMessage[];
 };
 
 function resolveModel(input: RunPiSessionInput): Model<any> {
@@ -89,9 +92,10 @@ export async function runPiSession(
   let reason: RunEndReason = "completed";
   let agent: Agent | undefined;
 
+  let modelPrior: AgentMessage[] = input.messages ?? [];
   const finish = (messages: AgentMessage[]): RunPiSessionResult => {
     emit({ type: "run_end", runId, reason });
-    return { reason, messages };
+    return { reason, messages, modelPrior };
   };
 
   try {
@@ -139,6 +143,11 @@ export async function runPiSession(
 
     emit({ type: "run_start", runId, sessionId, traceId });
 
+    if (input.afterRunStart) {
+      await input.afterRunStart(agent);
+    }
+    modelPrior = agent.state.messages.filter((message) => message.role !== "system");
+
     agent.subscribe((event) => {
       emitMapped(mapAgentEvent(event, { runId }), emit);
     });
@@ -160,7 +169,11 @@ export async function runPiSession(
         data: image.data,
         mimeType: image.mimeType,
       }));
-      await agent.prompt(input.userText, images);
+      if (input.mode === "continue") {
+        await agent.continue();
+      } else {
+        await agent.prompt(input.userText, images);
+      }
       let settled = false;
       while (!settled) {
         if (!input.signal?.aborted) {

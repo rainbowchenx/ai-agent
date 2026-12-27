@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 import { contentText, type Models } from "@earendil-works/pi-ai";
 import type {
   AppConfig,
@@ -16,13 +16,19 @@ import {
   isSafeSessionId,
   type JsonlPiSessionStore,
 } from "../pi/jsonl-session-store.js";
-import { parseModelRef } from "../pi/complete-text.js";
+import { completeText, parseModelRef } from "../pi/complete-text.js";
 import {
   assertRunnablePayload,
   toPiUserMessage,
 } from "../pi/image-attachment.js";
 import { projectPiMessageForDistill } from "../pi/project-message.js";
 import { runPiSession } from "../pi/run-session.js";
+import {
+  COMPACT_NOTICE,
+  compactIfNeeded,
+  isFailedAssistant,
+  readCompactState,
+} from "../pi/session-compact.js";
 import { dropUnpairedToolCalls } from "../pi/sanitize-messages.js";
 import type { SqliteTracePort } from "../store/sqlite-trace-port.js";
 import { createRunTraceRecorder } from "../trace/run-trace-recorder.js";
@@ -132,6 +138,11 @@ async function handleClientMessage(
     return;
   }
 
+  if (parsed.type === "continue") {
+    await startContinue(socket, parsed, deps, socketRuns);
+    return;
+  }
+
   await startRun(socket, parsed, deps, socketRuns);
 }
 
@@ -207,6 +218,152 @@ function completedSessionMessages(
     ...completed,
     ...unmatched,
   ]);
+}
+
+function isSummaryMessage(message: AgentMessage): boolean {
+  return (
+    message.role === "user" &&
+    contentText(message.content).startsWith("先前对话摘要：")
+  );
+}
+
+function withoutSummary(messages: AgentMessage[]): AgentMessage[] {
+  return messages[0] && isSummaryMessage(messages[0])
+    ? messages.slice(1)
+    : messages;
+}
+
+function replaceAgentMessages(agent: Agent, messages: AgentMessage[]): void {
+  const system = agent.state.messages.filter((message) => message.role === "system");
+  agent.state.messages = [...system, ...messages];
+}
+
+function producedAfter(
+  modelPrior: AgentMessage[],
+  resultMessages: AgentMessage[],
+): AgentMessage[] {
+  return stripSystemPrefix(modelPrior, resultMessages).slice(modelPrior.length);
+}
+
+function mergeContinueMessages(
+  jsonl: AgentMessage[],
+  modelPrior: AgentMessage[],
+  resultMessages: AgentMessage[],
+  droppedFailed?: AgentMessage,
+): AgentMessage[] {
+  const produced = producedAfter(modelPrior, resultMessages);
+  const extras = produced.filter(
+    (message) => message.role === "assistant" || message.role === "toolResult",
+  );
+  const merged = droppedFailed
+    ? [...jsonl, ...extras]
+    : [...jsonl, ...extras];
+  return dropUnpairedToolCalls(merged, merged);
+}
+
+async function persistCompletedMessages(input: {
+  sessionStore: JsonlPiSessionStore;
+  sessionId: string;
+  prior: AgentMessage[];
+  startUser?: AgentMessage;
+  persisted: AgentMessage[];
+  modelPrior: AgentMessage[];
+  resultMessages: AgentMessage[];
+  mode: "prompt" | "continue";
+  droppedFailed?: AgentMessage;
+}): Promise<AgentMessage[]> {
+  const compact = await readCompactState(
+    input.sessionStore.getRootDir(),
+    input.sessionId,
+  );
+  if (!compact) {
+    if (input.mode === "continue") {
+      return mergeContinueMessages(
+        input.persisted,
+        input.modelPrior,
+        input.resultMessages,
+        input.droppedFailed,
+      );
+    }
+    return completedSessionMessages(
+      input.prior,
+      input.resultMessages,
+      input.startUser ?? {
+        role: "user",
+        content: "",
+        timestamp: Date.now(),
+      },
+      input.persisted,
+    );
+  }
+
+  const rows = await input.sessionStore.getMessageRows(input.sessionId);
+  const keptIndex = rows.findIndex(
+    (row) => row.id === compact.keptFromMessageId,
+  );
+  const prefix =
+    keptIndex > 0 ? rows.slice(0, keptIndex).map((row) => row.message) : [];
+  let body = withoutSummary(
+    stripSystemPrefix(input.modelPrior, input.resultMessages),
+  );
+  if (input.droppedFailed) {
+    const priorBody = withoutSummary(input.modelPrior);
+    body = [
+      ...body.slice(0, priorBody.length),
+      input.droppedFailed,
+      ...body.slice(priorBody.length),
+    ];
+  }
+  const completed = [...prefix, ...body];
+  return dropUnpairedToolCalls(completed, completed);
+}
+
+async function prepareModelContext(input: {
+  deps: RunRouteDeps;
+  sessionId: string;
+  runId: string;
+  modelRef: string;
+  contextWindow?: number;
+  mode: "prompt" | "continue";
+  signal?: AbortSignal;
+  onEvent: (event: RunEvent) => void;
+}): Promise<AgentMessage[]> {
+  const rows = await input.deps.sessionStore.getMessageRows(input.sessionId);
+  const compact = await compactIfNeeded({
+    rootDir: input.deps.sessionStore.getRootDir(),
+    sessionId: input.sessionId,
+    rows,
+    contextWindow: input.contextWindow,
+    dropTrailingFailedAssistant: input.mode === "continue",
+    summarize: (text) =>
+      completeText({
+        models: input.deps.models,
+        modelRef: input.modelRef,
+        system:
+          "你在压缩较早对话。保留未完成事项、关键结论和用户约束。只输出摘要正文。",
+        user: text,
+        signal: input.signal,
+      }),
+  });
+  if (compact.compacted) {
+    input.onEvent({
+      type: "context_compacted",
+      runId: input.runId,
+      message: COMPACT_NOTICE,
+    });
+  }
+  let messages = compact.messages;
+  if (input.mode === "prompt") {
+    if (messages.at(-1)?.role === "user") {
+      messages = messages.slice(0, -1);
+    }
+    return messages;
+  }
+  const last = messages.at(-1);
+  if (!last || (last.role !== "user" && last.role !== "toolResult")) {
+    throw new Error("无法从当前会话继续");
+  }
+  return messages;
 }
 
 async function startRun(
@@ -302,6 +459,8 @@ async function startRun(
       const prior = await deps.sessionStore.getMessages(request.sessionId);
       const startUser = toPiUserMessage(request.content, images);
       await deps.sessionStore.appendMessages(request.sessionId, [startUser]);
+      const { provider, id } = parseModelRef(runtime.modelRef);
+      const model = runtime.models.getModel(provider, id);
 
       let recallBlock = "";
       if (deps.memoryRecaller) {
@@ -330,6 +489,22 @@ async function startRun(
         systemPrompt: systemContent,
         messages: prior,
         userText: request.content,
+        afterRunStart: async (agent) => {
+          const messages = await prepareModelContext({
+            deps,
+            sessionId,
+            runId,
+            modelRef: runtime.modelRef,
+            contextWindow: model?.contextWindow,
+            mode: "prompt",
+            signal: controller.signal,
+            onEvent: (event) => {
+              recorder?.onEvent(event);
+              send(socket, event);
+            },
+          });
+          replaceAgentMessages(agent, messages);
+        },
         tools: runtime.tools,
         permissions: runtime.permissions,
         broker: deps.permissionBroker,
@@ -364,12 +539,16 @@ async function startRun(
       await deps.hub.waitInterjectionTurn(runId);
 
       const persisted = await deps.sessionStore.getMessages(request.sessionId);
-      const completed = completedSessionMessages(
+      const completed = await persistCompletedMessages({
+        sessionStore: deps.sessionStore,
+        sessionId: request.sessionId,
         prior,
-        result.messages,
         startUser,
         persisted,
-      );
+        modelPrior: result.modelPrior,
+        resultMessages: result.messages,
+        mode: "prompt",
+      });
       await deps.sessionStore.replaceMessages(request.sessionId, completed);
       const newMessages = dropUnpairedToolCalls(
         newlyProducedMessages(prior, result.messages),
@@ -389,6 +568,249 @@ async function startRun(
               .map(projectPiMessageForDistill)
               .filter((m): m is NonNullable<typeof m> => m !== undefined),
           ];
+          deps.memory.enqueue({
+            runId,
+            sessionId: request.sessionId,
+            traceId,
+            messages: distillMessages,
+          });
+        } catch (err) {
+          console.warn(
+            "[memory] enqueue failed:",
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      pendingEnd = { type: "run_end", runId, reason: "error" };
+      if (recorder) {
+        recorder.onEvent({ type: "error", runId, message });
+        recorder.onEvent(pendingEnd);
+        await recorder.flush().catch(() => undefined);
+      }
+      send(socket, { type: "error", runId, message });
+    } finally {
+      await releaseLiveRunSlot(deps, runId, socketRuns);
+    }
+
+    if (pendingEnd) {
+      send(socket, pendingEnd);
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    send(socket, { type: "error", runId, message });
+    if (socketRuns.has(runId)) {
+      await releaseLiveRunSlot(deps, runId, socketRuns);
+    }
+    send(socket, { type: "run_end", runId, reason: "error" });
+  }
+}
+
+async function startContinue(
+  socket: WsSocket,
+  request: Extract<WsClientMessage, { type: "continue" }>,
+  deps: RunRouteDeps,
+  socketRuns: Set<string>,
+): Promise<void> {
+  const runId = crypto.randomUUID();
+  const reject = (message: string): void => {
+    send(socket, { type: "error", runId, message });
+    send(socket, { type: "run_end", runId, reason: "error" });
+  };
+
+  if (deps.migrationFailed) {
+    reject(SESSION_MIGRATION_FAILED_MESSAGE);
+    return;
+  }
+  if (!isSafeSessionId(request.sessionId)) {
+    reject(`Invalid session id: ${request.sessionId}`);
+    return;
+  }
+
+  try {
+    const session = await deps.sessionStore.get(request.sessionId);
+    if (!session) {
+      reject(`Session not found: ${request.sessionId}`);
+      return;
+    }
+
+    if (deps.hub.findLiveRunBySession(request.sessionId)) {
+      send(socket, {
+        type: "error",
+        runId,
+        message: "当前会话已有进行中的运行",
+      });
+      return;
+    }
+
+    const latest = (await deps.tracePort.listRunsBySession(request.sessionId, 1))[0];
+    if (latest?.status !== "error") {
+      reject("仅在运行失败后可以继续");
+      return;
+    }
+
+    let runtime: ReturnType<typeof assembleRuntime>;
+    let thinkingLevel: import("@agent2026/shared").ThinkingLevel;
+    try {
+      runtime = assembleRuntime({
+        config: deps.getConfig(),
+        workspaceRoot: deps.workspaceRoot,
+        models: deps.models,
+        generalMcp: deps.generalMcp,
+      });
+      const { provider, id } = parseModelRef(runtime.modelRef);
+      const model = runtime.models.getModel(provider, id);
+      if (!model) {
+        throw new Error(`Unknown model: ${runtime.modelRef}`);
+      }
+      thinkingLevel = request.thinkingLevel ?? runtime.thinkingLevel;
+      if (thinkingLevel !== "off" && model.reasoning !== true) {
+        throw new Error("当前模型不支持该思考强度");
+      }
+    } catch (err) {
+      reject(err instanceof Error ? err.message : String(err));
+      return;
+    }
+
+    const rows = await deps.sessionStore.getMessageRows(request.sessionId);
+    const last = rows.at(-1)?.message;
+    const droppedFailed =
+      last && isFailedAssistant(last) ? last : undefined;
+    const tail = droppedFailed ? rows.at(-2)?.message : last;
+    if (!tail || (tail.role !== "user" && tail.role !== "toolResult")) {
+      reject("无法从当前会话继续");
+      return;
+    }
+
+    const controller = deps.hub.reserve(runId, request.sessionId);
+    if (!controller) {
+      send(socket, {
+        type: "error",
+        runId,
+        message: "当前会话已有进行中的运行",
+      });
+      return;
+    }
+    socketRuns.add(runId);
+
+    let pendingEnd: Extract<RunEvent, { type: "run_end" }> | undefined;
+    let recorder: ReturnType<typeof createRunTraceRecorder> | undefined;
+
+    try {
+      const { traceId } = await deps.tracePort.startTrace({
+        runId,
+        sessionId: request.sessionId,
+      });
+      recorder = createRunTraceRecorder(deps.tracePort);
+      const prior = await deps.sessionStore.getMessages(request.sessionId);
+      const { provider, id } = parseModelRef(runtime.modelRef);
+      const model = runtime.models.getModel(provider, id);
+      const sessionId = request.sessionId;
+      let recallBlock = "";
+      if (deps.memoryRecaller) {
+        const lastUser = [...prior].reverse().find((message) => message.role === "user");
+        try {
+          recallBlock = await deps.memoryRecaller.resolveForRun({
+            sessionId: request.sessionId,
+            userText: lastUser ? contentText(lastUser.content) : "",
+            runId,
+          });
+        } catch (err) {
+          console.warn(
+            "[memory-recall] resolve failed:",
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
+      const systemContent = [runtime.systemPrompt, recallBlock]
+        .filter((part) => typeof part === "string" && part.trim().length > 0)
+        .join("\n\n");
+      const result = await runPiSession({
+        models: runtime.models,
+        modelRef: runtime.modelRef,
+        systemPrompt: systemContent,
+        messages: prior,
+        userText: "",
+        mode: "continue",
+        tools: runtime.tools,
+        permissions: runtime.permissions,
+        broker: deps.permissionBroker,
+        sessionId,
+        runId,
+        traceId,
+        maxTurns: runtime.maxTurns,
+        maxToolCalls: runtime.maxToolCalls,
+        thinkingLevel,
+        signal: controller.signal,
+        afterRunStart: async (agent) => {
+          const messages = await prepareModelContext({
+            deps,
+            sessionId,
+            runId,
+            modelRef: runtime.modelRef,
+            contextWindow: model?.contextWindow,
+            mode: "continue",
+            signal: controller.signal,
+            onEvent: (event) => {
+              recorder?.onEvent(event);
+              send(socket, event);
+            },
+          });
+          replaceAgentMessages(agent, messages);
+        },
+        onAgent: (agent) => {
+          deps.hub.attachAgent(runId, agent);
+        },
+        isInterjectionIdle: () => deps.hub.isInterjectionIdle(runId),
+        waitInterjectionsIdle: () => deps.hub.waitInterjectionsIdle(runId),
+        onQueueClosed: () => {
+          deps.hub.closeQueue(runId);
+        },
+        onEvent: (event: RunEvent) => {
+          if (event.type === "run_end") {
+            pendingEnd = event;
+            return;
+          }
+          recorder.onEvent(event);
+          send(socket, event);
+        },
+      });
+
+      deps.hub.closeQueue(runId);
+      await deps.hub.waitInterjectionsIdle(runId);
+      await deps.hub.waitInterjectionTurn(runId);
+
+      const persisted = await deps.sessionStore.getMessages(request.sessionId);
+      const completed = await persistCompletedMessages({
+        sessionStore: deps.sessionStore,
+        sessionId: request.sessionId,
+        prior,
+        persisted,
+        modelPrior: result.modelPrior,
+        resultMessages: result.messages,
+        mode: "continue",
+        droppedFailed,
+      });
+      await deps.sessionStore.replaceMessages(request.sessionId, completed);
+      const newMessages = dropUnpairedToolCalls(
+        producedAfter(result.modelPrior, result.messages).filter(
+          (message) =>
+            message.role === "assistant" || message.role === "toolResult",
+        ),
+        completed,
+      );
+
+      if (pendingEnd) {
+        recorder.onEvent(pendingEnd);
+      }
+      await recorder.flush();
+
+      if (pendingEnd?.reason === "completed" && deps.memory) {
+        try {
+          const distillMessages = newMessages
+            .map(projectPiMessageForDistill)
+            .filter((m): m is NonNullable<typeof m> => m !== undefined);
           deps.memory.enqueue({
             runId,
             sessionId: request.sessionId,
@@ -505,6 +927,13 @@ function isWsClientMessage(value: unknown): value is WsClientMessage {
       typeof message.runId === "string" &&
       typeof message.content === "string"
     );
+  }
+  if (message.type === "continue") {
+    const thinkingOk =
+      message.thinkingLevel === undefined ||
+      (typeof message.thinkingLevel === "string" &&
+        WS_THINKING_LEVELS.has(message.thinkingLevel));
+    return typeof message.sessionId === "string" && thinkingOk;
   }
   return false;
 }

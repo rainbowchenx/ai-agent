@@ -18,6 +18,11 @@ describe("composer runId window", () => {
     );
   });
 
+  it("exposes a continue button that does not clear the draft", () => {
+    expect(source).toContain("data-continue-run");
+    expect(source).not.toMatch(/sendContinue\(\);\s*clearComposer\(\);/);
+  });
+
   it("does not clear the draft before steer or follow-up is accepted", () => {
     expect(source).toMatch(/if\s*\(\s*running\s*&&\s*!runId\s*\)/);
     expect(source).not.toMatch(

@@ -1,9 +1,44 @@
+import type { GetRunTraceResponse, MessageUsage } from "@agent2026/shared";
 import { Button } from "@/components/ui/button";
 import { GlassSelect } from "@/components/ui/select";
 import { resolveTraceView } from "@/lib/trace-view";
 import { useSessionStore } from "@/stores/session-store";
 import { Activity, GitBranch, X } from "lucide-react";
 import { TraceTimeline } from "./trace-timeline";
+
+function sumSpanUsage(
+  spans: GetRunTraceResponse["spans"] | undefined,
+): MessageUsage | undefined {
+  if (!spans) {
+    return undefined;
+  }
+  let total: MessageUsage | undefined;
+  for (const span of spans) {
+    if (!span.usage) {
+      continue;
+    }
+    total = {
+      input: (total?.input ?? 0) + span.usage.input,
+      output: (total?.output ?? 0) + span.usage.output,
+      cacheRead: (total?.cacheRead ?? 0) + span.usage.cacheRead,
+      cacheWrite: (total?.cacheWrite ?? 0) + span.usage.cacheWrite,
+      totalTokens: (total?.totalTokens ?? 0) + span.usage.totalTokens,
+      ...((total?.costTotal ?? 0) + (span.usage.costTotal ?? 0) > 0 ||
+      total?.costTotal !== undefined ||
+      span.usage.costTotal !== undefined
+        ? {
+            costTotal: (total?.costTotal ?? 0) + (span.usage.costTotal ?? 0),
+          }
+        : {}),
+    };
+  }
+  return total;
+}
+
+function formatRunUsage(usage: MessageUsage): string {
+  const cost = usage.costTotal !== undefined ? ` · ${usage.costTotal}` : "";
+  return `合计 ${usage.totalTokens}${cost}`;
+}
 
 function formatRunLabel(createdAt: string, status: string): string {
   const date = new Date(createdAt);
@@ -81,6 +116,9 @@ export function RunDetails() {
     Boolean(selectedTraceRunId);
   const showLiveIndicator = view.isLive && run.status === "running";
   const hasData = !view.loading && !view.error && view.nodes.length > 0;
+  const runUsage = view.isLive
+    ? run.runUsage
+    : sumSpanUsage(historicalTrace?.spans);
 
   const onRetry = () => {
     if (selectedTraceRunId) {
@@ -115,6 +153,9 @@ export function RunDetails() {
         <span data-run-id>runId: {meta.runId ?? "—"}</span>
         <span data-trace-id>traceId: {meta.traceId ?? "—"}</span>
         <span data-run-status>status: {meta.status}</span>
+        {runUsage ? (
+          <span data-run-usage>{formatRunUsage(runUsage)}</span>
+        ) : null}
       </div>
 
       {sessionRunsError ? (

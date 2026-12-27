@@ -16,6 +16,7 @@ import {
   type PiSessionRecord,
 } from "../pi/jsonl-session-store.js";
 import { projectPiMessageRow } from "../pi/project-message.js";
+import { deleteCompactState } from "../pi/session-compact.js";
 import type { SqliteTracePort } from "../store/sqlite-trace-port.js";
 import type { RunHub } from "../ws/run-hub.js";
 import { rejectIfSessionMigrationFailed } from "./session-migration-guard.js";
@@ -146,6 +147,7 @@ export function registerSessionsRoutes(
           return;
         }
         await tracePort.deleteBySessionId(request.params.id);
+        await deleteCompactState(sessionStore.getRootDir(), request.params.id);
         memoryRecaller?.clearSession(request.params.id);
         return { ok: true };
       } catch (error) {
