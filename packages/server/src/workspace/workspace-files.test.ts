@@ -118,4 +118,31 @@ describe("workspace files", () => {
       readWorkspaceText(root, { path: "linked/secret.txt" }),
     ).rejects.toThrow(/outside workspace|path traversal/i);
   });
+
+  it("does not search or list through a symlink that leaves the workspace", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ws-search-link-"));
+    const outside = await mkdtemp(join(tmpdir(), "ws-search-out-"));
+    await writeFile(join(root, "inside.md"), "inside token\n", "utf8");
+    await writeFile(join(outside, "secret.md"), "outside token\n", "utf8");
+    try {
+      await symlink(join(outside, "secret.md"), join(root, "alias.md"));
+      await symlink(
+        outside,
+        join(root, "linked"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EPERM") {
+        return;
+      }
+      throw error;
+    }
+
+    const listed = await listWorkspaceDir(root, { path: "." });
+    expect(listed.entries.map((item) => item.path).sort()).toEqual(["inside.md"]);
+
+    const found = await searchWorkspaceText(root, { query: "token" });
+    expect(found.hits.map((hit) => hit.path)).toEqual(["inside.md"]);
+    expect(found.hits.some((hit) => hit.excerpt.includes("outside"))).toBe(false);
+  });
 });

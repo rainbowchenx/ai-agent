@@ -476,7 +476,14 @@ export async function createApp(
   // http://127.0.0.1:9800 — browsers treat that as cross-origin.
   await app.register(cors, {
     origin: (origin, callback) => {
-      callback(null, isAllowedCorsOrigin(origin));
+      callback(
+        null,
+        isAllowedCorsOrigin(origin, {
+          // Packaged Electron file:// pages send Origin: null. Only trust that
+          // opaque origin when the desktop instance token is required.
+          allowOpaqueOrigin: Boolean(instanceToken),
+        }),
+      );
     },
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],

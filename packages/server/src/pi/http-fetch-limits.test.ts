@@ -31,6 +31,18 @@ describe("http_fetch resource limits", () => {
     }
   });
 
+  it("rejects IPv4-mapped IPv6 loopback targets by default", async () => {
+    const local = await listen((_req, res) => {
+      res.end("secret");
+    });
+    closers.push(local.close);
+    const mapped = local.url.replace("127.0.0.1", "[::ffff:127.0.0.1]");
+    const [fetchTool] = createBuiltinAgentTools("/tmp", ["http_fetch"]);
+    await expect(fetchTool.execute("t0", { url: mapped })).rejects.toThrow(
+      /private|loopback|not allowed/i,
+    );
+  });
+
   it("rejects loopback targets by default", async () => {
     const local = await listen((_req, res) => {
       res.end("secret");

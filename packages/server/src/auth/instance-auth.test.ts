@@ -25,5 +25,7 @@ describe("instance auth helpers", () => {
     expect(isAllowedCorsOrigin("http://localhost:5173")).toBe(true);
     expect(isAllowedCorsOrigin("https://evil.example")).toBe(false);
     expect(isAllowedCorsOrigin(undefined)).toBe(true);
+    expect(isAllowedCorsOrigin("null")).toBe(false);
+    expect(isAllowedCorsOrigin("null", { allowOpaqueOrigin: true })).toBe(true);
   });
 });

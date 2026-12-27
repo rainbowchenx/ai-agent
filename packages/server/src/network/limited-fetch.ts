@@ -1,5 +1,11 @@
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import type { IncomingMessage } from "node:http";
 import type { ResourceLimits } from "@agent2026/shared";
-import { assertAllowedHttpTarget } from "./http-target.js";
+import {
+  assertAllowedHttpTarget,
+  createPolicyLookup,
+} from "./http-target.js";
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
@@ -43,11 +49,12 @@ export async function limitedFetch(input: {
     let body = input.body;
     for (let hop = 0; hop <= input.limits.http.maxRedirects; hop += 1) {
       await assertAllowedHttpTarget(current, input.limits.http.allowHosts);
-      const response = await fetch(current.toString(), {
+      const response = await requestPinned({
+        url: current,
         method,
         headers: input.headers,
         body,
-        redirect: "manual",
+        allowHosts: input.limits.http.allowHosts,
         signal: controller.signal,
       });
       if (!REDIRECT_STATUSES.has(response.status)) {
@@ -66,7 +73,7 @@ export async function limitedFetch(input: {
         };
       }
       const location = response.headers.get("location");
-      await response.body?.cancel();
+      response.body?.destroy();
       if (!location) {
         throw new Error("http_fetch: redirect missing Location");
       }
@@ -87,6 +94,15 @@ export async function limitedFetch(input: {
       }
       throw new Error(`http_fetch: request timed out after ${timeoutMs}ms`);
     }
+    if (
+      error instanceof Error &&
+      (error.name === "AbortError" || error.message.includes("aborted"))
+    ) {
+      if (input.signal?.aborted) {
+        throw error;
+      }
+      throw new Error(`http_fetch: request timed out after ${timeoutMs}ms`);
+    }
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -94,62 +110,97 @@ export async function limitedFetch(input: {
   }
 }
 
+type PinnedResponse = {
+  status: number;
+  statusText: string;
+  headers: Headers;
+  body: IncomingMessage;
+};
+
+function requestPinned(input: {
+  url: URL;
+  method: string;
+  headers?: Record<string, string>;
+  body?: string;
+  allowHosts: string[];
+  signal: AbortSignal;
+}): Promise<PinnedResponse> {
+  const requestFn = input.url.protocol === "https:" ? httpsRequest : httpRequest;
+  return new Promise((resolve, reject) => {
+    const req = requestFn(
+      input.url,
+      {
+        method: input.method,
+        headers: input.headers,
+        lookup: createPolicyLookup(input.url, input.allowHosts),
+        signal: input.signal,
+      },
+      (res) => {
+        resolve({
+          status: res.statusCode ?? 0,
+          statusText: res.statusMessage ?? "",
+          headers: headersFromIncoming(res),
+          body: res,
+        });
+      },
+    );
+    req.on("error", reject);
+    if (input.body !== undefined && input.method !== "GET" && input.method !== "HEAD") {
+      req.write(input.body);
+    }
+    req.end();
+  });
+}
+
+function headersFromIncoming(response: IncomingMessage): Headers {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(response.headers)) {
+    if (value === undefined) {
+      continue;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        headers.append(key, item);
+      }
+      continue;
+    }
+    headers.set(key, value);
+  }
+  return headers;
+}
+
 async function readLimitedBody(
-  response: Response,
+  response: PinnedResponse,
   maxBytes: number,
   maxChars: number,
 ): Promise<{ body: string; truncated: boolean }> {
-  if (!response.body) {
-    const text = await response.text();
-    const truncated = text.length > maxChars;
-    return {
-      body: truncated ? text.slice(0, maxChars) : text,
-      truncated,
-    };
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const chunks: Buffer[] = [];
   let received = 0;
   let truncated = false;
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      if (!value) {
-        continue;
-      }
+    for await (const chunk of response.body) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       const remaining = maxBytes - received;
-      if (value.byteLength > remaining) {
-        chunks.push(value.slice(0, Math.max(remaining, 0)));
+      if (buffer.byteLength > remaining) {
+        chunks.push(buffer.subarray(0, Math.max(remaining, 0)));
         received = maxBytes;
         truncated = true;
-        await reader.cancel();
+        response.body.destroy();
         break;
       }
-      chunks.push(value);
-      received += value.byteLength;
+      chunks.push(buffer);
+      received += buffer.byteLength;
     }
-  } finally {
-    reader.releaseLock();
+  } catch (error) {
+    if (!truncated) {
+      throw error;
+    }
   }
-  const text = new TextDecoder("utf-8").decode(concat(chunks));
+  const text = new TextDecoder("utf-8").decode(Buffer.concat(chunks));
   if (text.length > maxChars) {
     return { body: text.slice(0, maxChars), truncated: true };
   }
   return { body: text, truncated };
-}
-
-function concat(chunks: Uint8Array[]): Uint8Array {
-  const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
 }
 
 function clamp(value: number, min: number, max: number): number {

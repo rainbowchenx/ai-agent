@@ -148,7 +148,11 @@ export async function listWorkspaceDir(
       continue;
     }
     const childAbs = path.join(resolved.absolutePath, name);
-    const childStat = await stat(childAbs);
+    const contained = await containedRealPath(workspaceRoot, childAbs);
+    if (!contained) {
+      continue;
+    }
+    const childStat = await stat(contained);
     const childRel =
       resolved.relativePath === "."
         ? name
@@ -187,37 +191,43 @@ export async function searchWorkspaceText(
     "search_text",
   );
   const hits: WorkspaceSearchHit[] = [];
-  await walkTextFiles(workspaceRoot, start.absolutePath, input.signal, async (file) => {
-    const read = await readUtf8(
-      file.absolutePath,
-      input.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES,
-      input.signal,
-    );
-    if (!read.ok) {
-      return;
-    }
-    const lines = splitLines(read.text);
-    for (let index = 0; index < lines.length; index += 1) {
-      const line = lines[index] ?? "";
-      if (!line.toLowerCase().includes(query.toLowerCase())) {
-        continue;
+  await walkTextFiles(
+    workspaceRoot,
+    start.absolutePath,
+    start.relativePath,
+    input.signal,
+    async (file) => {
+      const read = await readUtf8(
+        file.absolutePath,
+        input.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES,
+        input.signal,
+      );
+      if (!read.ok) {
+        return;
       }
-      const version = hashContent(read.text);
-      hits.push({
-        path: file.relativePath,
-        line: index + 1,
-        excerpt: line,
-        evidence: createEvidence({
+      const lines = splitLines(read.text);
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index] ?? "";
+        if (!line.toLowerCase().includes(query.toLowerCase())) {
+          continue;
+        }
+        const version = hashContent(read.text);
+        hits.push({
           path: file.relativePath,
-          version,
-          startLine: index + 1,
-          endLine: index + 1,
-          complete: read.complete,
+          line: index + 1,
           excerpt: line,
-        }),
-      });
-    }
-  });
+          evidence: createEvidence({
+            path: file.relativePath,
+            version,
+            startLine: index + 1,
+            endLine: index + 1,
+            complete: read.complete,
+            excerpt: line,
+          }),
+        });
+      }
+    },
+  );
   return paginate(hits, input.offset, input.limit ?? DEFAULT_SEARCH_LIMIT, (page, complete, nextOffset) => ({
     query,
     hits: page,
@@ -304,26 +314,56 @@ export async function readWorkspaceText(
 async function walkTextFiles(
   workspaceRoot: string,
   absolutePath: string,
+  relativePath: string,
   signal: AbortSignal | undefined,
   visit: (file: { absolutePath: string; relativePath: string }) => Promise<void>,
 ): Promise<void> {
   throwIfAborted(signal);
-  const info = await stat(absolutePath);
-  const realRoot = await realpath(workspaceRoot);
-  if (info.isFile()) {
-    if (!isTextFile(absolutePath) || isSensitiveFileName(path.basename(absolutePath))) {
-      return;
-    }
-    const relativePath = path.relative(realRoot, absolutePath).split(path.sep).join("/");
-    await visit({ absolutePath, relativePath });
+  const contained = await containedRealPath(workspaceRoot, absolutePath);
+  if (!contained) {
     return;
   }
-  const names = await readdir(absolutePath);
+  const info = await stat(contained);
+  if (info.isFile()) {
+    if (!isTextFile(contained) || isSensitiveFileName(path.basename(contained))) {
+      return;
+    }
+    await visit({ absolutePath: contained, relativePath });
+    return;
+  }
+  const names = await readdir(contained);
   for (const name of names) {
     if (isIgnoredName(name)) {
       continue;
     }
-    await walkTextFiles(workspaceRoot, path.join(absolutePath, name), signal, visit);
+    const childRel =
+      relativePath === "." ? name : `${relativePath}/${name}`;
+    await walkTextFiles(
+      workspaceRoot,
+      path.join(contained, name),
+      childRel,
+      signal,
+      visit,
+    );
+  }
+}
+
+async function containedRealPath(
+  workspaceRoot: string,
+  absolutePath: string,
+): Promise<string | null> {
+  try {
+    const realRoot = await realpath(workspaceRoot);
+    const realTarget = await realpath(absolutePath);
+    const realRootWithSep = realRoot.endsWith(path.sep)
+      ? realRoot
+      : realRoot + path.sep;
+    if (realTarget !== realRoot && !realTarget.startsWith(realRootWithSep)) {
+      return null;
+    }
+    return realTarget;
+  } catch {
+    return null;
   }
 }
 

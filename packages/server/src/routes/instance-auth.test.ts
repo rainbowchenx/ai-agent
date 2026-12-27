@@ -76,4 +76,17 @@ describe("instance auth", () => {
       "https://evil.example",
     );
   });
+
+  it("allows opaque origin null when an instance token is required", async () => {
+    const app = await freshApp();
+    const res = await app.inject({
+      method: "OPTIONS",
+      url: "/sessions",
+      headers: {
+        origin: "null",
+        "access-control-request-method": "GET",
+      },
+    });
+    expect(res.headers["access-control-allow-origin"]).toBe("null");
+  });
 });

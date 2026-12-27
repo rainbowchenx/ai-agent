@@ -1,5 +1,6 @@
+import { lookup as dnsLookup } from "node:dns";
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { isIP, type LookupFunction } from "node:net";
 
 export async function assertAllowedHttpTarget(
   url: URL,
@@ -44,16 +45,85 @@ function stripBrackets(hostname: string): string {
 }
 
 export function isPrivateAddress(address: string): boolean {
-  const mapped = address.toLowerCase().startsWith("::ffff:")
-    ? address.slice(7)
-    : address;
-  if (isIP(mapped) === 4) {
+  const mapped = unwrapMappedIpv4(address);
+  if (mapped) {
     return isPrivateIpv4(mapped);
+  }
+  if (isIP(address) === 4) {
+    return isPrivateIpv4(address);
   }
   if (isIP(address) === 6) {
     return isPrivateIpv6(address);
   }
   return true;
+}
+
+export function createPolicyLookup(
+  url: URL,
+  allowHosts: string[],
+): LookupFunction {
+  const hostAllowed = isHostAllowed(url, allowHosts);
+  return (hostname, options, callback) => {
+    const lookupOptions =
+      typeof options === "number"
+        ? { family: options, all: true as const, verbatim: true }
+        : { ...options, all: true as const, verbatim: true };
+    dnsLookup(hostname, lookupOptions, (error, addresses) => {
+      if (error) {
+        callback(error, "", 4);
+        return;
+      }
+      const records = Array.isArray(addresses) ? addresses : [];
+      if (
+        !hostAllowed &&
+        records.some((record) => isPrivateAddress(record.address))
+      ) {
+        const denied = new Error(
+          `http_fetch: private or loopback target is not allowed: ${url.host}`,
+        ) as NodeJS.ErrnoException;
+        denied.code = "EACCES";
+        callback(denied, "", 4);
+        return;
+      }
+      const wantsAll =
+        typeof options === "object" &&
+        options !== null &&
+        "all" in options &&
+        Boolean(options.all);
+      if (wantsAll) {
+        callback(null, records);
+        return;
+      }
+      const first = records[0];
+      if (!first) {
+        callback(
+          new Error("http_fetch: DNS lookup returned no addresses") as NodeJS.ErrnoException,
+          "",
+          4,
+        );
+        return;
+      }
+      callback(null, first.address, first.family);
+    });
+  };
+}
+
+function unwrapMappedIpv4(address: string): string | undefined {
+  const normalized = address.toLowerCase();
+  const dotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(normalized);
+  if (dotted?.[1]) {
+    return dotted[1];
+  }
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(normalized);
+  if (!hex?.[1] || !hex[2]) {
+    return undefined;
+  }
+  const hi = Number.parseInt(hex[1], 16);
+  const lo = Number.parseInt(hex[2], 16);
+  if (!Number.isFinite(hi) || !Number.isFinite(lo)) {
+    return undefined;
+  }
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
 }
 
 function isPrivateIpv4(address: string): boolean {

@@ -28,4 +28,16 @@ describe("assertAllowedHttpTarget", () => {
       assertAllowedHttpTarget(new URL("http://192.168.1.8/status"), []),
     ).rejects.toThrow(/private|not allowed/i);
   });
+
+  it("rejects IPv4-mapped IPv6 loopback and private addresses", async () => {
+    await expect(
+      assertAllowedHttpTarget(new URL("http://[::ffff:127.0.0.1]/"), []),
+    ).rejects.toThrow(/private|loopback|not allowed/i);
+    await expect(
+      assertAllowedHttpTarget(new URL("http://[::ffff:192.168.0.1]/"), []),
+    ).rejects.toThrow(/private|not allowed/i);
+    await expect(
+      assertAllowedHttpTarget(new URL("http://[::ffff:169.254.169.254]/"), []),
+    ).rejects.toThrow(/private|not allowed/i);
+  });
 });

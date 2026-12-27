@@ -71,6 +71,21 @@ describe("Fastify app", () => {
     );
   });
 
+  it("CORS rejects opaque origin null on unauthenticated servers", async () => {
+    const app = await freshApp();
+    const res = await app.inject({
+      method: "OPTIONS",
+      url: "/sessions",
+      headers: {
+        origin: "null",
+        "access-control-request-method": "GET",
+      },
+    });
+    await app.close();
+
+    expect(res.headers["access-control-allow-origin"]).not.toBe("null");
+  });
+
   it("writes defaultAppConfig when config.yaml is missing", async () => {
     const app = await freshApp();
     const res = await app.inject({ method: "GET", url: "/config" });

@@ -67,9 +67,15 @@ export const ALLOWED_CORS_ORIGINS = new Set([
   "http://127.0.0.1:5173",
 ]);
 
-export function isAllowedCorsOrigin(origin: string | undefined): boolean {
-  if (!origin || origin === "null") {
+export function isAllowedCorsOrigin(
+  origin: string | undefined,
+  options?: { allowOpaqueOrigin?: boolean },
+): boolean {
+  if (!origin) {
     return true;
+  }
+  if (origin === "null") {
+    return Boolean(options?.allowOpaqueOrigin);
   }
   if (ALLOWED_CORS_ORIGINS.has(origin)) {
     return true;
