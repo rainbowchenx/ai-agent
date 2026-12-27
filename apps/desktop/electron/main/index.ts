@@ -1,10 +1,17 @@
 import { existsSync } from "node:fs";
+import { release } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, ipcMain, nativeTheme } from "electron";
 import { ServerManager, findRepoRoot } from "./server-manager.js";
+import {
+  resolveWindowMaterial,
+  windowChromeOptions,
+  type WindowMaterial,
+} from "./window-material.js";
 
 let manager: ServerManager | null = null;
 let stopping = false;
+let windowMaterial: WindowMaterial = "none";
 
 function resolvePreloadPath(): string {
   const mjs = join(__dirname, "../preload/index.mjs");
@@ -12,13 +19,14 @@ function resolvePreloadPath(): string {
   return existsSync(mjs) ? mjs : js;
 }
 
-function createWindow(): BrowserWindow {
-  const win = new BrowserWindow({
+function createBrowserWindow(material: WindowMaterial): BrowserWindow {
+  return new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 720,
     minHeight: 480,
     title: "agent2026",
+    ...windowChromeOptions(material),
     webPreferences: {
       preload: resolvePreloadPath(),
       contextIsolation: true,
@@ -26,6 +34,29 @@ function createWindow(): BrowserWindow {
       sandbox: false,
     },
   });
+}
+
+function createWindow(): BrowserWindow {
+  const requested = resolveWindowMaterial({
+    platform: process.platform,
+    release: release(),
+  });
+  let win: BrowserWindow;
+  try {
+    win = createBrowserWindow(requested);
+    windowMaterial = requested;
+  } catch (err) {
+    console.error("[desktop] window material failed, falling back", err);
+    windowMaterial = "none";
+    win = createBrowserWindow("none");
+  }
+
+  if (windowMaterial === "mica") {
+    win.setBackgroundMaterial("mica");
+    win.setBackgroundColor("#00000000");
+  } else if (windowMaterial === "vibrancy") {
+    win.setBackgroundColor("#00000000");
+  }
 
   if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
     void win.loadURL(process.env.ELECTRON_RENDERER_URL);
@@ -60,6 +91,8 @@ function resolveRepoRoot(): string {
 }
 
 app.whenReady().then(async () => {
+  nativeTheme.themeSource = "dark";
+
   const repoRoot = resolveRepoRoot();
   manager = new ServerManager({
     userDataDir: app.getPath("userData"),
@@ -73,6 +106,13 @@ app.whenReady().then(async () => {
       throw new Error("Server manager is not running");
     }
     return manager.getBaseUrl();
+  });
+
+  ipcMain.handle("window:getMaterial", () => windowMaterial);
+  ipcMain.handle("window:setTheme", (_event, mode: unknown) => {
+    if (mode === "light" || mode === "dark" || mode === "system") {
+      nativeTheme.themeSource = mode;
+    }
   });
 
   createWindow();

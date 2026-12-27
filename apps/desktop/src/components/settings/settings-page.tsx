@@ -23,6 +23,7 @@ import {
 import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useUiStore } from "@/stores/ui-store";
+import { GlassSelect } from "@/components/ui/select";
 import { McpSettingsPanel } from "./mcp-settings-panel";
 import { MemorySettingsPanel } from "./memory-settings-panel";
 
@@ -305,6 +306,11 @@ export function SettingsPage() {
                 <div className="section-body">
                   <div className="field-group">
                     <span className="field-label">默认 Provider</span>
+                    {config ? (
+                      <span className="field-value">
+                        当前默认模型 {config.agents.default.model}
+                      </span>
+                    ) : null}
                     <div className="provider-segment" role="radiogroup">
                       {providerChips.map(([id, label]) => (
                         <button
@@ -401,7 +407,7 @@ export function SettingsPage() {
 
                   <div className="field-group input-medium">
                     <label className="field-label" htmlFor="api-key">
-                      API Key (write-only)
+                      API Key
                     </label>
                     <input
                       className="text-input"
@@ -425,13 +431,14 @@ export function SettingsPage() {
                     {keyConfigured ? (
                       <span className="badge badge-success" style={{ marginTop: 8 }}>
                         <Check width={12} height={12} aria-hidden />
-                        {keyFromEnv ? "已配置（环境变量）" : "已配置"}
+                        {keyFromEnv ? "当前已配置（环境变量）" : "当前已配置"}
                       </span>
                     ) : (
                       <span className="badge badge-muted" style={{ marginTop: 8 }}>
-                        未配置
+                        当前未配置
                       </span>
                     )}
+                    <span className="field-hint">密钥只写入，不会在界面回显。</span>
                   </div>
 
                   <div className="field-group input-short">
@@ -580,7 +587,7 @@ export function SettingsPage() {
                   <div className="field-row">
                     <div className="field-group input-short">
                       <label className="field-label" htmlFor="max-turns">
-                        maxTurns
+                        最大轮次
                       </label>
                       <input
                         className="text-input"
@@ -597,7 +604,7 @@ export function SettingsPage() {
                     </div>
                     <div className="field-group input-short">
                       <label className="field-label" htmlFor="max-tool-calls">
-                        maxToolCalls
+                        最大工具调用次数
                       </label>
                       <input
                         className="text-input"
@@ -665,21 +672,28 @@ export function SettingsPage() {
                     <label className="field-label" htmlFor="perm-mode">
                       权限模式
                     </label>
-                    <select
+                    <span className="field-value">
+                      当前
+                      {permMode === "ask_all"
+                        ? "每次询问"
+                        : permMode === "allowlist"
+                          ? "仅允许列表"
+                          : "默认确认"}
+                    </span>
+                    <GlassSelect
                       className="select"
                       id="perm-mode"
                       value={permMode}
-                      onChange={(e) => {
-                        setPermMode(
-                          e.target.value as "default" | "ask_all" | "allowlist",
-                        );
+                      options={[
+                        { value: "default", label: "默认确认" },
+                        { value: "ask_all", label: "每次询问" },
+                        { value: "allowlist", label: "仅允许列表" },
+                      ]}
+                      onValueChange={(next) => {
+                        setPermMode(next as "default" | "ask_all" | "allowlist");
                         clearHints();
                       }}
-                    >
-                      <option value="default">default</option>
-                      <option value="ask_all">ask_all</option>
-                      <option value="allowlist">allowlist</option>
-                    </select>
+                    />
                   </div>
                   <div className="field-group">
                     <label className="field-label" htmlFor="allowlist">
@@ -696,7 +710,7 @@ export function SettingsPage() {
                       }}
                     />
                     <span className="field-hint">
-                      每行一个工具名；仅在 allowlist 模式下生效。
+                      每行一个工具名；仅在「仅允许列表」模式下生效。
                     </span>
                   </div>
                   <div className="action-row">
@@ -735,12 +749,20 @@ export function SettingsPage() {
                 <div className="section-body">
                   <div className="field-group">
                     <span className="field-label">主题</span>
+                    <span className="field-value">
+                      当前
+                      {theme === "light"
+                        ? "浅色"
+                        : theme === "dark"
+                          ? "深色"
+                          : "跟随系统"}
+                    </span>
                     <div className="theme-grid">
                       {(
                         [
-                          ["light", "Light", Sun],
-                          ["dark", "Dark", Moon],
-                          ["system", "System", Monitor],
+                          ["light", "浅色", Sun],
+                          ["dark", "深色", Moon],
+                          ["system", "跟随系统", Monitor],
                         ] as const
                       ).map(([id, label, Icon]) => (
                         <button
@@ -764,9 +786,13 @@ export function SettingsPage() {
                     <label className="field-label" htmlFor="font">
                       字体
                     </label>
-                    <select className="select" id="font" defaultValue="system" disabled>
-                      <option value="system">系统默认</option>
-                    </select>
+                    <GlassSelect
+                      className="select"
+                      id="font"
+                      defaultValue="system"
+                      disabled
+                      options={[{ value: "system", label: "系统默认" }]}
+                    />
                   </div>
                   <div className="action-row">
                     <button
@@ -860,19 +886,19 @@ export function SettingsPage() {
                       <dd>{system?.version ?? "0.0.0"}</dd>
                     </div>
                     <div className="about-row">
-                      <dt>Server base URL</dt>
+                      <dt>服务地址</dt>
                       <dd>{baseUrl || "—"}</dd>
                     </div>
                     <div className="about-row">
-                      <dt>health</dt>
+                      <dt>健康检查</dt>
                       <dd>{health}</dd>
                     </div>
                     <div className="about-row">
-                      <dt>config 路径</dt>
+                      <dt>配置路径</dt>
                       <dd>{system?.configPath ?? "~/.agent2026/config.yaml"}</dd>
                     </div>
                     <div className="about-row">
-                      <dt>credentials 路径</dt>
+                      <dt>凭据路径</dt>
                       <dd>
                         {system?.credentialsPath ?? "~/.agent2026/pi/auth.json"}
                       </dd>
@@ -915,13 +941,13 @@ function ProviderCard({
         {configured ? (
           <span className="badge badge-success">
             <Check width={12} height={12} aria-hidden />
-            已配置
+            当前已配置
           </span>
         ) : (
-          <span className="badge badge-muted">未配置</span>
+          <span className="badge badge-muted">当前未配置</span>
         )}
         <button className="btn btn-secondary btn-sm" type="button" onClick={onEdit}>
-          Edit
+          编辑
         </button>
       </div>
     </div>

@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { GlassSelect } from "@/components/ui/select";
 import { resolveTraceView } from "@/lib/trace-view";
 import { useSessionStore } from "@/stores/session-store";
 import { Activity, GitBranch, X } from "lucide-react";
@@ -129,28 +130,26 @@ export function RunDetails() {
         <label className="sr-only" htmlFor="trace-run-select">
           选择 run
         </label>
-        <select
+        <GlassSelect
           id="trace-run-select"
           className="trace-run-select"
-          data-trace-run-select
+          data-trace-run-select=""
           value={selectValue}
           disabled={runOptions.length === 0}
-          onChange={(e) => {
-            const next = e.target.value;
+          options={
+            runOptions.length === 0
+              ? [{ value: "", label: "暂无 run" }]
+              : runOptions.map((item) => ({
+                  value: item.runId,
+                  label: `${formatRunLabel(item.createdAt, item.status)}${
+                    run.runId === item.runId ? " · live" : ""
+                  }`,
+                }))
+          }
+          onValueChange={(next) => {
             void selectTraceRun(next || null);
           }}
-        >
-          {runOptions.length === 0 ? (
-            <option value="">暂无 run</option>
-          ) : (
-            runOptions.map((item) => (
-              <option key={item.runId} value={item.runId}>
-                {formatRunLabel(item.createdAt, item.status)}
-                {run.runId === item.runId ? " · live" : ""}
-              </option>
-            ))
-          )}
-        </select>
+        />
       </div>
 
       {import.meta.env.DEV ? (

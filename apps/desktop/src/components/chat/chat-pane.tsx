@@ -24,7 +24,7 @@ export function ChatPane() {
       <div className="panel-header session-header">
         <div className="flex min-w-0 flex-col gap-0.5">
           <h2 className="panel-title session-title">对话</h2>
-          <span className="font-mono text-[10px] text-muted-foreground">
+          <span className="session-header-meta font-mono">
             {selectedSessionId ?? "未选择会话"} · {status}
           </span>
         </div>
@@ -44,7 +44,7 @@ export function ChatPane() {
           {items.length === 0 ? (
             <p className="py-10 text-center text-sm text-muted-foreground">
               {selectedSessionId
-                ? "发送一条消息，气泡会投影 RunEvent。"
+                ? "发送一条消息开始对话。"
                 : "从左侧新建或选择会话。"}
             </p>
           ) : (

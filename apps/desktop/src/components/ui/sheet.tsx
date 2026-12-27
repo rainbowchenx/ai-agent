@@ -16,14 +16,14 @@ function SheetOverlay({
   return (
     <DialogPrimitive.Overlay
       data-slot="sheet-overlay"
-      className={cn("fixed inset-0 z-50 bg-black/60", className)}
+      className={cn("glass-overlay fixed inset-0 z-50", className)}
       {...props}
     />
   );
 }
 
 const sheetVariants = cva(
-  "fixed z-50 gap-4 bg-background p-6 shadow-lg border",
+  "glass-l2 glass-sheet fixed z-50 gap-4 p-6 shadow-lg border",
   {
     variants: {
       side: {
@@ -51,6 +51,7 @@ function SheetContent({
       <SheetOverlay />
       <DialogPrimitive.Content
         data-slot="sheet-content"
+        data-side={side}
         className={cn(sheetVariants({ side }), className)}
         {...props}
       >

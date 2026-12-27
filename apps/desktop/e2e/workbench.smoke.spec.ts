@@ -6,6 +6,7 @@ import {
   launchWorkbench,
   openWorkbench,
   restoreDefaultPermissions,
+  chooseGlassOption,
   sendMessage,
   setPermissionMode,
   waitForRunStatus,
@@ -38,6 +39,12 @@ test.afterAll(async () => {
 });
 
 test("launches desktop, starts the local server, and opens settings", async () => {
+  await expect
+    .poll(async () =>
+      window.evaluate(() => document.documentElement.dataset.windowMaterial),
+    )
+    .toMatch(/^(mica|vibrancy|none)$/);
+
   const health = await fetch(`${baseUrl}/health`);
   expect(health.ok).toBeTruthy();
   expect(await health.json()).toMatchObject({ ok: true });
@@ -203,11 +210,11 @@ test("MCP settings list ready servers and a namespaced tool can run", async () =
   await window.locator('[data-settings-nav="section-mcp"]').click();
   const filesystemRow = window.locator(".mcp-server-row").filter({ hasText: "filesystem" });
   await expect(filesystemRow).toBeVisible();
-  await expect(filesystemRow.locator(".mcp-status-pill")).toContainText("ready");
+  await expect(filesystemRow.locator(".mcp-status-pill")).toContainText("已就绪");
   await filesystemRow.getByRole("button", { name: "展开 filesystem 工具" }).click();
   await expect(filesystemRow).toContainText("filesystem__list_allowed_directories");
   await window.getByRole("button", { name: "添加 MCP" }).click();
-  await window.locator("#mcp-transport").selectOption("http");
+  await chooseGlassOption(window, "#mcp-transport", "http");
   await expect(
     window.getByText("HTTP MCP 使用 Streamable HTTP。当前内核的 Pi MCP 不提供 SSE 传输。"),
   ).toBeVisible();

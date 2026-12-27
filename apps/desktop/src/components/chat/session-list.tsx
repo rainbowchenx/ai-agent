@@ -34,7 +34,7 @@ export function SessionList() {
           <DialogContent>
             <DialogHeader>
               <DialogTitle>新建会话</DialogTitle>
-              <DialogDescription>标题可选，会话存在 SQLite。</DialogDescription>
+              <DialogDescription>可以不填标题，创建后就能开始对话。</DialogDescription>
             </DialogHeader>
             <Input
               value={title}
@@ -76,17 +76,18 @@ export function SessionList() {
                   data-session-item
                   data-session-id={session.id}
                   onClick={() => void selectSession(session.id)}
-                  className={`mb-1 w-full rounded-md px-2 py-2 text-left text-sm ${
-                    selectedSessionId === session.id
-                      ? "bg-accent text-accent-foreground"
-                      : "hover:bg-accent/50"
+                  className={`session-item mb-1 w-full rounded-md px-2 py-2 text-left text-sm ${
+                    selectedSessionId === session.id ? "active" : ""
                   }`}
                 >
                   <div className="truncate">
-                    {session.title || session.id.slice(0, 8)}
+                    {session.title || "未命名会话"}
                   </div>
-                  <div className="truncate font-mono text-[10px] text-muted-foreground">
-                    {session.id}
+                  <div
+                    className="session-item-id truncate font-mono"
+                    title={session.id}
+                  >
+                    {session.id.slice(0, 8)}
                   </div>
                 </button>
               </li>
