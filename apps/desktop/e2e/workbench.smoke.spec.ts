@@ -309,6 +309,38 @@ test("workbench exposes thinking level and accepts a steer while running", async
   await setPermissionMode(window, "default");
 });
 
+test("renames a session from the session list", async () => {
+  const original = `e2e-rename-${Date.now()}`;
+  const sessionId = await createSession(window, original);
+  const renamed = `${original}-done`;
+  const item = window.locator(
+    `[data-session-item][data-session-id="${sessionId}"]`,
+  );
+  await item.hover();
+  await item.locator("xpath=ancestor::div[contains(@class,'session-row')]").locator("[data-session-rename]").click();
+  await window.locator("[data-session-rename-input]").fill(renamed);
+  await window.locator("[data-session-rename-input]").press("Enter");
+  await expect(window.locator("[data-session-list]")).toContainText(renamed);
+  await expect(
+    window.locator(`[data-session-item][data-session-id="${sessionId}"]`),
+  ).toContainText(renamed);
+});
+
+test("deletes a session after confirm", async () => {
+  const title = `e2e-delete-${Date.now()}`;
+  const sessionId = await createSession(window, title);
+  const item = window.locator(
+    `[data-session-item][data-session-id="${sessionId}"]`,
+  );
+  await item.hover();
+  await item.locator("xpath=ancestor::div[contains(@class,'session-row')]").locator("[data-session-delete]").click();
+  await expect(window.locator("[data-session-delete-confirm]")).toBeVisible();
+  await window.locator("[data-session-delete-confirm]").click();
+  await expect(
+    window.locator(`[data-session-item][data-session-id="${sessionId}"]`),
+  ).toHaveCount(0);
+});
+
 test("memory page is reachable", async () => {
   await setPermissionMode(window, "default");
   await window.locator('[data-nav="记忆系统"]').click();

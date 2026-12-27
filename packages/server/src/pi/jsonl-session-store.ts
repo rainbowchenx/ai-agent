@@ -238,6 +238,46 @@ export class JsonlPiSessionStore {
     });
   }
 
+  async updateTitle(
+    id: string,
+    title: string | undefined,
+  ): Promise<PiSessionRecord> {
+    assertSafeSessionId(id);
+    return this.withLock(id, async () => {
+      const path = sessionFilePath(this.rootDir, id);
+      const { header, messages } = await readSessionFile(path);
+      header.updatedAt = new Date().toISOString();
+      if (title === undefined || title === "") {
+        delete header.title;
+      } else {
+        header.title = title;
+      }
+      await atomicWriteFile(path, serializeSessionFile(header, messages));
+      return toSessionRecord(header);
+    });
+  }
+
+  async delete(id: string): Promise<boolean> {
+    assertSafeSessionId(id);
+    return this.withLock(id, async () => {
+      const path = sessionFilePath(this.rootDir, id);
+      try {
+        await unlink(path);
+        return true;
+      } catch (error) {
+        if (
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          error.code === "ENOENT"
+        ) {
+          return false;
+        }
+        throw error;
+      }
+    });
+  }
+
   async appendMessages(id: string, messages: AgentMessage[]): Promise<string[]> {
     if (messages.length === 0) {
       return [];

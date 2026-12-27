@@ -4,8 +4,10 @@ import type {
   CredentialInfo,
   DistillStatusView,
   GetRunTraceResponse,
+  DeleteSessionResponse,
   GetSessionResponse,
   HealthResponse,
+  PatchSessionResponse,
   ListCredentialsResponse,
   ListMcpStatusResponse,
   ListSessionRunsResponse,
@@ -130,6 +132,38 @@ export async function getSession(
     throw new Error(`get session ${res.status}`);
   }
   return (await res.json()) as GetSessionResponse;
+}
+
+export async function patchSession(
+  baseUrl: string,
+  id: string,
+  title: string,
+): Promise<PatchSessionResponse> {
+  const res = await fetch(`${baseUrl}/sessions/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+  if (!res.ok) {
+    throw new Error(`patch session ${res.status}`);
+  }
+  return (await res.json()) as PatchSessionResponse;
+}
+
+export async function deleteSession(
+  baseUrl: string,
+  id: string,
+): Promise<DeleteSessionResponse> {
+  const res = await fetch(`${baseUrl}/sessions/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  if (res.status === 409) {
+    throw new Error("请先停止当前运行");
+  }
+  if (!res.ok) {
+    throw new Error(`delete session ${res.status}`);
+  }
+  return (await res.json()) as DeleteSessionResponse;
 }
 
 export async function stopRun(

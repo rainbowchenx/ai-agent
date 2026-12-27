@@ -94,6 +94,43 @@ describe("JsonlPiSessionStore", () => {
     ]);
   });
 
+  it("updateTitle writes the new title and refreshes updatedAt", async () => {
+    dir = await mkdtemp(join(tmpdir(), "pi-sess-rename-"));
+    const store = new JsonlPiSessionStore(dir);
+    const { id } = await store.create({ title: "old" });
+    const before = await store.get(id);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const updated = await store.updateTitle(id, "new");
+    expect(updated.title).toBe("new");
+    expect(updated.updatedAt.getTime()).toBeGreaterThan(
+      before!.updatedAt.getTime(),
+    );
+    const listed = await store.list();
+    expect(listed[0]?.title).toBe("new");
+    const messages = await store.getMessages(id);
+    expect(messages).toEqual([]);
+  });
+
+  it("updateTitle drops an empty title", async () => {
+    dir = await mkdtemp(join(tmpdir(), "pi-sess-rename-empty-"));
+    const store = new JsonlPiSessionStore(dir);
+    const { id } = await store.create({ title: "named" });
+    const updated = await store.updateTitle(id, undefined);
+    expect(updated.title).toBeUndefined();
+    expect((await store.get(id))?.title).toBeUndefined();
+  });
+
+  it("delete removes the JSONL file so get and list miss it", async () => {
+    dir = await mkdtemp(join(tmpdir(), "pi-sess-delete-"));
+    const store = new JsonlPiSessionStore(dir);
+    const keep = await store.create({ title: "keep" });
+    const drop = await store.create({ title: "drop" });
+    expect(await store.delete(drop.id)).toBe(true);
+    expect(await store.get(drop.id)).toBeUndefined();
+    expect((await store.list()).map((session) => session.id)).toEqual([keep.id]);
+    expect(await store.delete(drop.id)).toBe(false);
+  });
+
   it("rejects session ids that are not safe filesystem tokens", async () => {
     dir = await mkdtemp(join(tmpdir(), "pi-sess-id-"));
     const store = new JsonlPiSessionStore(dir);

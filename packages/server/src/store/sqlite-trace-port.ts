@@ -158,6 +158,23 @@ export class SqliteTracePort implements TracePort {
     }
   }
 
+  async deleteBySessionId(sessionId: string): Promise<void> {
+    const traces = this.db
+      .prepare(`SELECT id FROM traces WHERE session_id = ?`)
+      .all(sessionId) as Array<{ id: string }>;
+    const deleteSpans = this.db.prepare(`DELETE FROM spans WHERE trace_id = ?`);
+    const deleteTraces = this.db.prepare(
+      `DELETE FROM traces WHERE session_id = ?`,
+    );
+    const run = this.db.transaction(() => {
+      for (const trace of traces) {
+        deleteSpans.run(trace.id);
+      }
+      deleteTraces.run(sessionId);
+    });
+    run();
+  }
+
   async listRunsBySession(
     sessionId: string,
     limit: number,

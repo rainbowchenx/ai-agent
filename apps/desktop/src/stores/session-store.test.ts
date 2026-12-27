@@ -8,9 +8,12 @@ const getServerBaseUrl = vi.fn();
 const listSessions = vi.fn();
 const listSessionRuns = vi.fn();
 const getSession = vi.fn();
+const patchSession = vi.fn();
+const deleteSessionApi = vi.fn();
 
 vi.mock("@/lib/api", () => ({
   createSession: vi.fn(),
+  deleteSession: (...args: unknown[]) => deleteSessionApi(...args),
   fetchConfig: (...args: unknown[]) => fetchConfig(...args),
   fetchHealth: (...args: unknown[]) => fetchHealth(...args),
   getRunTrace: vi.fn(),
@@ -18,6 +21,7 @@ vi.mock("@/lib/api", () => ({
   getSession: (...args: unknown[]) => getSession(...args),
   listSessionRuns: (...args: unknown[]) => listSessionRuns(...args),
   listSessions: (...args: unknown[]) => listSessions(...args),
+  patchSession: (...args: unknown[]) => patchSession(...args),
   putConfig: vi.fn(),
   stopRun: vi.fn(),
 }));
@@ -85,6 +89,8 @@ describe("session store", () => {
     listSessionRuns.mockReset();
     getSession.mockReset();
     getSession.mockResolvedValue({ id: "s1", messages: [] });
+    patchSession.mockReset();
+    deleteSessionApi.mockReset();
     sendSteer.mockReset();
     sendFollowUp.mockReset();
     sendRun.mockReset();
@@ -103,6 +109,7 @@ describe("session store", () => {
       config: null,
       thinkingLevel: "off",
       selectedSessionId: null,
+      sessions: [],
       run: emptyProjection(),
       ready: false,
       error: null,
@@ -486,5 +493,140 @@ describe("session store", () => {
           (item) => item.kind === "error" && item.message === "model failed",
         ),
     ).toBe(true);
+  });
+
+  it("renames a session and refreshes the list", async () => {
+    const { useSessionStore } = await import("./session-store.js");
+    useSessionStore.setState({
+      baseUrl: "http://127.0.0.1:9800",
+      sessions: [
+        {
+          id: "s1",
+          title: "old",
+          createdAt: "t",
+          updatedAt: "t",
+        },
+      ],
+    });
+    patchSession.mockResolvedValue({
+      id: "s1",
+      title: "new",
+      createdAt: "t",
+      updatedAt: "t2",
+    });
+    listSessions.mockResolvedValue([
+      {
+        id: "s1",
+        title: "new",
+        createdAt: "t",
+        updatedAt: "t2",
+      },
+    ]);
+
+    const ok = await useSessionStore.getState().renameSession("s1", "  new  ");
+    expect(ok).toBe(true);
+    expect(patchSession).toHaveBeenCalledWith(
+      "http://127.0.0.1:9800",
+      "s1",
+      "new",
+    );
+    expect(useSessionStore.getState().sessions[0]?.title).toBe("new");
+  });
+
+  it("keeps the rename error when patch fails", async () => {
+    const { useSessionStore } = await import("./session-store.js");
+    useSessionStore.setState({ baseUrl: "http://127.0.0.1:9800" });
+    patchSession.mockRejectedValue(new Error("patch session 500"));
+
+    const ok = await useSessionStore.getState().renameSession("s1", "new");
+    expect(ok).toBe(false);
+    expect(useSessionStore.getState().error).toBe("patch session 500");
+  });
+
+  it("deletes a non-selected session and only refreshes the list", async () => {
+    const { useSessionStore } = await import("./session-store.js");
+    useSessionStore.setState({
+      baseUrl: "http://127.0.0.1:9800",
+      selectedSessionId: "s1",
+      sessions: [
+        { id: "s2", title: "drop", createdAt: "t", updatedAt: "t2" },
+        { id: "s1", title: "keep", createdAt: "t", updatedAt: "t" },
+      ],
+    });
+    deleteSessionApi.mockResolvedValue({ ok: true });
+    listSessions.mockResolvedValue([
+      { id: "s1", title: "keep", createdAt: "t", updatedAt: "t" },
+    ]);
+
+    const ok = await useSessionStore.getState().deleteSession("s2");
+    expect(ok).toBe(true);
+    expect(useSessionStore.getState().selectedSessionId).toBe("s1");
+    expect(getSession).not.toHaveBeenCalled();
+    expect(useSessionStore.getState().sessions.map((session) => session.id)).toEqual([
+      "s1",
+    ]);
+  });
+
+  it("selects the next remaining session after deleting the current one", async () => {
+    const { useSessionStore } = await import("./session-store.js");
+    useSessionStore.setState({
+      baseUrl: "http://127.0.0.1:9800",
+      selectedSessionId: "s1",
+      sessions: [
+        { id: "s1", title: "current", createdAt: "t", updatedAt: "t2" },
+        { id: "s2", title: "next", createdAt: "t", updatedAt: "t" },
+      ],
+    });
+    deleteSessionApi.mockResolvedValue({ ok: true });
+    listSessions.mockResolvedValue([
+      { id: "s2", title: "next", createdAt: "t", updatedAt: "t" },
+    ]);
+    getSession.mockResolvedValue({ id: "s2", messages: [] });
+
+    const ok = await useSessionStore.getState().deleteSession("s1");
+    expect(ok).toBe(true);
+    expect(useSessionStore.getState().selectedSessionId).toBe("s2");
+    expect(getSession).toHaveBeenCalledWith("http://127.0.0.1:9800", "s2");
+  });
+
+  it("clears selection after deleting the last remaining session", async () => {
+    const { useSessionStore } = await import("./session-store.js");
+    useSessionStore.setState({
+      baseUrl: "http://127.0.0.1:9800",
+      selectedSessionId: "s1",
+      sessions: [{ id: "s1", title: "only", createdAt: "t", updatedAt: "t" }],
+      sessionRuns: [
+        {
+          runId: "r1",
+          traceId: "tr1",
+          status: "completed",
+          createdAt: "t",
+        },
+      ],
+    });
+    deleteSessionApi.mockResolvedValue({ ok: true });
+    listSessions.mockResolvedValue([]);
+
+    const ok = await useSessionStore.getState().deleteSession("s1");
+    expect(ok).toBe(true);
+    expect(useSessionStore.getState().selectedSessionId).toBeNull();
+    expect(useSessionStore.getState().run.items).toEqual([]);
+    expect(useSessionStore.getState().sessionRuns).toEqual([]);
+  });
+
+  it("keeps the session when delete is rejected as busy", async () => {
+    const { useSessionStore } = await import("./session-store.js");
+    useSessionStore.setState({
+      baseUrl: "http://127.0.0.1:9800",
+      selectedSessionId: "s1",
+      sessions: [{ id: "s1", title: "busy", createdAt: "t", updatedAt: "t" }],
+    });
+    deleteSessionApi.mockRejectedValue(new Error("请先停止当前运行"));
+
+    const ok = await useSessionStore.getState().deleteSession("s1");
+    expect(ok).toBe(false);
+    expect(useSessionStore.getState().error).toBe("请先停止当前运行");
+    expect(useSessionStore.getState().selectedSessionId).toBe("s1");
+    expect(useSessionStore.getState().sessions).toHaveLength(1);
   });
 });

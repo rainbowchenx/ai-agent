@@ -72,6 +72,16 @@ export type GetSessionResponse = {
   messages: MessageDto[];
 };
 
+export type PatchSessionRequest = {
+  title: string;
+};
+
+export type PatchSessionResponse = SessionSummary;
+
+export type DeleteSessionResponse = {
+  ok: true;
+};
+
 export type PostMessageRequest = {
   content: string;
 };
