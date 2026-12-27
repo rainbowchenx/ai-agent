@@ -24,6 +24,10 @@ export default defineConfig({
         input: {
           index: resolve(root, "electron/preload/index.ts"),
         },
+        output: {
+          format: "cjs",
+          entryFileNames: "[name].js",
+        },
       },
     },
   },

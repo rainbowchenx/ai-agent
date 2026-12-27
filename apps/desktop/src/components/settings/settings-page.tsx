@@ -1,10 +1,16 @@
 import { useEffect, useState } from "react";
-import type { AppConfig, CredentialInfo, ThinkingLevel } from "@agent2026/shared";
+import type {
+  AppConfig,
+  CredentialInfo,
+  PrivacyDestinationsResponse,
+  ThinkingLevel,
+} from "@agent2026/shared";
 import {
   Bot,
   Brain,
   Check,
   Cpu,
+  Folder,
   Info,
   Monitor,
   Moon,
@@ -23,6 +29,7 @@ import {
 import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useUiStore } from "@/stores/ui-store";
+import { fetchPrivacy } from "@/lib/api";
 import { GlassSelect } from "@/components/ui/select";
 import {
   THINKING_LEVEL_OPTIONS,
@@ -30,10 +37,12 @@ import {
 } from "@/lib/thinking-level";
 import { McpSettingsPanel } from "./mcp-settings-panel";
 import { MemorySettingsPanel } from "./memory-settings-panel";
+import { WorkspaceSettingsPanel } from "./workspace-settings-panel";
 
 const SECTIONS = [
   { id: "section-models", label: "模型与 Provider", icon: Cpu },
   { id: "section-agent", label: "Agent", icon: Bot },
+  { id: "section-workspace", label: "工作区", icon: Folder },
   { id: "section-permissions", label: "权限", icon: Shield },
   { id: "section-appearance", label: "外观", icon: Palette },
   { id: "section-mcp", label: "MCP", icon: Puzzle },
@@ -149,6 +158,9 @@ export function SettingsPage() {
 
   const [active, setActive] = useState<SectionId>("section-models");
   const [appearanceHint, setAppearanceHint] = useState<string | null>(null);
+  const [privacy, setPrivacy] = useState<PrivacyDestinationsResponse | null>(
+    null,
+  );
 
   // Provider form
   const [providerId, setProviderId] = useState<ProviderId>("openai");
@@ -163,6 +175,8 @@ export function SettingsPage() {
   const [systemPrompt, setSystemPrompt] = useState("");
   const [httpFetch, setHttpFetch] = useState(true);
   const [readFile, setReadFile] = useState(true);
+  const [listDir, setListDir] = useState(true);
+  const [searchText, setSearchText] = useState(true);
   const [maxTurns, setMaxTurns] = useState(10);
   const [maxToolCalls, setMaxToolCalls] = useState("");
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>("off");
@@ -178,6 +192,9 @@ export function SettingsPage() {
       return;
     }
     void hydrate(baseUrl);
+    void fetchPrivacy(baseUrl)
+      .then(setPrivacy)
+      .catch(() => setPrivacy(null));
   }, [baseUrl, hydrate]);
 
   useEffect(() => {
@@ -196,6 +213,8 @@ export function SettingsPage() {
     setSystemPrompt(config.agents.default.systemPrompt);
     setHttpFetch(config.agents.default.tools.builtin.includes("http_fetch"));
     setReadFile(config.agents.default.tools.builtin.includes("read_file"));
+    setListDir(config.agents.default.tools.builtin.includes("list_dir"));
+    setSearchText(config.agents.default.tools.builtin.includes("search_text"));
     setMaxTurns(config.agents.default.maxTurns ?? 10);
     setMaxToolCalls(
       config.agents.default.maxToolCalls == null
@@ -588,6 +607,44 @@ export function SettingsPage() {
                         <span className="slider" />
                       </label>
                     </div>
+                    <div className="switch-row">
+                      <div className="switch-label">
+                        <span className="switch-title">list_dir</span>
+                        <span className="switch-desc">
+                          允许 Agent 列出工作区目录
+                        </span>
+                      </div>
+                      <label className="switch" aria-label="启用 list_dir">
+                        <input
+                          type="checkbox"
+                          checked={listDir}
+                          onChange={(e) => {
+                            setListDir(e.target.checked);
+                            clearHints();
+                          }}
+                        />
+                        <span className="slider" />
+                      </label>
+                    </div>
+                    <div className="switch-row">
+                      <div className="switch-label">
+                        <span className="switch-title">search_text</span>
+                        <span className="switch-desc">
+                          允许 Agent 搜索工作区文本
+                        </span>
+                      </div>
+                      <label className="switch" aria-label="启用 search_text">
+                        <input
+                          type="checkbox"
+                          checked={searchText}
+                          onChange={(e) => {
+                            setSearchText(e.target.checked);
+                            clearHints();
+                          }}
+                        />
+                        <span className="slider" />
+                      </label>
+                    </div>
                   </div>
 
                   <div className="field-row">
@@ -653,12 +710,20 @@ export function SettingsPage() {
                           return;
                         }
                         setAppearanceHint(null);
-                        const builtin: Array<"http_fetch" | "read_file"> = [];
+                        const builtin: Array<
+                          "http_fetch" | "read_file" | "list_dir" | "search_text"
+                        > = [];
                         if (httpFetch) {
                           builtin.push("http_fetch");
                         }
                         if (readFile) {
                           builtin.push("read_file");
+                        }
+                        if (listDir) {
+                          builtin.push("list_dir");
+                        }
+                        if (searchText) {
+                          builtin.push("search_text");
                         }
                         const parsedCalls = maxToolCalls.trim()
                           ? Number(maxToolCalls)
@@ -678,6 +743,24 @@ export function SettingsPage() {
                       {saving ? "保存中…" : "保存"}
                     </button>
                   </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="settings-section" id="section-workspace">
+              <div className="section-card">
+                <div className="section-header">
+                  <h2 className="section-title">工作区</h2>
+                  <p className="section-subtitle">
+                    绑定可信目录，限制会话可读取的本地范围。
+                  </p>
+                </div>
+                <div className="section-body">
+                  {baseUrl ? (
+                    <WorkspaceSettingsPanel baseUrl={baseUrl} />
+                  ) : (
+                    <p className="helper-text">服务尚未就绪</p>
+                  )}
                 </div>
               </div>
             </section>
@@ -927,6 +1010,19 @@ export function SettingsPage() {
                       </dd>
                     </div>
                   </dl>
+                  <div data-privacy-destinations>
+                    <p className="helper-text">数据去向</p>
+                    <ul>
+                      {(privacy?.destinations ?? []).map((line) => (
+                        <li key={line}>{line}</li>
+                      ))}
+                    </ul>
+                    {privacy?.credentialStore.recommendation ? (
+                      <p className="helper-text">
+                        {privacy.credentialStore.recommendation}
+                      </p>
+                    ) : null}
+                  </div>
                   <div className="action-row">
                     <button className="btn btn-primary" type="button" disabled>
                       <Check width={16} height={16} aria-hidden />

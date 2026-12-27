@@ -1,3 +1,4 @@
+import { randomBytes, randomUUID } from "node:crypto";
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -12,6 +13,18 @@ export type ServerState = {
   baseUrl: string;
   pid?: number;
   reused: boolean;
+  instanceId?: string;
+};
+
+export type InstanceIdentity = {
+  instanceId: string;
+  token: string;
+};
+
+export type ServerAuth = {
+  baseUrl: string;
+  token: string;
+  instanceId: string;
 };
 
 export type SpawnPlan =
@@ -48,6 +61,36 @@ export function healthUrl(host: string, port: number): string {
 
 export function serverStatePath(userDataDir: string): string {
   return join(userDataDir, "server.json");
+}
+
+export function instanceIdentityPath(userDataDir: string): string {
+  return join(userDataDir, "instance.json");
+}
+
+export function loadOrCreateInstanceIdentity(
+  userDataDir: string,
+): InstanceIdentity {
+  mkdirSync(userDataDir, { recursive: true });
+  const path = instanceIdentityPath(userDataDir);
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<InstanceIdentity>;
+    if (
+      typeof parsed.instanceId === "string" &&
+      parsed.instanceId.length > 0 &&
+      typeof parsed.token === "string" &&
+      parsed.token.length > 0
+    ) {
+      return { instanceId: parsed.instanceId, token: parsed.token };
+    }
+  } catch {
+    // create a fresh identity below
+  }
+  const created = {
+    instanceId: randomUUID(),
+    token: randomBytes(32).toString("hex"),
+  };
+  writeFileSync(path, `${JSON.stringify(created, null, 2)}\n`, { mode: 0o600 });
+  return created;
 }
 
 export function findRepoRoot(startDir: string): string {
@@ -117,18 +160,23 @@ export async function probeHealth(
   url: string,
   fetchImpl: FetchImpl,
   timeoutMs = 800,
-): Promise<boolean> {
+): Promise<{ ok: boolean; instanceId?: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetchImpl(url, { signal: controller.signal });
     if (!res.ok) {
-      return false;
+      return { ok: false };
     }
-    const body = (await res.json()) as { ok?: boolean };
-    return body.ok === true;
+    const body = (await res.json()) as { ok?: boolean; instanceId?: string };
+    return {
+      ok: body.ok === true,
+      ...(typeof body.instanceId === "string"
+        ? { instanceId: body.instanceId }
+        : {}),
+    };
   } catch {
-    return false;
+    return { ok: false };
   } finally {
     clearTimeout(timer);
   }
@@ -191,6 +239,7 @@ export function loadRepoDotEnv(repoRoot: string): Record<string, string> {
 export class ServerManager {
   private child: ChildProcess | null = null;
   private state: ServerState | null = null;
+  private identity: InstanceIdentity | null = null;
 
   constructor(private readonly opts: ServerManagerOptions) {}
 
@@ -201,30 +250,61 @@ export class ServerManager {
     return this.state.baseUrl;
   }
 
+  getAuth(): ServerAuth {
+    if (!this.state || !this.identity) {
+      throw new Error("Server has not been started");
+    }
+    return {
+      baseUrl: this.state.baseUrl,
+      token: this.identity.token,
+      instanceId: this.identity.instanceId,
+    };
+  }
+
   async start(): Promise<ServerState> {
     const host = this.opts.host ?? DEFAULT_HOST;
-    const port = this.opts.port ?? DEFAULT_PORT;
+    const requestedPort = this.opts.port ?? DEFAULT_PORT;
+    const fetchImpl = this.opts.fetchImpl ?? fetch;
+    this.identity = loadOrCreateInstanceIdentity(this.opts.userDataDir);
+
+    let port = requestedPort;
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const probe = await probeHealth(healthUrl(host, port), fetchImpl);
+      const ours =
+        probe.ok && probe.instanceId === this.identity.instanceId;
+      if (ours && this.opts.isDev) {
+        this.state = {
+          host,
+          port,
+          baseUrl: `http://${host}:${port}`,
+          reused: true,
+          instanceId: this.identity.instanceId,
+        };
+        writeServerState(this.opts.userDataDir, this.state);
+        return this.state;
+      }
+      if (probe.ok && !ours) {
+        port += 1;
+        continue;
+      }
+      return this.spawnAndWait(host, port);
+    }
+    throw new Error("No free local port for the agent server");
+  }
+
+  private async spawnAndWait(host: string, port: number): Promise<ServerState> {
     const url = healthUrl(host, port);
     const fetchImpl = this.opts.fetchImpl ?? fetch;
-    const existingHealthy = await probeHealth(url, fetchImpl);
     const plan = resolveSpawnPlan({
       isDev: this.opts.isDev,
       repoRoot: this.opts.repoRoot,
-      existingHealthy,
+      existingHealthy: false,
       host,
       port,
       serverDistEntry: resolveServerDistEntry(this.opts.repoRoot),
     });
-
-    if (plan.kind === "reuse") {
-      this.state = {
-        host,
-        port,
-        baseUrl: `http://${host}:${port}`,
-        reused: true,
-      };
-      writeServerState(this.opts.userDataDir, this.state);
-      return this.state;
+    if (plan.kind !== "spawn") {
+      throw new Error("Expected spawn plan");
     }
 
     const spawnImpl = this.opts.spawnImpl ?? spawn;
@@ -236,6 +316,9 @@ export class ServerManager {
         HOST: host,
         PORT: String(port),
         WORKSPACE_ROOT: this.opts.repoRoot,
+        AGENT2026_INSTANCE_TOKEN: this.identity?.token,
+        AGENT2026_INSTANCE_ID: this.identity?.instanceId,
+        AGENT2026_REQUIRE_WORKSPACE_TRUST: "1",
       },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
@@ -254,13 +337,15 @@ export class ServerManager {
     const pollMs = this.opts.pollIntervalMs ?? 200;
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      if (await probeHealth(url, fetchImpl)) {
+      const probe = await probeHealth(url, fetchImpl);
+      if (probe.ok && probe.instanceId === this.identity?.instanceId) {
         this.state = {
           host,
           port,
           baseUrl: `http://${host}:${port}`,
           pid: this.child.pid,
           reused: false,
+          instanceId: this.identity?.instanceId,
         };
         writeServerState(this.opts.userDataDir, this.state);
         return this.state;

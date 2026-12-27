@@ -1,0 +1,7 @@
+{
+  "id": "oversize-5",
+  "category": "oversize",
+  "kind": "compare-fixture",
+  "fixtureDir": "docs/eval/fixtures/oversize-5",
+  "liveEval": "incomplete"
+}

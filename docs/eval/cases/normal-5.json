@@ -1,0 +1,7 @@
+{
+  "id": "normal-5",
+  "category": "normal",
+  "kind": "compare-fixture",
+  "fixtureDir": "docs/eval/fixtures/normal-5",
+  "liveEval": "incomplete"
+}

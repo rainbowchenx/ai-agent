@@ -394,7 +394,7 @@ describe("WebSocket run + stop", () => {
     expect(toolCalls).toEqual([
       { id: "call_read_1", name: "read_file", arguments: { path: "note.txt" } },
     ]);
-    expect(body.messages[2]?.content).toBe("file-body");
+    expect(body.messages[2]?.content).toContain("file-body");
     expect(body.messages[3]?.content).toBe("done reading");
 
     const runs = await app.inject({
@@ -2445,6 +2445,109 @@ describe("WebSocket run + stop", () => {
     expect(
       session.json<GetSessionResponse>().messages.map((message) => message.content),
     ).toContain("keep-me");
+  });
+
+  it("blocks compare runs when required tools are missing", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("should-not-run")]);
+    });
+    const current = await app.inject({ method: "GET", url: "/config" });
+    const config = current.json<AppConfig>();
+    const updated = await app.inject({
+      method: "PUT",
+      url: "/config",
+      payload: {
+        ...config,
+        agents: {
+          ...config.agents,
+          default: {
+            ...config.agents.default,
+            tools: {
+              ...config.agents.default.tools,
+              builtin: ["http_fetch"],
+            },
+          },
+        },
+      },
+    });
+    expect(updated.statusCode).toBe(200);
+
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "compare-block" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const pending = collectUntilEnd(ws);
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "比较 old.md 和 new.md 的差异",
+      } satisfies WsClientMessage),
+    );
+    const events = await pending;
+    ws.terminate();
+
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "error",
+          message: expect.stringContaining("比对缺少工具"),
+        }),
+      ]),
+    );
+    expect(events.at(-1)).toMatchObject({ type: "run_end", reason: "error" });
+  });
+
+  it("still runs ordinary chat when compare tools are missing", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("OK")]);
+    });
+    const current = await app.inject({ method: "GET", url: "/config" });
+    const config = current.json<AppConfig>();
+    const updated = await app.inject({
+      method: "PUT",
+      url: "/config",
+      payload: {
+        ...config,
+        agents: {
+          ...config.agents,
+          default: {
+            ...config.agents.default,
+            tools: {
+              ...config.agents.default.tools,
+              builtin: ["http_fetch"],
+            },
+          },
+        },
+      },
+    });
+    expect(updated.statusCode).toBe(200);
+
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "ordinary-chat" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const pending = collectUntilEnd(ws);
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "Reply with exactly: OK",
+      } satisfies WsClientMessage),
+    );
+    const events = await pending;
+    ws.terminate();
+
+    expect(events.at(-1)).toMatchObject({
+      type: "run_end",
+      reason: "completed",
+    });
   });
 });
 

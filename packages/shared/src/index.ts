@@ -11,6 +11,8 @@ export {
   type McpStdioServerConfig,
   type McpTransportKind,
   type ProviderEntry,
+  type ResourceLimits,
+  defaultResourceLimits,
 } from "./config.js";
 export {
   credentialInfoSchema,
@@ -21,8 +23,38 @@ export {
   type SystemPathsResponse,
 } from "./credentials.js";
 export {
+  parseDiffReport,
+  parseEvidenceLines,
+  stripDiffReportFence,
+  type DiffReportCoverage,
+  type DiffReportItem,
+  type DiffReportView,
+  type EvidenceRef,
+} from "./evidence.js";
+export {
+  looksLikeCompareRequest,
+  missingCompareTools,
+  renderSafeMarkdown,
+  reportToMarkdown,
+  reportVersion,
+  sanitizeExportText,
+} from "./report-markdown.js";
+export {
+  type SetupProbeResponse,
+  type SetupSampleWorkspaceResponse,
+  type SetupStatusResponse,
+} from "./setup.js";
+export {
+  type FailureHint,
+  type PrivacyDestinationsResponse,
+  type SessionInterruptRecord,
+  type SessionTaskState,
+} from "./task-state.js";
+export {
+  type RunEndDetail,
   type RunEndReason,
   type RunEvent,
+  type TaskOutcome,
 } from "./events.js";
 export {
   distillDraftItemSchema,
@@ -77,6 +109,9 @@ export {
   type RefreshMcpResponse,
   type RunWsRequest,
   type SessionSummary,
+  type WorkspaceView,
+  type BindSessionWorkspaceRequest,
+  type SessionPreviewResponse,
   type SteerWsRequest,
   type StopRunResponse,
   type ThinkingLevel,

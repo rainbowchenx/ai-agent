@@ -19,6 +19,20 @@ function createFauxRuntime() {
   return { faux, models, model: faux.getModel() };
 }
 
+function allowPermissionRequests(
+  broker: PermissionBroker,
+  events: RunEvent[],
+): (event: RunEvent) => void {
+  return (event) => {
+    events.push(event);
+    if (event.type === "permission_request") {
+      queueMicrotask(() => {
+        broker.respond({ requestId: event.requestId, allow: true });
+      });
+    }
+  };
+}
+
 const echoTool: AgentTool = {
   name: "echo",
   label: "Echo",
@@ -67,6 +81,8 @@ describe("runPiSession", () => {
       type: "run_end",
       runId: "run-1",
       reason: "completed",
+      detail: "achieved",
+      taskOutcome: "achieved",
     });
   });
 
@@ -100,6 +116,8 @@ describe("runPiSession", () => {
       type: "run_end",
       runId: "run-1",
       reason: "stopped",
+      detail: "stopped",
+      taskOutcome: "unverifiable",
     });
   });
 
@@ -112,6 +130,7 @@ describe("runPiSession", () => {
       fauxAssistantMessage("done"),
     ]);
 
+    const broker = new PermissionBroker();
     const events: RunEvent[] = [];
     const result = await runPiSession({
       models,
@@ -121,17 +140,20 @@ describe("runPiSession", () => {
       userText: "use echo",
       tools: [echoTool],
       permissions: { mode: "default", allowlist: [] },
-      broker: new PermissionBroker(),
+      broker,
       sessionId: "session-1",
       runId: "run-1",
-      onEvent: (event) => {
-        events.push(event);
-      },
+      onEvent: allowPermissionRequests(broker, events),
     });
 
     expect(result.reason).toBe("completed");
-    const toolStart = events.find((event) => event.type === "tool_start");
-    expect(toolStart).toMatchObject({
+    const permissionAt = events.findIndex(
+      (event) => event.type === "permission_request",
+    );
+    const toolStartAt = events.findIndex((event) => event.type === "tool_start");
+    expect(permissionAt).toBeGreaterThanOrEqual(0);
+    expect(toolStartAt).toBeGreaterThan(permissionAt);
+    expect(events[toolStartAt]).toMatchObject({
       type: "tool_start",
       runId: "run-1",
       name: "echo",
@@ -441,5 +463,179 @@ describe("runPiSession", () => {
     });
     expect(result.reason).toBe("error");
     expect(closed).toBe(true);
+  });
+
+  it("marks maxTurns exhaustion after a tool call as partial", async () => {
+    const { faux, models, model } = createFauxRuntime();
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("echo", { text: "hi" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("should-not-run"),
+    ]);
+
+    const broker = new PermissionBroker();
+    const events: RunEvent[] = [];
+    const result = await runPiSession({
+      models,
+      model,
+      systemPrompt: "You are helpful.",
+      userText: "use echo",
+      tools: [echoTool],
+      permissions: { mode: "default", allowlist: [] },
+      broker,
+      sessionId: "session-1",
+      runId: "run-1",
+      maxTurns: 1,
+      onEvent: allowPermissionRequests(broker, events),
+    });
+
+    expect(result.reason).toBe("completed");
+    expect(events.some((event) => event.type === "tool_end")).toBe(true);
+    expect(events.at(-1)).toMatchObject({
+      type: "run_end",
+      reason: "completed",
+      detail: "budget_exhausted",
+      taskOutcome: "partial",
+    });
+  });
+
+  it("marks the last allowed turn as achieved when the assistant finishes", async () => {
+    const { faux, models, model } = createFauxRuntime();
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("echo", { text: "hi" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("done"),
+    ]);
+
+    const broker = new PermissionBroker();
+    const events: RunEvent[] = [];
+    const result = await runPiSession({
+      models,
+      model,
+      systemPrompt: "You are helpful.",
+      userText: "use echo",
+      tools: [echoTool],
+      permissions: { mode: "default", allowlist: [] },
+      broker,
+      sessionId: "session-1",
+      runId: "run-1",
+      maxTurns: 2,
+      onEvent: allowPermissionRequests(broker, events),
+    });
+
+    expect(result.reason).toBe("completed");
+    expect(events.at(-1)).toMatchObject({
+      type: "run_end",
+      reason: "completed",
+      detail: "achieved",
+      taskOutcome: "achieved",
+    });
+  });
+
+  it("marks a denied tool as needs_input even if the run completes", async () => {
+    const { faux, models, model } = createFauxRuntime();
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("echo", { text: "hi" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("sorry"),
+    ]);
+
+    const events: RunEvent[] = [];
+    await runPiSession({
+      models,
+      model,
+      systemPrompt: "You are helpful.",
+      userText: "use echo",
+      tools: [echoTool],
+      permissions: { mode: "allowlist", allowlist: [] },
+      broker: new PermissionBroker(),
+      sessionId: "session-1",
+      runId: "run-1",
+      onEvent: (event) => events.push(event),
+    });
+
+    expect(events.at(-1)).toMatchObject({
+      type: "run_end",
+      reason: "completed",
+      detail: "tool_denied",
+      taskOutcome: "needs_input",
+    });
+  });
+
+  it("marks a missing file tool error as missing_material", async () => {
+    const { mkdtemp } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { createBuiltinAgentTools } = await import("./builtin-tools.js");
+    const workspaceRoot = await mkdtemp(join(tmpdir(), "pi-missing-file-"));
+    const { faux, models, model } = createFauxRuntime();
+    faux.setResponses([
+      fauxAssistantMessage(
+        [fauxToolCall("read_file", { path: "missing.txt" })],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("file was missing"),
+    ]);
+
+    const events: RunEvent[] = [];
+    await runPiSession({
+      models,
+      model,
+      systemPrompt: "You are helpful.",
+      userText: "read missing.txt",
+      tools: createBuiltinAgentTools(workspaceRoot, ["read_file"]),
+      permissions: { mode: "default", allowlist: [] },
+      broker: new PermissionBroker(),
+      sessionId: "session-1",
+      runId: "run-1",
+      onEvent: (event) => events.push(event),
+    });
+
+    expect(events.at(-1)).toMatchObject({
+      type: "run_end",
+      reason: "completed",
+      detail: "missing_material",
+      taskOutcome: "partial",
+    });
+  });
+
+  it("stops a run that repeats the same tool call without progress", async () => {
+    const { faux, models, model } = createFauxRuntime();
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("echo", { text: "same" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage([fauxToolCall("echo", { text: "same" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage([fauxToolCall("echo", { text: "same" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("should-not-run"),
+    ]);
+    const events: RunEvent[] = [];
+    const broker = new PermissionBroker();
+    await runPiSession({
+      models,
+      model,
+      systemPrompt: "You are helpful.",
+      userText: "repeat echo",
+      tools: [echoTool],
+      permissions: { mode: "default", allowlist: [] },
+      broker,
+      sessionId: "session-1",
+      runId: "run-noprogress",
+      maxTurns: 8,
+      noProgressLimit: 3,
+      onEvent: allowPermissionRequests(broker, events),
+    });
+    expect(events.some((event) => event.type === "error")).toBe(true);
+    expect(events.at(-1)).toMatchObject({
+      type: "run_end",
+      reason: "error",
+    });
   });
 });

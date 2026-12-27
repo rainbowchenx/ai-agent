@@ -15,6 +15,7 @@ export type {
 export type HealthResponse = {
   ok: true;
   version: string;
+  instanceId?: string;
 };
 
 export type CreateSessionRequest = {
@@ -30,6 +31,18 @@ export type SessionSummary = {
   title?: string;
   createdAt: string;
   updatedAt: string;
+  workspaceRoot?: string;
+  workspaceBound?: boolean;
+};
+
+export type WorkspaceView = {
+  requireTrust: boolean;
+  defaultPath: string;
+  trusted: Array<{ path: string; realPath: string; trustedAt: string }>;
+};
+
+export type BindSessionWorkspaceRequest = {
+  path: string;
 };
 
 export type ListSessionsResponse = SessionSummary[];
@@ -79,7 +92,27 @@ export type MessageDto = {
 export type GetSessionResponse = {
   id: string;
   title?: string;
+  workspaceRoot?: string;
+  workspaceBound?: boolean;
   messages: MessageDto[];
+  evidence?: import("./evidence.js").EvidenceRef[];
+  report?: import("./evidence.js").DiffReportView;
+  task?: import("./task-state.js").SessionTaskState;
+  interrupt?: import("./task-state.js").SessionInterruptRecord;
+  latestRun?: {
+    runId: string;
+    status: "running" | "completed" | "stopped" | "error";
+  };
+};
+
+export type SessionPreviewResponse = {
+  sourceId: string;
+  path: string;
+  startLine: number;
+  endLine: number;
+  excerpt: string;
+  stale: boolean;
+  version: string;
 };
 
 export type PatchSessionRequest = {
@@ -111,6 +144,7 @@ export type RunWsRequest = {
   content: string;
   images?: ImageAttachment[];
   thinkingLevel?: ThinkingLevel;
+  requestId?: string;
 };
 
 export type SteerWsRequest = {
@@ -119,6 +153,7 @@ export type SteerWsRequest = {
   runId: string;
   content: string;
   images?: ImageAttachment[];
+  requestId?: string;
 };
 
 export type FollowUpWsRequest = {
@@ -127,12 +162,14 @@ export type FollowUpWsRequest = {
   runId: string;
   content: string;
   images?: ImageAttachment[];
+  requestId?: string;
 };
 
 export type ContinueWsRequest = {
   type: "continue";
   sessionId: string;
   thinkingLevel?: ThinkingLevel;
+  requestId?: string;
 };
 
 export type PermissionWsResponse = {

@@ -7,6 +7,7 @@ import {
   isSafeSessionId,
   type JsonlPiSessionStore,
 } from "../pi/jsonl-session-store.js";
+import { redactSecrets } from "../privacy/redact.js";
 import type { SqliteTracePort } from "../store/sqlite-trace-port.js";
 import { rejectIfSessionMigrationFailed } from "./session-migration-guard.js";
 
@@ -66,7 +67,10 @@ export function registerTraceRoutes(
         status: full.trace.status,
         createdAt: full.trace.createdAt,
         endedAt: full.trace.endedAt,
-        spans: full.spans,
+        spans: full.spans.map((span) => ({
+          ...span,
+          ...(span.summary ? { summary: redactSecrets(span.summary) } : {}),
+        })),
       };
     },
   );

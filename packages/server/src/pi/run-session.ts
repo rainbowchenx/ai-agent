@@ -5,11 +5,21 @@ import {
 } from "@earendil-works/pi-agent-core";
 import type { Model, Models } from "@earendil-works/pi-ai";
 import type { PermissionPolicy } from "@agent2026/core";
-import type { RunEndReason, RunEvent } from "@agent2026/shared";
+import type {
+  RunEndDetail,
+  RunEndReason,
+  RunEvent,
+  TaskOutcome,
+} from "@agent2026/shared";
 import type { PermissionBroker } from "../permissions/permission-broker.js";
 import { parseModelRef } from "./complete-text.js";
 import { mapAgentEvent } from "./map-agent-event.js";
 import { createBeforeToolCall } from "./permission-hook.js";
+import {
+  classifyTaskOutcome,
+  lastAssistantHasToolCalls,
+  type ToolResultSignal,
+} from "./task-outcome.js";
 
 const DEFAULT_MAX_TURNS = 8;
 
@@ -31,6 +41,9 @@ export type RunPiSessionInput = {
   traceId?: string;
   maxTurns?: number;
   maxToolCalls?: number;
+  timeoutMs?: number;
+  noProgressLimit?: number;
+  workspaceRoot?: string;
   signal?: AbortSignal;
   onAgent?: (agent: Agent) => void;
   afterRunStart?: (agent: Agent) => Promise<void>;
@@ -45,6 +58,8 @@ export type RunPiSessionInput = {
 
 export type RunPiSessionResult = {
   reason: RunEndReason;
+  detail: RunEndDetail;
+  taskOutcome: TaskOutcome;
   messages: AgentMessage[];
   modelPrior: AgentMessage[];
 };
@@ -85,17 +100,56 @@ export async function runPiSession(
 ): Promise<RunPiSessionResult> {
   const { runId, sessionId } = input;
   const traceId = input.traceId ?? crypto.randomUUID();
+  let reason: RunEndReason = "completed";
+  let agent: Agent | undefined;
+  let hitMaxTurns = false;
+  const toolResults: ToolResultSignal[] = [];
+  const noProgressLimit = input.noProgressLimit ?? 3;
+  let lastToolSignature = "";
+  let repeatedTools = 0;
+  let timedOut = false;
+  let noProgress = false;
   const emit = (event: RunEvent): void => {
+    if (event.type === "tool_end") {
+      toolResults.push({ result: event.result, isError: event.isError });
+    }
+    if (event.type === "tool_start") {
+      const signature = `${event.name}:${JSON.stringify(event.arguments ?? {})}`;
+      if (signature === lastToolSignature) {
+        repeatedTools += 1;
+      } else {
+        lastToolSignature = signature;
+        repeatedTools = 1;
+      }
+      if (repeatedTools >= noProgressLimit) {
+        noProgress = true;
+        agent?.abort();
+      }
+    }
     input.onEvent(event);
   };
 
-  let reason: RunEndReason = "completed";
-  let agent: Agent | undefined;
-
   let modelPrior: AgentMessage[] = input.messages ?? [];
   const finish = (messages: AgentMessage[]): RunPiSessionResult => {
-    emit({ type: "run_end", runId, reason });
-    return { reason, messages, modelPrior };
+    const classified = classifyTaskOutcome({
+      reason,
+      budgetExhausted: hitMaxTurns && lastAssistantHasToolCalls(messages),
+      toolResults,
+    });
+    emit({
+      type: "run_end",
+      runId,
+      reason,
+      detail: classified.detail,
+      taskOutcome: classified.taskOutcome,
+    });
+    return {
+      reason,
+      detail: classified.detail,
+      taskOutcome: classified.taskOutcome,
+      messages,
+      modelPrior,
+    };
   };
 
   try {
@@ -129,11 +183,13 @@ export async function runPiSession(
         sessionId,
         runId,
         maxToolCalls: input.maxToolCalls,
+        workspaceRoot: input.workspaceRoot,
         onEvent: emit,
       }),
       finishTurn: () => {
         turns += 1;
         if (turns >= maxTurns) {
+          hitMaxTurns = true;
           return { action: "end" };
         }
       },
@@ -157,6 +213,15 @@ export async function runPiSession(
       agent?.abort();
     };
     input.signal?.addEventListener("abort", onAbort, { once: true });
+    const timeoutMs = input.timeoutMs;
+    const timeout =
+      typeof timeoutMs === "number" && timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            agent?.clearAllQueues();
+            agent?.abort();
+          }, timeoutMs)
+        : undefined;
 
     try {
       if (input.signal?.aborted) {
@@ -209,7 +274,23 @@ export async function runPiSession(
         settled = true;
       }
 
-      if (input.signal?.aborted) {
+      if (timedOut) {
+        reason = "error";
+        emit({
+          type: "error",
+          runId,
+          message: "运行超时",
+          nextStep: "缩小资料范围或稍后重试只读步骤。",
+        });
+      } else if (noProgress) {
+        reason = "error";
+        emit({
+          type: "error",
+          runId,
+          message: "连续重复同一工具调用，已停止无进展运行",
+          nextStep: "改用不同检索条件，或确认资料后继续。",
+        });
+      } else if (input.signal?.aborted) {
         reason = "stopped";
       } else if (agent.state.errorMessage) {
         reason = "error";
@@ -222,12 +303,25 @@ export async function runPiSession(
         reason = "completed";
       }
     } finally {
+      if (timeout) {
+        clearTimeout(timeout);
+      }
       input.signal?.removeEventListener("abort", onAbort);
     }
 
     return finish(agent.state.messages);
   } catch (err) {
     input.onQueueClosed?.();
+    if (timedOut) {
+      reason = "error";
+      emit({
+        type: "error",
+        runId,
+        message: "运行超时",
+        nextStep: "缩小资料范围或稍后重试只读步骤。",
+      });
+      return finish(agent?.state.messages ?? input.messages ?? []);
+    }
     if (input.signal?.aborted) {
       reason = "stopped";
       if (!agent) {

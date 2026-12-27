@@ -1,0 +1,7 @@
+{
+  "id": "revised-3",
+  "category": "revised",
+  "kind": "compare-fixture",
+  "fixtureDir": "docs/eval/fixtures/revised-3",
+  "liveEval": "incomplete"
+}

@@ -9,6 +9,8 @@ import {
   resolveThinkingLevel,
 } from "@/lib/thinking-level";
 import { ChatPane } from "./chat-pane";
+import { FirstUsePanel } from "./first-use-panel";
+import { EvidenceSidebar } from "./evidence-sidebar";
 import { RunDetails } from "./run-details";
 import { SessionList } from "./session-list";
 
@@ -30,8 +32,17 @@ function collectModelOptions(
 
 export function Workbench() {
   const error = useSessionStore((s) => s.error);
+  const sessions = useSessionStore((s) => s.sessions);
+  const selectedSessionId = useSessionStore((s) => s.selectedSessionId);
+  const bindSelectedWorkspace = useSessionStore((s) => s.bindSelectedWorkspace);
+  const selectedSession = sessions.find((item) => item.id === selectedSessionId);
+  const needsWorkspace =
+    Boolean(selectedSessionId) && selectedSession?.workspaceBound === false;
   const config = useSessionStore((s) => s.config);
   const tracePanelOpen = useSessionStore((s) => s.tracePanelOpen);
+  const preview = useSessionStore((s) => s.preview);
+  const closeEvidencePreview = useSessionStore((s) => s.closeEvidencePreview);
+  const sidebarOpen = Boolean(preview) || tracePanelOpen;
   const setDefaultModel = useSessionStore((s) => s.setDefaultModel);
   const thinkingLevel = useSessionStore((s) => s.thinkingLevel);
   const setThinkingLevel = useSessionStore((s) => s.setThinkingLevel);
@@ -88,6 +99,22 @@ export function Workbench() {
           <User />
         </button>
       </header>
+      <FirstUsePanel />
+      {needsWorkspace ? (
+        <p className="border-b px-7 py-2 text-sm" data-workspace-required>
+          当前会话尚未绑定工作区。
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            data-workspace-bind
+            onClick={() => {
+              void bindSelectedWorkspace();
+            }}
+          >
+            选择并确认目录
+          </button>
+        </p>
+      ) : null}
       {error ? (
         <p
           className="border-b px-7 py-2 text-sm"
@@ -102,12 +129,16 @@ export function Workbench() {
         </p>
       ) : null}
       <div
-        className={`workbench-grid${tracePanelOpen ? " trace-visible" : " trace-collapsed"}`}
+        className={`workbench-grid${sidebarOpen ? " trace-visible" : " trace-collapsed"}`}
         data-trace-visible={tracePanelOpen}
       >
         <SessionList />
         <ChatPane />
-        {tracePanelOpen ? <RunDetails /> : null}
+        {preview ? (
+          <EvidenceSidebar preview={preview} onClose={closeEvidencePreview} />
+        ) : tracePanelOpen ? (
+          <RunDetails />
+        ) : null}
       </div>
     </div>
   );

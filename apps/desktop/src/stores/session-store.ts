@@ -3,23 +3,29 @@ import type {
   GetRunTraceResponse,
   ImageAttachment,
   ListSessionRunsResponse,
+  DiffReportView,
+  EvidenceRef,
+  SessionPreviewResponse,
   SessionSummary,
   ThinkingLevel,
 } from "@agent2026/shared";
 import { create } from "zustand";
 import {
+  bindSessionWorkspace,
   compactSession,
   createSession,
   deleteSession as deleteSessionRequest,
   fetchConfig,
   fetchHealth,
   getRunTrace,
-  getServerBaseUrl,
+  getServerAuth,
+  fetchSessionPreview,
   getSession,
   listSessionRuns,
   listSessions,
   patchSession,
   putConfig,
+  setApiAuthToken,
   stopRun,
 } from "@/lib/api";
 import { resolveThinkingLevel } from "@/lib/thinking-level";
@@ -86,6 +92,17 @@ type SessionStore = {
   setTracePanelOpen: (open: boolean) => void;
   selectTraceRun: (runId: string | null) => Promise<void>;
   injectDemoTool: () => void;
+  bindSelectedWorkspace: () => Promise<boolean>;
+  report: DiffReportView | null;
+  evidence: EvidenceRef[];
+  preview: SessionPreviewResponse | null;
+  openEvidencePreview: (sourceId: string) => Promise<void>;
+  closeEvidencePreview: () => void;
+  mainView: "chat" | "result";
+  setMainView: (view: "chat" | "result") => void;
+  interjectionStatus: string | null;
+  interrupt: import("@agent2026/shared").SessionInterruptRecord | null;
+  confirmInterruptContinue: () => void;
 };
 
 let socket: RunSocket | null = null;
@@ -140,7 +157,13 @@ async function reloadSessionHistoryAfterRun(
         status: current.run.status,
         traceNodes: current.run.traceNodes,
         runUsage: current.run.runUsage,
+        taskOutcome: current.run.taskOutcome,
+        taskDetail: current.run.taskDetail,
       },
+      report: session.report ?? null,
+      evidence: session.evidence ?? [],
+      mainView: session.report ? "result" : current.mainView,
+      interrupt: session.interrupt ?? null,
     });
   } catch {
     // Keep the live projection if history reload fails.
@@ -223,11 +246,18 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   compactLockedTurns: null,
   ready: false,
   error: null,
+  report: null,
+  evidence: [],
+  preview: null,
+  mainView: "chat",
+  interjectionStatus: null,
+  interrupt: null,
 
   init: async () => {
     try {
-      const baseUrl = await getServerBaseUrl();
-      set({ baseUrl });
+      const auth = await getServerAuth();
+      setApiAuthToken(auth.token);
+      set({ baseUrl: auth.baseUrl });
       socket?.close();
       pendingInterjections.length = 0;
       socket = new RunSocket(
@@ -242,6 +272,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             (run.runId === null || event.runId === run.runId)
           ) {
             pendingInterjections.shift();
+            set({ interjectionStatus: "插话已接受" });
             return;
           }
           if (
@@ -259,6 +290,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                 pending?.restoreStreaming ?? false,
               ),
               error: event.message,
+              interjectionStatus: "插话未接受",
             });
             return;
           }
@@ -275,10 +307,17 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         () => {
           set((state) => ({ run: markRunDisconnected(state.run) }));
         },
+        () => auth.token,
+        () => {
+          const selectedSessionId = get().selectedSessionId;
+          if (selectedSessionId) {
+            void get().selectSession(selectedSessionId);
+          }
+        },
       );
       socket.connect();
       try {
-        const health = await fetchHealth(baseUrl);
+        const health = await fetchHealth(auth.baseUrl);
         set({ health: health.ok ? `ok (${health.version})` : "unhealthy" });
       } catch (err) {
         set({
@@ -547,6 +586,12 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         sessionRuns: [],
         compactLockedTurns: null,
         compacting: false,
+        report: session.report ?? null,
+        evidence: session.evidence ?? [],
+        preview: null,
+        mainView: session.report ? "result" : "chat",
+        interjectionStatus: null,
+        interrupt: session.interrupt ?? null,
         ...clearHistoricalTraceState(),
         error: null,
       });
@@ -598,6 +643,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         status: "running",
         runId: null,
         traceId: null,
+        lastSeq: undefined,
       },
       error: null,
     }));
@@ -612,9 +658,16 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     return true;
   },
 
+  confirmInterruptContinue: () => {
+    set({ interrupt: null });
+  },
+
   sendContinue: () => {
-    const { selectedSessionId, run: previousRun, thinkingLevel, sessionRuns } =
+    const { selectedSessionId, run: previousRun, thinkingLevel, sessionRuns, interrupt } =
       get();
+    if (interrupt) {
+      return false;
+    }
     const lastContinuable =
       previousRun.status === "error" ||
       previousRun.status === "stopped" ||
@@ -636,6 +689,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         status: "running",
         runId: null,
         traceId: null,
+        lastSeq: undefined,
       },
       error: null,
     }));
@@ -776,6 +830,55 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     }
 
     await loadHistoricalTrace(get, set, runId);
+  },
+
+  bindSelectedWorkspace: async () => {
+    try {
+      const { baseUrl, selectedSessionId } = get();
+      if (!baseUrl || !selectedSessionId) {
+        throw new Error("请先选择会话");
+      }
+      const picked = await window.agentDesktop.pickWorkspaceDirectory();
+      if (!picked) {
+        return false;
+      }
+      await bindSessionWorkspace(baseUrl, selectedSessionId, picked);
+      await get().refreshSessions();
+      set({ error: null });
+      return true;
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
+  },
+
+  openEvidencePreview: async (sourceId) => {
+    const { baseUrl, selectedSessionId } = get();
+    if (!baseUrl || !selectedSessionId) {
+      return;
+    }
+    try {
+      const preview = await fetchSessionPreview(
+        baseUrl,
+        selectedSessionId,
+        sourceId,
+      );
+      set({ preview, error: null });
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  },
+
+  closeEvidencePreview: () => {
+    set({ preview: null });
+  },
+
+  setMainView: (view) => {
+    set({ mainView: view });
   },
 
   injectDemoTool: () => {

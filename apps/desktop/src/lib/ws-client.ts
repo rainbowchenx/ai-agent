@@ -26,10 +26,13 @@ const RUN_EVENT_TYPES = new Set<RunEvent["type"]>([
   "run_end",
 ]);
 
-export function httpToWsUrl(baseUrl: string): string {
+export function httpToWsUrl(baseUrl: string, token?: string): string {
   const normalized = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
   const url = new URL("ws", normalized);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  if (token) {
+    url.searchParams.set("token", token);
+  }
   return url.toString();
 }
 
@@ -49,6 +52,7 @@ export function createRunMessage(
       ? { images: extras.images }
       : {}),
     ...(extras?.thinkingLevel ? { thinkingLevel: extras.thinkingLevel } : {}),
+    requestId: crypto.randomUUID(),
   };
 }
 
@@ -64,6 +68,7 @@ export function createSteerMessage(
     runId,
     content,
     ...(images && images.length > 0 ? { images } : {}),
+    requestId: crypto.randomUUID(),
   };
 }
 
@@ -74,6 +79,7 @@ export function createContinueMessage(
   return {
     type: "continue",
     sessionId,
+    requestId: crypto.randomUUID(),
     ...(thinkingLevel ? { thinkingLevel } : {}),
   };
 }
@@ -90,6 +96,7 @@ export function createFollowUpMessage(
     runId,
     content,
     ...(images && images.length > 0 ? { images } : {}),
+    requestId: crypto.randomUUID(),
   };
 }
 
@@ -127,11 +134,14 @@ export class RunSocket {
   private queue: string[] = [];
   private closed = true;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private openedOnce = false;
 
   constructor(
     private readonly getBaseUrl: () => string,
     private readonly onEvent: (event: RunEvent) => void,
     private readonly onDisconnect?: () => void,
+    private readonly getToken?: () => string,
+    private readonly onReconnect?: () => void,
   ) {}
 
   connect(): void {
@@ -204,7 +214,7 @@ export class RunSocket {
     if (this.closed) {
       return;
     }
-    const url = httpToWsUrl(this.getBaseUrl());
+    const url = httpToWsUrl(this.getBaseUrl(), this.getToken?.());
     const socket = new WebSocket(url);
     this.ws = socket;
     socket.onopen = () => {
@@ -215,6 +225,10 @@ export class RunSocket {
         socket.send(payload);
       }
       this.queue = [];
+      if (this.openedOnce) {
+        this.onReconnect?.();
+      }
+      this.openedOnce = true;
     };
     socket.onmessage = (event) => {
       const parsed = parseRunEvent(String(event.data));

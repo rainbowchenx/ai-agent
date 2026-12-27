@@ -8,6 +8,7 @@ import type {
   DeleteSessionResponse,
   GetSessionResponse,
   ListSessionsResponse,
+  SessionPreviewResponse,
   PatchSessionRequest,
   PatchSessionResponse,
   SessionSummary,
@@ -29,6 +30,18 @@ import {
 import type { SqliteTracePort } from "../store/sqlite-trace-port.js";
 import type { RunHub } from "../ws/run-hub.js";
 import { rejectIfSessionMigrationFailed } from "./session-migration-guard.js";
+import type { WorkspaceTrustStore } from "../workspace/workspace-trust.js";
+import { resolveSessionWorkspace } from "../workspace/resolve-session-workspace.js";
+import { readWorkspaceText } from "../workspace/workspace-files.js";
+import {
+  collectSessionEvidence,
+  collectSessionReport,
+} from "../evidence/session-evidence.js";
+import {
+  deleteTaskSidecars,
+  readInterrupt,
+  readTaskState,
+} from "../session/task-store.js";
 
 export type SessionsRouteDeps = {
   sessionStore: JsonlPiSessionStore;
@@ -39,6 +52,9 @@ export type SessionsRouteDeps = {
   getConfig?: () => AppConfig;
   models?: Models;
   workspaceRoot?: string;
+  trust?: WorkspaceTrustStore;
+  requireTrust?: boolean;
+  permissionBroker?: import("../permissions/permission-broker.js").PermissionBroker;
 };
 
 export function registerSessionsRoutes(
@@ -54,6 +70,9 @@ export function registerSessionsRoutes(
     getConfig,
     models,
     workspaceRoot,
+    trust,
+    requireTrust,
+    permissionBroker,
   } = deps;
 
   app.post<{ Body: CreateSessionRequest | undefined }>(
@@ -63,7 +82,19 @@ export function registerSessionsRoutes(
         return;
       }
       const title = request.body?.title;
-      return sessionStore.create(title ? { title } : undefined);
+      let boundRoot: string | undefined;
+      if (requireTrust) {
+        const trusted = trust?.list()[0];
+        if (trusted && (await trust?.isTrusted(trusted.path))) {
+          boundRoot = trusted.path;
+        }
+      } else {
+        boundRoot = workspaceRoot;
+      }
+      return sessionStore.create({
+        ...(title ? { title } : {}),
+        ...(boundRoot ? { workspaceRoot: boundRoot } : {}),
+      });
     },
   );
 
@@ -91,13 +122,128 @@ export function registerSessionsRoutes(
         return;
       }
       const rows = await sessionStore.getMessageRows(session.id);
+      const messages = rows
+        .map(projectPiMessageRow)
+        .filter((row): row is NonNullable<typeof row> => row !== undefined);
+      const evidence = collectSessionEvidence(messages);
+      const report = collectSessionReport(messages, evidence);
+      const rootDir = sessionStore.getRootDir();
+      const task = await readTaskState(rootDir, session.id);
+      const interrupt = await readInterrupt(rootDir, session.id);
+      const latest = (await tracePort.listRunsBySession(session.id, 1))[0];
       return {
         id: session.id,
         title: session.title,
-        messages: rows
-          .map(projectPiMessageRow)
-          .filter((row): row is NonNullable<typeof row> => row !== undefined),
+        workspaceRoot: session.workspaceRoot,
+        workspaceBound: Boolean(session.workspaceRoot),
+        messages,
+        evidence,
+        ...(report ? { report } : {}),
+        ...(task ? { task } : {}),
+        ...(interrupt ? { interrupt } : {}),
+        ...(latest
+          ? { latestRun: { runId: latest.runId, status: latest.status } }
+          : {}),
       };
+    },
+  );
+
+  app.get<{ Params: { id: string }; Querystring: { sourceId?: string } }>(
+    "/sessions/:id/preview",
+    async (request, reply): Promise<SessionPreviewResponse | undefined> => {
+      if (await rejectIfSessionMigrationFailed(migrationFailed, reply)) {
+        return;
+      }
+      if (!isSafeSessionId(request.params.id)) {
+        await reply.code(400).send({ error: "invalid_session_id" });
+        return;
+      }
+      const sourceId = request.query.sourceId?.trim();
+      if (!sourceId) {
+        await reply.code(400).send({ error: "invalid_source_id" });
+        return;
+      }
+      const session = await sessionStore.get(request.params.id);
+      if (!session) {
+        await reply.code(404).send({ error: "not_found" });
+        return;
+      }
+      const rows = await sessionStore.getMessageRows(session.id);
+      const messages = rows
+        .map(projectPiMessageRow)
+        .filter((row): row is NonNullable<typeof row> => row !== undefined);
+      const evidence = collectSessionEvidence(messages).find(
+        (item) => item.sourceId === sourceId,
+      );
+      if (!evidence) {
+        await reply.code(404).send({ error: "evidence_not_found" });
+        return;
+      }
+      try {
+        const root = await resolveSessionWorkspace({
+          session,
+          fallbackRoot: workspaceRoot ?? process.cwd(),
+          requireTrust: Boolean(requireTrust),
+          trust: trust ?? {
+            isTrusted: async () => true,
+          } as WorkspaceTrustStore,
+        });
+        const current = await readWorkspaceText(root, {
+          path: evidence.path,
+          startLine: evidence.startLine,
+          endLine: evidence.endLine,
+          maxFileBytes: getConfig?.().resources.maxFileBytes,
+        });
+        return {
+          sourceId,
+          path: evidence.path,
+          startLine: current.startLine,
+          endLine: current.endLine,
+          excerpt: current.excerpt,
+          stale: current.version !== evidence.version,
+          version: current.version,
+        };
+      } catch (error) {
+        await reply.code(400).send({
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { path?: string } }>(
+    "/sessions/:id/workspace",
+    async (request, reply) => {
+      if (await rejectIfSessionMigrationFailed(migrationFailed, reply)) {
+        return;
+      }
+      if (!isSafeSessionId(request.params.id)) {
+        await reply.code(400).send({ error: "invalid_session_id" });
+        return;
+      }
+      const path = request.body?.path?.trim();
+      if (!path) {
+        await reply.code(400).send({ error: "invalid_path" });
+        return;
+      }
+      const existing = await sessionStore.get(request.params.id);
+      if (!existing) {
+        await reply.code(404).send({ error: "not_found" });
+        return;
+      }
+      try {
+        const trusted = trust ? await trust.trust(path) : { path };
+        const updated = await sessionStore.bindWorkspace(
+          request.params.id,
+          trusted.path,
+        );
+        permissionBroker?.clearSession(request.params.id);
+        return toSessionSummary(updated);
+      } catch (error) {
+        await reply.code(400).send({
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     },
   );
 
@@ -223,6 +369,7 @@ export function registerSessionsRoutes(
         }
         await tracePort.deleteBySessionId(request.params.id);
         await deleteCompactState(sessionStore.getRootDir(), request.params.id);
+        await deleteTaskSidecars(sessionStore.getRootDir(), request.params.id);
         memoryRecaller?.clearSession(request.params.id);
         return { ok: true };
       } catch (error) {
@@ -240,5 +387,7 @@ function toSessionSummary(session: PiSessionRecord): SessionSummary {
     ...(session.title ? { title: session.title } : {}),
     createdAt: session.createdAt.toISOString(),
     updatedAt: session.updatedAt.toISOString(),
+    ...(session.workspaceRoot ? { workspaceRoot: session.workspaceRoot } : {}),
+    workspaceBound: Boolean(session.workspaceRoot),
   };
 }

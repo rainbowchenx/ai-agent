@@ -104,4 +104,26 @@ describe("PermissionBroker", () => {
     await expect(waitPromise).rejects.toMatchObject({ name: "AbortError" });
     expect(broker.respond({ requestId: "req-1", allow: true })).toBe(false);
   });
+
+  it("records session allowance against the grant fingerprint", async () => {
+    const broker = new PermissionBroker();
+    const waitPromise = broker.wait({
+      ...baseInput,
+      grantKey: "http_fetch:https://example.com:GET",
+    });
+
+    broker.respond({ requestId: "req-1", allow: true, scope: "session" });
+    await expect(waitPromise).resolves.toEqual({ allow: true });
+    expect(
+      broker.isSessionAllowed("session-1", "http_fetch:https://example.com:GET"),
+    ).toBe(true);
+    expect(broker.isSessionAllowed("session-1", "http_fetch")).toBe(false);
+  });
+
+  it("denies when the permission wait times out", async () => {
+    const broker = new PermissionBroker();
+    await expect(broker.wait(baseInput, undefined, 20)).resolves.toEqual({
+      allow: false,
+    });
+  });
 });

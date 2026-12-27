@@ -8,11 +8,17 @@ import type {
   DeleteSessionResponse,
   GetSessionResponse,
   HealthResponse,
+  SetupProbeResponse,
+  SetupSampleWorkspaceResponse,
+  SetupStatusResponse,
+  PrivacyDestinationsResponse,
   PatchSessionResponse,
   ListCredentialsResponse,
   ListMcpStatusResponse,
   ListSessionRunsResponse,
   ListSessionsResponse,
+  WorkspaceView,
+  SessionPreviewResponse,
   MemoryDeleteResult,
   MemoryItemView,
   MemorySearchView,
@@ -23,12 +29,37 @@ import type {
   SystemPathsResponse,
 } from "@agent2026/shared";
 
+let apiToken = "";
+
+export function setApiAuthToken(token: string): void {
+  apiToken = token;
+}
+
+async function apiFetch(
+  input: string,
+  init?: RequestInit,
+): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  if (apiToken) {
+    headers.set("Authorization", `Bearer ${apiToken}`);
+  }
+  return fetch(input, { ...init, headers });
+}
+
 export async function getServerBaseUrl(): Promise<string> {
   return window.agentDesktop.getServerBaseUrl();
 }
 
+export async function getServerAuth(): Promise<{
+  baseUrl: string;
+  token: string;
+  instanceId: string;
+}> {
+  return window.agentDesktop.getServerAuth();
+}
+
 export async function fetchHealth(baseUrl: string): Promise<HealthResponse> {
-  const res = await fetch(`${baseUrl}/health`);
+  const res = await apiFetch(`${baseUrl}/health`);
   if (!res.ok) {
     throw new Error(`health ${res.status}`);
   }
@@ -38,7 +69,7 @@ export async function fetchHealth(baseUrl: string): Promise<HealthResponse> {
 export async function fetchSystem(
   baseUrl: string,
 ): Promise<SystemPathsResponse> {
-  const res = await fetch(`${baseUrl}/system`);
+  const res = await apiFetch(`${baseUrl}/system`);
   if (!res.ok) {
     throw new Error(`system ${res.status}`);
   }
@@ -46,7 +77,7 @@ export async function fetchSystem(
 }
 
 export async function fetchConfig(baseUrl: string): Promise<AppConfig> {
-  const res = await fetch(`${baseUrl}/config`);
+  const res = await apiFetch(`${baseUrl}/config`);
   if (!res.ok) {
     throw new Error(`get config ${res.status}`);
   }
@@ -57,7 +88,7 @@ export async function putConfig(
   baseUrl: string,
   config: AppConfig,
 ): Promise<AppConfig> {
-  const res = await fetch(`${baseUrl}/config`, {
+  const res = await apiFetch(`${baseUrl}/config`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(config),
@@ -72,7 +103,7 @@ export async function putConfig(
 export async function fetchCredentials(
   baseUrl: string,
 ): Promise<ListCredentialsResponse> {
-  const res = await fetch(`${baseUrl}/credentials`);
+  const res = await apiFetch(`${baseUrl}/credentials`);
   if (!res.ok) {
     throw new Error(`get credentials ${res.status}`);
   }
@@ -84,7 +115,7 @@ export async function putCredential(
   ref: string,
   value: string,
 ): Promise<CredentialInfo> {
-  const res = await fetch(
+  const res = await apiFetch(
     `${baseUrl}/credentials/${encodeURIComponent(ref)}`,
     {
       method: "PUT",
@@ -102,7 +133,7 @@ export async function putCredential(
 export async function listSessions(
   baseUrl: string,
 ): Promise<ListSessionsResponse> {
-  const res = await fetch(`${baseUrl}/sessions`);
+  const res = await apiFetch(`${baseUrl}/sessions`);
   if (!res.ok) {
     throw new Error(`list sessions ${res.status}`);
   }
@@ -113,7 +144,7 @@ export async function createSession(
   baseUrl: string,
   title?: string,
 ): Promise<CreateSessionResponse> {
-  const res = await fetch(`${baseUrl}/sessions`, {
+  const res = await apiFetch(`${baseUrl}/sessions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(title ? { title } : {}),
@@ -128,7 +159,7 @@ export async function getSession(
   baseUrl: string,
   id: string,
 ): Promise<GetSessionResponse> {
-  const res = await fetch(`${baseUrl}/sessions/${id}`);
+  const res = await apiFetch(`${baseUrl}/sessions/${id}`);
   if (!res.ok) {
     throw new Error(`get session ${res.status}`);
   }
@@ -140,7 +171,7 @@ export async function patchSession(
   id: string,
   title: string,
 ): Promise<PatchSessionResponse> {
-  const res = await fetch(`${baseUrl}/sessions/${encodeURIComponent(id)}`, {
+  const res = await apiFetch(`${baseUrl}/sessions/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ title }),
@@ -155,7 +186,7 @@ export async function deleteSession(
   baseUrl: string,
   id: string,
 ): Promise<DeleteSessionResponse> {
-  const res = await fetch(`${baseUrl}/sessions/${encodeURIComponent(id)}`, {
+  const res = await apiFetch(`${baseUrl}/sessions/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
   if (res.status === 409) {
@@ -171,7 +202,7 @@ export async function compactSession(
   baseUrl: string,
   id: string,
 ): Promise<CompactSessionResponse> {
-  const res = await fetch(
+  const res = await apiFetch(
     `${baseUrl}/sessions/${encodeURIComponent(id)}/compact`,
     { method: "POST" },
   );
@@ -188,7 +219,7 @@ export async function stopRun(
   baseUrl: string,
   runId: string,
 ): Promise<StopRunResponse> {
-  const res = await fetch(`${baseUrl}/runs/${runId}/stop`, { method: "POST" });
+  const res = await apiFetch(`${baseUrl}/runs/${runId}/stop`, { method: "POST" });
   if (!res.ok) {
     throw new Error(`stop run ${res.status}`);
   }
@@ -201,7 +232,7 @@ export async function listSessionRuns(
   limit = 20,
 ): Promise<ListSessionRunsResponse> {
   const params = new URLSearchParams({ limit: String(limit) });
-  const res = await fetch(
+  const res = await apiFetch(
     `${baseUrl}/sessions/${encodeURIComponent(sessionId)}/runs?${params}`,
   );
   if (!res.ok) {
@@ -214,7 +245,7 @@ export async function getRunTrace(
   baseUrl: string,
   runId: string,
 ): Promise<GetRunTraceResponse> {
-  const res = await fetch(`${baseUrl}/runs/${encodeURIComponent(runId)}/trace`);
+  const res = await apiFetch(`${baseUrl}/runs/${encodeURIComponent(runId)}/trace`);
   if (!res.ok) {
     throw new Error(`get run trace ${res.status}`);
   }
@@ -224,7 +255,7 @@ export async function getRunTrace(
 export async function fetchMcpStatus(
   baseUrl: string,
 ): Promise<ListMcpStatusResponse> {
-  const res = await fetch(`${baseUrl}/mcp/status`);
+  const res = await apiFetch(`${baseUrl}/mcp/status`);
   if (!res.ok) {
     throw new Error(`mcp status ${res.status}`);
   }
@@ -235,7 +266,7 @@ export async function refreshMcpServer(
   baseUrl: string,
   serverName: string,
 ): Promise<RefreshMcpResponse> {
-  const res = await fetch(
+  const res = await apiFetch(
     `${baseUrl}/mcp/${encodeURIComponent(serverName)}/refresh`,
     { method: "POST" },
   );
@@ -249,7 +280,7 @@ export async function refreshMcpServer(
 export async function fetchOpenVikingStatus(
   baseUrl: string,
 ): Promise<OpenVikingStatusView> {
-  const res = await fetch(`${baseUrl}/openviking/status`);
+  const res = await apiFetch(`${baseUrl}/openviking/status`);
   if (!res.ok) {
     throw new Error(`openviking status ${res.status}`);
   }
@@ -259,7 +290,7 @@ export async function fetchOpenVikingStatus(
 export async function retryOpenViking(
   baseUrl: string,
 ): Promise<OpenVikingStatusView> {
-  const res = await fetch(`${baseUrl}/openviking/retry`, { method: "POST" });
+  const res = await apiFetch(`${baseUrl}/openviking/retry`, { method: "POST" });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -272,7 +303,7 @@ export async function retryOpenViking(
 export async function fetchDistillStatus(
   baseUrl: string,
 ): Promise<DistillStatusView> {
-  const res = await fetch(`${baseUrl}/memory/distill/status`);
+  const res = await apiFetch(`${baseUrl}/memory/distill/status`);
   if (!res.ok) {
     throw new Error(`distill status ${res.status}`);
   }
@@ -284,7 +315,7 @@ export async function fetchMemoryTree(
   uri?: string,
 ): Promise<MemoryTreeView> {
   const q = uri ? `?uri=${encodeURIComponent(uri)}` : "";
-  const res = await fetch(`${baseUrl}/memory/tree${q}`);
+  const res = await apiFetch(`${baseUrl}/memory/tree${q}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw Object.assign(new Error(`memory tree ${res.status}`), {
@@ -299,7 +330,7 @@ export async function fetchMemoryItem(
   baseUrl: string,
   uri: string,
 ): Promise<MemoryItemView> {
-  const res = await fetch(
+  const res = await apiFetch(
     `${baseUrl}/memory/item?uri=${encodeURIComponent(uri)}`,
   );
   if (!res.ok) {
@@ -313,7 +344,7 @@ export async function searchMemory(
   query: string,
   limit?: number,
 ): Promise<MemorySearchView> {
-  const res = await fetch(`${baseUrl}/memory/search`, {
+  const res = await apiFetch(`${baseUrl}/memory/search`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ query, limit }),
@@ -332,7 +363,7 @@ export async function deleteMemoryItem(
   baseUrl: string,
   uri: string,
 ): Promise<MemoryDeleteResult> {
-  const res = await fetch(`${baseUrl}/memory/item`, {
+  const res = await apiFetch(`${baseUrl}/memory/item`, {
     method: "DELETE",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ uri }),
@@ -341,4 +372,108 @@ export async function deleteMemoryItem(
     throw new Error(`memory delete ${res.status}`);
   }
   return (await res.json()) as MemoryDeleteResult;
+}
+
+export async function fetchWorkspace(baseUrl: string): Promise<WorkspaceView> {
+  const res = await apiFetch(`${baseUrl}/workspace`);
+  if (!res.ok) {
+    throw new Error(`workspace ${res.status}`);
+  }
+  return (await res.json()) as WorkspaceView;
+}
+
+export async function trustWorkspace(
+  baseUrl: string,
+  path: string,
+): Promise<void> {
+  const res = await apiFetch(`${baseUrl}/workspace/trust`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  if (!res.ok) {
+    throw new Error(`trust workspace ${res.status}`);
+  }
+}
+
+export async function unbindWorkspace(baseUrl: string): Promise<void> {
+  const res = await apiFetch(`${baseUrl}/workspace/unbind`, { method: "POST" });
+  if (!res.ok) {
+    throw new Error(`unbind workspace ${res.status}`);
+  }
+}
+
+export async function fetchSessionPreview(
+  baseUrl: string,
+  sessionId: string,
+  sourceId: string,
+): Promise<SessionPreviewResponse> {
+  const res = await apiFetch(
+    `${baseUrl}/sessions/${encodeURIComponent(sessionId)}/preview?sourceId=${encodeURIComponent(sourceId)}`,
+  );
+  if (!res.ok) {
+    throw new Error(`preview ${res.status}`);
+  }
+  return (await res.json()) as SessionPreviewResponse;
+}
+
+export async function fetchPrivacy(
+  baseUrl: string,
+): Promise<PrivacyDestinationsResponse> {
+  const res = await apiFetch(`${baseUrl}/privacy`);
+  if (!res.ok) {
+    throw new Error(`privacy ${res.status}`);
+  }
+  return (await res.json()) as PrivacyDestinationsResponse;
+}
+
+export async function fetchSetupStatus(
+  baseUrl: string,
+): Promise<SetupStatusResponse> {
+  const res = await apiFetch(`${baseUrl}/setup/status`);
+  if (!res.ok) {
+    throw new Error(`setup status ${res.status}`);
+  }
+  return (await res.json()) as SetupStatusResponse;
+}
+
+export async function probeSetup(
+  baseUrl: string,
+): Promise<SetupProbeResponse> {
+  const res = await apiFetch(`${baseUrl}/setup/probe`, { method: "POST" });
+  const body = (await res.json()) as SetupProbeResponse;
+  if (!res.ok) {
+    throw new Error(body.message || `setup probe ${res.status}`);
+  }
+  return body;
+}
+
+export async function createSampleWorkspace(
+  baseUrl: string,
+): Promise<SetupSampleWorkspaceResponse> {
+  const res = await apiFetch(`${baseUrl}/setup/sample-workspace`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    throw new Error(`sample workspace ${res.status}`);
+  }
+  return (await res.json()) as SetupSampleWorkspaceResponse;
+}
+
+export async function bindSessionWorkspace(
+  baseUrl: string,
+  sessionId: string,
+  path: string,
+): Promise<void> {
+  const res = await apiFetch(
+    `${baseUrl}/sessions/${encodeURIComponent(sessionId)}/workspace`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path }),
+    },
+  );
+  if (!res.ok) {
+    throw new Error(`bind workspace ${res.status}`);
+  }
 }

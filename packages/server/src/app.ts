@@ -64,14 +64,23 @@ import {
   defaultPiModelsPath,
   defaultPiSessionsDir,
 } from "./pi/paths.js";
+import {
+  enforceInstanceAuth,
+  isAllowedCorsOrigin,
+} from "./auth/instance-auth.js";
 import { registerConfigRoutes } from "./routes/config.js";
 import { registerCredentialRoutes } from "./routes/credentials.js";
 import { registerHealthRoutes } from "./routes/health.js";
 import { registerMcpRoutes } from "./routes/mcp.js";
 import { registerMemoryRoutes } from "./routes/memory.js";
 import { registerOpenVikingRoutes } from "./routes/openviking.js";
-import { registerRunRoutes } from "./routes/runs.js";
+import { flushSidecarWrites, registerRunRoutes } from "./routes/runs.js";
 import { registerSessionsRoutes } from "./routes/sessions.js";
+import { registerSetupRoutes } from "./routes/setup.js";
+import { registerPrivacyRoutes } from "./routes/privacy.js";
+import { RequestLedger } from "./ws/request-ledger.js";
+import { registerWorkspaceRoutes } from "./routes/workspace.js";
+import { WorkspaceTrustStore } from "./workspace/workspace-trust.js";
 import { registerSystemRoutes } from "./routes/system.js";
 import { registerTraceRoutes } from "./routes/traces.js";
 import { SqliteSessionStore } from "./store/sqlite-session-store.js";
@@ -148,6 +157,9 @@ export type CreateAppOptions = {
   memory?: MemoryConsolidator;
   /** Injected memory recaller (tests); default creates a real one. */
   memoryRecaller?: MemoryRecaller;
+  instanceToken?: string;
+  instanceId?: string;
+  requireWorkspaceTrust?: boolean;
 };
 
 export async function createApp(
@@ -160,6 +172,12 @@ export async function createApp(
   const workspaceRoot = resolveWorkspaceRoot({
     explicit: options.workspaceRoot,
   });
+  const requireWorkspaceTrust =
+    options.requireWorkspaceTrust ??
+    process.env.AGENT2026_REQUIRE_WORKSPACE_TRUST === "1";
+  const trustStore = new WorkspaceTrustStore(
+    join(dirname(configPath), "workspaces.json"),
+  );
   const piSessionsDir = options.piSessionsDir ?? defaultPiSessionsDir();
   const piAuthPath = options.piAuthPath ?? defaultPiAuthPath();
   const piModelsPath = options.piModelsPath ?? defaultPiModelsPath();
@@ -286,6 +304,7 @@ export async function createApp(
 
   const hub = new RunHub();
   const permissionBroker = new PermissionBroker();
+  const requestLedger = new RequestLedger();
   const mcp = options.mcp ?? createMcpSupervisor();
   const generalMcp = options.generalMcp ?? createGeneralMcpSupervisor();
 
@@ -434,9 +453,18 @@ export async function createApp(
     getOpenVikingPort: () => mcp.getPort(OPENVIKING_SERVER_NAME),
   });
 
-  const app = Fastify({ logger: false });
+  const instanceToken =
+    options.instanceToken ?? process.env.AGENT2026_INSTANCE_TOKEN?.trim();
+  const instanceId =
+    options.instanceId ?? process.env.AGENT2026_INSTANCE_ID?.trim();
+
+  const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024 });
+  app.addHook("onRequest", async (request, reply) => {
+    await enforceInstanceAuth(request, reply, instanceToken || undefined);
+  });
   app.addHook("onClose", async () => {
     unsubscribeConfig();
+    await flushSidecarWrites();
     await memory.shutdown().catch(() => undefined);
     await openViking.shutdown().catch(() => undefined);
     await generalMcp.shutdown().catch(() => undefined);
@@ -447,7 +475,16 @@ export async function createApp(
   // Electron renderer (vite) is http://localhost:5173 while the API is
   // http://127.0.0.1:9800 — browsers treat that as cross-origin.
   await app.register(cors, {
-    origin: true,
+    origin: (origin, callback) => {
+      callback(
+        null,
+        isAllowedCorsOrigin(origin, {
+          // Packaged Electron file:// pages send Origin: null. Only trust that
+          // opaque origin when the desktop instance token is required.
+          allowOpaqueOrigin: Boolean(instanceToken),
+        }),
+      );
+    },
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
   });
@@ -456,7 +493,7 @@ export async function createApp(
     options: { maxPayload: 24 * 1024 * 1024 },
   });
 
-  registerHealthRoutes(app, { version });
+  registerHealthRoutes(app, { version, instanceId: instanceId || undefined });
   registerSystemRoutes(app, {
     version,
     configPath: configService.path,
@@ -468,6 +505,7 @@ export async function createApp(
       const previous = configService.get();
       const remapped = remapConfigProviderIds(next);
       configService.set(remapped);
+      permissionBroker.clearAllows();
       if (providerCatalogChanged(previous, remapped)) {
         await persistPiModelsFromConfig(remapped);
       }
@@ -493,6 +531,25 @@ export async function createApp(
     piCredentials,
     getConfig: () => configService.get(),
   });
+  registerWorkspaceRoutes(app, {
+    trust: trustStore,
+    defaultPath: workspaceRoot,
+    requireTrust: requireWorkspaceTrust,
+  });
+  registerPrivacyRoutes(app, {
+    getConfig: () => configService.get(),
+    credentialsPath: piAuthPath,
+  });
+  registerSetupRoutes(app, {
+    getConfig: () => configService.get(),
+    setConfig: (next) => {
+      configService.set(next);
+    },
+    models: runtimeModels,
+    piCredentials,
+    trust: trustStore,
+    configPath,
+  });
   registerSessionsRoutes(app, {
     sessionStore,
     hub,
@@ -502,6 +559,9 @@ export async function createApp(
     getConfig: () => configService.get(),
     models: runtimeModels,
     workspaceRoot,
+    trust: trustStore,
+    requireTrust: requireWorkspaceTrust,
+    permissionBroker,
   });
   registerRunRoutes(app, {
     getConfig: () => configService.get(),
@@ -511,10 +571,13 @@ export async function createApp(
     permissionBroker,
     models: runtimeModels,
     workspaceRoot,
+    trust: trustStore,
+    requireTrust: requireWorkspaceTrust,
     migrationFailed: sessionMigrationFailed,
     generalMcp,
     memory,
     memoryRecaller,
+    requestLedger,
   });
   registerTraceRoutes(app, {
     sessionStore,

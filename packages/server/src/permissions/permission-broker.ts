@@ -2,9 +2,12 @@ import type { PermissionDecision } from "@agent2026/core";
 
 export type PermissionScope = "once" | "session";
 
+const DEFAULT_PERMISSION_TIMEOUT_MS = 60_000;
+
 type PendingEntry = {
   sessionId: string;
   toolName: string;
+  grantKey: string;
   runId: string;
   resolve: (decision: PermissionDecision) => void;
   reject: (error: Error) => void;
@@ -39,9 +42,11 @@ export class PermissionBroker {
       requestId: string;
       sessionId: string;
       toolName: string;
+      grantKey?: string;
       runId: string;
     },
     signal?: AbortSignal,
+    timeoutMs = DEFAULT_PERMISSION_TIMEOUT_MS,
   ): Promise<PermissionDecision> {
     if (signal?.aborted) {
       return Promise.reject(createAbortError());
@@ -76,8 +81,12 @@ export class PermissionBroker {
       const onAbort = (): void => {
         fail(createAbortError());
       };
+      const timer = setTimeout(() => {
+        finish(resolve, { allow: false });
+      }, timeoutMs);
 
       const cleanup = (): void => {
+        clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
       };
 
@@ -86,6 +95,7 @@ export class PermissionBroker {
       this.pending.set(input.requestId, {
         sessionId: input.sessionId,
         toolName: input.toolName,
+        grantKey: input.grantKey ?? input.toolName,
         runId: input.runId,
         resolve: (decision) => finish(resolve, decision),
         reject: fail,
@@ -105,11 +115,19 @@ export class PermissionBroker {
     }
 
     if (input.allow && input.scope === "session") {
-      this.allowSession(entry.sessionId, entry.toolName);
+      this.allowSession(entry.sessionId, entry.grantKey);
     }
 
     entry.resolve({ allow: input.allow });
     return true;
+  }
+
+  clearSession(sessionId: string): void {
+    this.sessionAllow.delete(sessionId);
+  }
+
+  clearAllows(): void {
+    this.sessionAllow.clear();
   }
 
   cancelRun(runId: string): void {

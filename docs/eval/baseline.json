@@ -1,0 +1,216 @@
+{
+  "version": "2026-12-27",
+  "liveModel": "incomplete",
+  "cases": [
+    {
+      "id": "conflict-1",
+      "category": "conflict",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "fixture-only"
+    },
+    {
+      "id": "conflict-2",
+      "category": "conflict",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "fixture-only"
+    },
+    {
+      "id": "conflict-3",
+      "category": "conflict",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "fixture-only"
+    },
+    {
+      "id": "conflict-4",
+      "category": "conflict",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "fixture-only"
+    },
+    {
+      "id": "conflict-5",
+      "category": "conflict",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "fixture-only"
+    },
+    {
+      "id": "interrupt-1",
+      "category": "interrupt",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "partial"
+    },
+    {
+      "id": "interrupt-2",
+      "category": "interrupt",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "partial"
+    },
+    {
+      "id": "interrupt-3",
+      "category": "interrupt",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "partial"
+    },
+    {
+      "id": "interrupt-4",
+      "category": "interrupt",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "partial"
+    },
+    {
+      "id": "interrupt-5",
+      "category": "interrupt",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "partial"
+    },
+    {
+      "id": "missing-1",
+      "category": "missing",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "partial"
+    },
+    {
+      "id": "missing-2",
+      "category": "missing",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "partial"
+    },
+    {
+      "id": "missing-3",
+      "category": "missing",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "partial"
+    },
+    {
+      "id": "missing-4",
+      "category": "missing",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "partial"
+    },
+    {
+      "id": "missing-5",
+      "category": "missing",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "partial"
+    },
+    {
+      "id": "normal-1",
+      "category": "normal",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "fixture-only"
+    },
+    {
+      "id": "normal-2",
+      "category": "normal",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "fixture-only"
+    },
+    {
+      "id": "normal-3",
+      "category": "normal",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "fixture-only"
+    },
+    {
+      "id": "normal-4",
+      "category": "normal",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "fixture-only"
+    },
+    {
+      "id": "normal-5",
+      "category": "normal",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "fixture-only"
+    },
+    {
+      "id": "oversize-1",
+      "category": "oversize",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "partial"
+    },
+    {
+      "id": "oversize-2",
+      "category": "oversize",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "partial"
+    },
+    {
+      "id": "oversize-3",
+      "category": "oversize",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "partial"
+    },
+    {
+      "id": "oversize-4",
+      "category": "oversize",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "partial"
+    },
+    {
+      "id": "oversize-5",
+      "category": "oversize",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "partial"
+    },
+    {
+      "id": "revised-1",
+      "category": "revised",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "fixture-only"
+    },
+    {
+      "id": "revised-2",
+      "category": "revised",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "fixture-only"
+    },
+    {
+      "id": "revised-3",
+      "category": "revised",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "fixture-only"
+    },
+    {
+      "id": "revised-4",
+      "category": "revised",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "fixture-only"
+    },
+    {
+      "id": "revised-5",
+      "category": "revised",
+      "fixtureReady": true,
+      "liveEval": "incomplete",
+      "capability": "fixture-only"
+    }
+  ]
+}

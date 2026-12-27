@@ -28,6 +28,8 @@ export type AssembledRuntime = {
   maxTurns: number;
   maxToolCalls?: number;
   thinkingLevel: ThinkingLevel;
+  runTimeoutMs: number;
+  noProgressLimit: number;
 };
 
 export function assembleRuntime(input: AssembleRuntimeInput): AssembledRuntime {
@@ -43,6 +45,7 @@ export function assembleRuntime(input: AssembleRuntimeInput): AssembledRuntime {
     ...createBuiltinAgentTools(
       workspaceRoot,
       agent.tools.builtin as BuiltinToolName[],
+      config.resources,
     ),
   ];
 
@@ -90,9 +93,24 @@ export function assembleRuntime(input: AssembleRuntimeInput): AssembledRuntime {
     modelRef: agent.model,
     tools,
     permissions: config.permissions,
-    systemPrompt: agent.systemPrompt,
+    systemPrompt: withEvidencePrompt(agent.systemPrompt, agent.tools.builtin),
     maxTurns,
     maxToolCalls,
     thinkingLevel: agent.thinkingLevel ?? "off",
+    runTimeoutMs: config.resources.runTimeoutMs,
+    noProgressLimit: config.resources.noProgressLimit,
   };
+}
+
+function withEvidencePrompt(systemPrompt: string, builtin: string[]): string {
+  const hasReadTools = builtin.some((name) =>
+    name === "read_file" || name === "list_dir" || name === "search_text",
+  );
+  if (!hasReadTools) {
+    return systemPrompt;
+  }
+  return [
+    systemPrompt,
+    "Workspace read tools return EVIDENCE lines with sourceId. Cite those sourceIds. When the user asks to compare documents, end with a fenced diff-report JSON block containing goal, coverage, diffs, pending, and next.",
+  ].join("\n\n");
 }

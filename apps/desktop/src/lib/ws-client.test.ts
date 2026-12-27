@@ -120,11 +120,12 @@ describe("parseRunEvent", () => {
 
 describe("createRunMessage", () => {
   it("builds the WS run request", () => {
-    expect(createRunMessage("s1", "hello")).toEqual({
+    expect(createRunMessage("s1", "hello")).toMatchObject({
       type: "run",
       sessionId: "s1",
       content: "hello",
     });
+    expect(createRunMessage("s1", "hello").requestId).toEqual(expect.any(String));
   });
 
   it("builds run extras plus steer and follow-up messages", () => {
@@ -133,20 +134,20 @@ describe("createRunMessage", () => {
         thinkingLevel: "low",
         images: [{ mimeType: "image/png", data: "abc" }],
       }),
-    ).toEqual({
+    ).toMatchObject({
       type: "run",
       sessionId: "s1",
       content: "hello",
       thinkingLevel: "low",
       images: [{ mimeType: "image/png", data: "abc" }],
     });
-    expect(createSteerMessage("s1", "r1", "wait", undefined)).toEqual({
+    expect(createSteerMessage("s1", "r1", "wait", undefined)).toMatchObject({
       type: "steer",
       sessionId: "s1",
       runId: "r1",
       content: "wait",
     });
-    expect(createFollowUpMessage("s1", "r1", "later")).toEqual({
+    expect(createFollowUpMessage("s1", "r1", "later")).toMatchObject({
       type: "follow_up",
       sessionId: "s1",
       runId: "r1",
@@ -158,11 +159,14 @@ describe("createRunMessage", () => {
 describe("createContinueMessage", () => {
   it("builds the WS continue request", async () => {
     const { createContinueMessage } = await import("./ws-client.js");
-    expect(createContinueMessage("s1", "low")).toEqual({
+    expect(createContinueMessage("s1", "low")).toMatchObject({
       type: "continue",
       sessionId: "s1",
       thinkingLevel: "low",
     });
+    expect(createContinueMessage("s1", "low").requestId).toEqual(
+      expect.any(String),
+    );
   });
 });
 

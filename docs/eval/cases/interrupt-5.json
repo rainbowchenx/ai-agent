@@ -1,0 +1,7 @@
+{
+  "id": "interrupt-5",
+  "category": "interrupt",
+  "kind": "compare-fixture",
+  "fixtureDir": "docs/eval/fixtures/interrupt-5",
+  "liveEval": "incomplete"
+}

@@ -35,11 +35,26 @@ export type RunEvent =
       toolName: string;
       arguments: unknown;
     }
-  | { type: "error"; runId: string; message: string }
+  | { type: "error"; runId: string; message: string; nextStep?: string }
   | {
       type: "run_end";
       runId: string;
       reason: "completed" | "stopped" | "error";
+      detail?: RunEndDetail;
+      taskOutcome?: TaskOutcome;
+      nextStep?: string;
     };
 
 export type RunEndReason = Extract<RunEvent, { type: "run_end" }>["reason"];
+
+export type RunEndDetail =
+  | "achieved"
+  | "budget_exhausted"
+  | "tool_limit"
+  | "tool_denied"
+  | "tool_failed"
+  | "missing_material"
+  | "stopped"
+  | "error";
+
+export type TaskOutcome = "achieved" | "partial" | "needs_input" | "unverifiable";

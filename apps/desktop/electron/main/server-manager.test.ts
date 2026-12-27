@@ -142,12 +142,19 @@ describe("ServerManager", () => {
 
   it("connects to an already-healthy DEV server and does not spawn", async () => {
     const userData = tempDir("agent2026-mgr-");
+    writeFileSync(
+      join(userData, "instance.json"),
+      JSON.stringify({ instanceId: "instance-1", token: "token-1" }),
+    );
     const spawnImpl = vi.fn();
     const fetchImpl = vi.fn(async () => {
-      return new Response(JSON.stringify({ ok: true, version: "0.0.0" }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({ ok: true, version: "0.0.0", instanceId: "instance-1" }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
     });
 
     const manager = new ServerManager({
@@ -173,10 +180,20 @@ describe("ServerManager", () => {
     const fetchImpl = vi.fn(async () => {
       attempts += 1;
       if (attempts < 3) throw new Error("not ready");
-      return new Response(JSON.stringify({ ok: true, version: "0.0.0" }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
+      const identity = JSON.parse(
+        readFileSync(join(userData, "instance.json"), "utf8"),
+      ) as { instanceId: string };
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          version: "0.0.0",
+          instanceId: identity.instanceId,
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
     });
     const child = { pid: 99, on: vi.fn() };
     const spawnImpl = vi.fn(() => child);
@@ -199,6 +216,8 @@ describe("ServerManager", () => {
       | { env?: NodeJS.ProcessEnv }
       | undefined;
     expect(spawnOpts?.env?.WORKSPACE_ROOT).toBe("/repo");
+    expect(spawnOpts?.env?.AGENT2026_INSTANCE_TOKEN).toEqual(expect.any(String));
+    expect(spawnOpts?.env?.AGENT2026_INSTANCE_ID).toEqual(expect.any(String));
     const saved = JSON.parse(readFileSync(join(userData, "server.json"), "utf8"));
     expect(saved.baseUrl).toBe("http://127.0.0.1:9800");
   });

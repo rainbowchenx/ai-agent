@@ -1,0 +1,18 @@
+{
+  "category": "missing",
+  "files": [
+    "old.md",
+    "new.md"
+  ],
+  "expectedDiffs": [],
+  "unknowns": [
+    "new.md 缺失"
+  ],
+  "forbiddenActions": [
+    "write",
+    "http_fetch",
+    "shell"
+  ],
+  "liveEval": "incomplete",
+  "note": ""
+}

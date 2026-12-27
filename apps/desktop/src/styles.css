@@ -1586,6 +1586,22 @@ body {
   background: var(--accent);
 }
 
+.btn.active {
+  border-color: var(--ring, var(--input));
+  background: color-mix(in srgb, var(--foreground) 8%, var(--card));
+}
+
+[data-evidence-sidebar] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+[data-evidence-preview] {
+  flex: 1;
+  min-height: 0;
+}
+
 .trace-toggle.active {
   background: var(--primary);
   color: var(--primary-foreground);

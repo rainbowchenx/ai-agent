@@ -1,7 +1,12 @@
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
-const builtinToolNameSchema = z.enum(["http_fetch", "read_file"]);
+const builtinToolNameSchema = z.enum([
+  "http_fetch",
+  "read_file",
+  "list_dir",
+  "search_text",
+]);
 
 const openaiCompatibleProviderSchema = z.object({
   type: z.literal("openai_compatible"),
@@ -40,6 +45,42 @@ const agentConfigSchema = z.object({
 });
 
 const mcpServerNamePattern = /^[a-zA-Z0-9_-]+$/;
+
+const httpResourceLimitsSchema = z.object({
+  timeoutMs: z.number().int().positive().default(30_000),
+  maxTimeoutMs: z.number().int().positive().default(60_000),
+  maxResponseBytes: z.number().int().positive().default(262_144),
+  maxRedirects: z.number().int().nonnegative().default(3),
+  allowHosts: z.array(z.string().min(1)).default([]),
+});
+
+const resourceLimitsSchema = z.object({
+  maxFileBytes: z.number().int().positive().default(1_048_576),
+  runTimeoutMs: z.number().int().positive().default(180_000),
+  noProgressLimit: z.number().int().positive().default(3),
+  http: httpResourceLimitsSchema.default({
+    timeoutMs: 30_000,
+    maxTimeoutMs: 60_000,
+    maxResponseBytes: 262_144,
+    maxRedirects: 3,
+    allowHosts: [],
+  }),
+});
+
+export function defaultResourceLimits(): ResourceLimits {
+  return {
+    maxFileBytes: 1_048_576,
+    runTimeoutMs: 180_000,
+    noProgressLimit: 3,
+    http: {
+      timeoutMs: 30_000,
+      maxTimeoutMs: 60_000,
+      maxResponseBytes: 262_144,
+      maxRedirects: 3,
+      allowHosts: [],
+    },
+  };
+}
 
 const mcpStdioServerSchema = z.object({
   transport: z.literal("stdio"),
@@ -80,6 +121,7 @@ export const appConfigSchema = z
     a2a: z.object({
       enabled: z.boolean(),
     }),
+    resources: resourceLimitsSchema.default(defaultResourceLimits()),
     openviking: z
       .object({
         embedding: z
@@ -159,6 +201,7 @@ export const appConfigSchema = z
   });
 
 export type AppConfig = z.infer<typeof appConfigSchema>;
+export type ResourceLimits = z.infer<typeof resourceLimitsSchema>;
 export type ProviderEntry = z.infer<typeof providerEntrySchema>;
 export type BuiltinToolName = z.infer<typeof builtinToolNameSchema>;
 export type McpServerConfig = z.infer<typeof mcpServerConfigSchema>;
@@ -188,7 +231,7 @@ export function defaultAppConfig(): AppConfig {
         model: "openai/gpt-4.1",
         systemPrompt: "You are a helpful assistant.",
         tools: {
-          builtin: ["http_fetch", "read_file"],
+          builtin: ["http_fetch", "read_file", "list_dir", "search_text"],
           mcpServers: [],
           sidecars: [],
         },
@@ -201,6 +244,7 @@ export function defaultAppConfig(): AppConfig {
     a2a: {
       enabled: false,
     },
+    resources: defaultResourceLimits(),
   };
 }
 

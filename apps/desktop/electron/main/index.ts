@@ -1,7 +1,7 @@
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { release } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, ipcMain, nativeTheme } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from "electron";
 import { ServerManager, findRepoRoot } from "./server-manager.js";
 import {
   resolveWindowMaterial,
@@ -14,9 +14,9 @@ let stopping = false;
 let windowMaterial: WindowMaterial = "none";
 
 function resolvePreloadPath(): string {
-  const mjs = join(__dirname, "../preload/index.mjs");
   const js = join(__dirname, "../preload/index.js");
-  return existsSync(mjs) ? mjs : js;
+  const mjs = join(__dirname, "../preload/index.mjs");
+  return existsSync(js) ? js : mjs;
 }
 
 function createBrowserWindow(material: WindowMaterial): BrowserWindow {
@@ -31,7 +31,7 @@ function createBrowserWindow(material: WindowMaterial): BrowserWindow {
       preload: resolvePreloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 }
@@ -63,6 +63,19 @@ function createWindow(): BrowserWindow {
   } else {
     void win.loadFile(join(__dirname, "../renderer/index.html"));
   }
+
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (event, url) => {
+    const allowed =
+      url.startsWith("file:") ||
+      Boolean(
+        process.env.ELECTRON_RENDERER_URL &&
+          url.startsWith(process.env.ELECTRON_RENDERER_URL),
+      );
+    if (!allowed) {
+      event.preventDefault();
+    }
+  });
 
   return win;
 }
@@ -101,15 +114,107 @@ app.whenReady().then(async () => {
   });
   await manager.start();
 
-  ipcMain.handle("server:getBaseUrl", () => {
+  const assertTrustedSender = (event: Electron.IpcMainInvokeEvent): void => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) {
+      throw new Error("Untrusted IPC caller");
+    }
+  };
+
+  ipcMain.handle("server:getBaseUrl", (event) => {
+    assertTrustedSender(event);
     if (!manager) {
       throw new Error("Server manager is not running");
     }
     return manager.getBaseUrl();
   });
 
-  ipcMain.handle("window:getMaterial", () => windowMaterial);
-  ipcMain.handle("window:setTheme", (_event, mode: unknown) => {
+  ipcMain.handle("server:getAuth", (event) => {
+    assertTrustedSender(event);
+    if (!manager) {
+      throw new Error("Server manager is not running");
+    }
+    return manager.getAuth();
+  });
+
+  ipcMain.handle("workspace:pickDirectory", async (event) => {
+    assertTrustedSender(event);
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const result = win
+      ? await dialog.showOpenDialog(win, { properties: ["openDirectory"] })
+      : await dialog.showOpenDialog({ properties: ["openDirectory"] });
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    return result.filePaths[0] ?? null;
+  });
+
+  ipcMain.handle("workspace:pickFiles", async (event) => {
+    assertTrustedSender(event);
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const options = {
+      properties: ["openFile", "multiSelections"] as Array<
+        "openFile" | "multiSelections"
+      >,
+      filters: [{ name: "Text", extensions: ["txt", "md", "markdown"] }],
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled) {
+      return [];
+    }
+    return result.filePaths;
+  });
+
+  ipcMain.handle("report:save", async (event, defaultName: unknown, content: unknown) => {
+    assertTrustedSender(event);
+    if (typeof defaultName !== "string" || typeof content !== "string") {
+      throw new Error("invalid report export");
+    }
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const result = win
+      ? await dialog.showSaveDialog(win, {
+          defaultPath: defaultName,
+          filters: [{ name: "Markdown", extensions: ["md"] }],
+        })
+      : await dialog.showSaveDialog({
+          defaultPath: defaultName,
+          filters: [{ name: "Markdown", extensions: ["md"] }],
+        });
+    if (result.canceled || !result.filePath) {
+      return false;
+    }
+    if (existsSync(result.filePath)) {
+      const confirm = win
+        ? await dialog.showMessageBox(win, {
+            type: "warning",
+            buttons: ["取消", "覆盖"],
+            defaultId: 0,
+            cancelId: 0,
+            message: "目标文件已存在，确认覆盖？",
+          })
+        : await dialog.showMessageBox({
+            type: "warning",
+            buttons: ["取消", "覆盖"],
+            defaultId: 0,
+            cancelId: 0,
+            message: "目标文件已存在，确认覆盖？",
+          });
+      if (confirm.response !== 1) {
+        return false;
+      }
+    }
+    writeFileSync(result.filePath, content, "utf8");
+    return true;
+  });
+
+  ipcMain.handle("window:getMaterial", (event) => {
+    assertTrustedSender(event);
+    return windowMaterial;
+  });
+  ipcMain.handle("window:setTheme", (event, mode: unknown) => {
+    assertTrustedSender(event);
     if (mode === "light" || mode === "dark" || mode === "system") {
       nativeTheme.themeSource = mode;
     }

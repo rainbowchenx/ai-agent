@@ -18,9 +18,17 @@ describe("createBuiltinAgentTools read_file", () => {
     const [readFile] = createBuiltinAgentTools(workspaceRoot, ["read_file"]);
     const result = await readFile.execute("tc-1", { path: "hello.txt" });
 
-    expect(result).toEqual({
-      content: [{ type: "text", text: "hello world" }],
-      details: undefined,
+    expect(result.content[0]).toMatchObject({ type: "text" });
+    expect(String((result.content[0] as { text: string }).text)).toContain(
+      "hello world",
+    );
+    expect(String((result.content[0] as { text: string }).text)).toContain(
+      "EVIDENCE ",
+    );
+    expect(result.details).toMatchObject({
+      path: "hello.txt",
+      excerpt: "hello world",
+      complete: true,
     });
   });
 
@@ -32,6 +40,15 @@ describe("createBuiltinAgentTools read_file", () => {
     await expect(
       readFile.execute("tc-2", { path: "../secret.txt" }),
     ).rejects.toThrow(/path traversal|outside workspace/i);
+  });
+
+  it("rejects sensitive credential files", async () => {
+    workspaceRoot = await mkdtemp(join(tmpdir(), "pi-read-file-"));
+    await writeFile(join(workspaceRoot, ".env"), "SECRET=1", "utf8");
+    const [readFile] = createBuiltinAgentTools(workspaceRoot, ["read_file"]);
+    await expect(readFile.execute("tc-3", { path: ".env" })).rejects.toThrow(
+      /sensitive file rejected/i,
+    );
   });
 
   it("returns only tools named in enabled, in filter order", () => {

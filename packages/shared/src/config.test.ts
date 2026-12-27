@@ -317,6 +317,15 @@ describe("parseAppConfig", () => {
     ).toThrow();
   });
 
+  it("fills resource limit defaults when the block is omitted", () => {
+    const config = parseAppConfig(defaultAppConfig());
+    expect(config.resources.maxFileBytes).toBe(1_048_576);
+    expect(config.resources.runTimeoutMs).toBe(180_000);
+    expect(config.resources.noProgressLimit).toBe(3);
+    expect(config.resources.http.allowHosts).toEqual([]);
+    expect(config.resources.http.maxRedirects).toBe(3);
+  });
+
   it("rejects illegal mcpServers key characters", () => {
     expect(() =>
       parseAppConfig({

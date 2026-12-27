@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type {
   CreateSessionResponse,
   DistillStatusView,
@@ -265,6 +265,45 @@ describe("run completed enqueues memory distill", () => {
     expect(events.at(-1)).toMatchObject({
       type: "run_end",
       reason: "error",
+    });
+    expect(memory.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("does not enqueue when a completed run is only partial", async () => {
+    const memory = mockMemory();
+    const app = await appWith(({ faux }) => {
+      faux.setResponses([
+        fauxAssistantMessage(
+          [fauxToolCall("read_file", { path: "missing.txt" })],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("could not read the file"),
+      ]);
+    }, memory);
+
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "distill partial" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+
+    const ws = await app.injectWS("/ws");
+    const pending = collectUntilEnd(ws);
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "read missing.txt",
+      } satisfies WsClientMessage),
+    );
+    const events = await pending;
+    ws.terminate();
+
+    expect(events.at(-1)).toMatchObject({
+      type: "run_end",
+      reason: "completed",
+      taskOutcome: "partial",
     });
     expect(memory.enqueue).not.toHaveBeenCalled();
   });

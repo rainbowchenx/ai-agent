@@ -10,6 +10,26 @@ import { canShowCompact, countUserTurns } from "@/lib/compact-context";
 import { canShowContinue } from "@/lib/continue-run";
 import { useSessionStore } from "@/stores/session-store";
 
+function toWorkspaceRelative(
+  filePath: string,
+  workspaceRoot: string,
+): string | null {
+  const normalize = (value: string) =>
+    value.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const file = normalize(filePath);
+  const root = normalize(workspaceRoot);
+  if (file === root) {
+    return ".";
+  }
+  if (!file.startsWith(`${root}/`)) {
+    return null;
+  }
+  return filePath
+    .slice(workspaceRoot.length)
+    .replace(/^[\\/]/, "")
+    .replace(/\\/g, "/");
+}
+
 export function Composer() {
   const selectedSessionId = useSessionStore((s) => s.selectedSessionId);
   const status = useSessionStore((s) => s.run.status);
@@ -21,8 +41,16 @@ export function Composer() {
   const compacting = useSessionStore((s) => s.compacting);
   const compactLockedTurns = useSessionStore((s) => s.compactLockedTurns);
   const items = useSessionStore((s) => s.run.items);
+  const sessions = useSessionStore((s) => s.sessions);
+  const selectedWorkspace = sessions.find(
+    (item) => item.id === selectedSessionId,
+  )?.workspaceRoot;
   const sessionRuns = useSessionStore((s) => s.sessionRuns);
   const stopCurrentRun = useSessionStore((s) => s.stopCurrentRun);
+  const interrupt = useSessionStore((s) => s.interrupt);
+  const confirmInterruptContinue = useSessionStore(
+    (s) => s.confirmInterruptContinue,
+  );
   const [value, setValue] = useState("");
   const [images, setImages] = useState<ComposerImage[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -120,7 +148,33 @@ export function Composer() {
       onSubmit={onSubmit}
       className="flex min-w-0 flex-col gap-2 p-3"
     >
-      {canContinue || canCompact ? (
+      {interrupt ? (
+        <div
+          className="flex min-w-0 flex-wrap items-center gap-2 text-sm"
+          data-interrupt-banner
+        >
+          <span>
+            上次运行已中断（
+            {interrupt.reason === "disconnected"
+              ? "连接断开"
+              : interrupt.reason === "stopped"
+                ? "已停止"
+                : "出错"}
+            ）。确认后从最近可靠位置继续。
+          </span>
+          <Button
+            type="button"
+            data-interrupt-confirm
+            onClick={() => {
+              confirmInterruptContinue();
+              sendContinue();
+            }}
+          >
+            确认并继续
+          </Button>
+        </div>
+      ) : null}
+      {!interrupt && (canContinue || canCompact) ? (
         <div className="flex min-w-0 items-center gap-2">
           {canContinue ? (
             <Button
@@ -186,6 +240,46 @@ export function Composer() {
           onClick={() => fileRef.current?.click()}
         >
           附图
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          data-composer-pick-files
+          disabled={!selectedSessionId}
+          onClick={() => {
+            void (async () => {
+              try {
+                const picked = await window.agentDesktop.pickWorkspaceFiles();
+                if (picked.length === 0) {
+                  return;
+                }
+                if (!selectedWorkspace) {
+                  useSessionStore.setState({ error: "请先选择并确认工作区" });
+                  return;
+                }
+                const relatives = picked.map((filePath) =>
+                  toWorkspaceRelative(filePath, selectedWorkspace),
+                );
+                if (relatives.some((item) => item === null)) {
+                  useSessionStore.setState({
+                    error: "只能选择当前工作区内的文本文件",
+                  });
+                  return;
+                }
+                const insertion = relatives.filter(Boolean).join(" ");
+                setValue((current) =>
+                  current.trim() ? `${current.trim()} ${insertion}` : insertion,
+                );
+                useSessionStore.setState({ error: null });
+              } catch (err) {
+                useSessionStore.setState({
+                  error: err instanceof Error ? err.message : String(err),
+                });
+              }
+            })();
+          }}
+        >
+          选文件
         </Button>
         <Input
           data-composer-input

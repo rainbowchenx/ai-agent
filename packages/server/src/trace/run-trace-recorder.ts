@@ -1,4 +1,5 @@
 import type { MessageUsage, RunEvent } from "@agent2026/shared";
+import { redactSecrets } from "../privacy/redact.js";
 import type { TraceRunStatus } from "../store/sqlite-trace-port.js";
 
 export type RunTraceRecorderPort = {
@@ -129,7 +130,7 @@ export function createRunTraceRecorder(port: RunTraceRecorderPort): {
         await port.endSpan({
           spanId,
           status: event.isError ? "error" : "ok",
-          metadata: { summary: event.result.slice(0, 200) },
+          metadata: { summary: redactSecrets(event.result).slice(0, 200) },
         });
         return;
       }
