@@ -10,21 +10,25 @@ export function App() {
   const init = useSessionStore((s) => s.init);
   const view = useUiStore((s) => s.view);
   const hydrateTheme = useUiStore((s) => s.hydrateTheme);
+  const hydrateWindowChrome = useUiStore((s) => s.hydrateWindowChrome);
 
   useEffect(() => {
     hydrateTheme();
+    void hydrateWindowChrome();
     void init();
-  }, [hydrateTheme, init]);
+  }, [hydrateTheme, hydrateWindowChrome, init]);
 
   return (
     <AppShell>
-      {view === "settings" ? (
-        <SettingsPage />
-      ) : view === "memory" ? (
-        <MemoryBrowserPage />
-      ) : (
-        <Workbench />
-      )}
+      <div className="view-stage" data-view={view} key={view}>
+        {view === "settings" ? (
+          <SettingsPage />
+        ) : view === "memory" ? (
+          <MemoryBrowserPage />
+        ) : (
+          <Workbench />
+        )}
+      </div>
     </AppShell>
   );
 }

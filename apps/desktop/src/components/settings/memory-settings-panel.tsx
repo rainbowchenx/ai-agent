@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type {
   AppConfig,
+  DistillLastStatus,
   DistillStatusView,
   OpenVikingStatus,
 } from "@agent2026/shared";
@@ -11,6 +12,22 @@ const OPENVIKING_RUNTIME_README_URL =
   "https://github.com/rainbowchenx/ai-agent/blob/main/packages/openviking-runtime/README.md";
 const OPENVIKING_MCP_URL_DISPLAY = "http://127.0.0.1:1933/mcp";
 const DEFAULT_EMBEDDING_API_KEY_ENV = "OPENVIKING_EMBEDDING_API_KEY";
+
+function statusLabel(status: OpenVikingStatus): string {
+  switch (status) {
+    case "ready":
+      return "已就绪";
+    case "starting":
+      return "启动中";
+    case "needs_config":
+      return "需配置";
+    case "error":
+      return "出错";
+    case "stopped":
+    default:
+      return "未启动";
+  }
+}
 
 function statusPillClass(status: OpenVikingStatus): string {
   switch (status) {
@@ -47,11 +64,27 @@ function statusDetailText(
   return null;
 }
 
+function distillLastStatusLabel(status: DistillLastStatus): string {
+  switch (status) {
+    case "running":
+      return "进行中";
+    case "ok":
+      return "成功";
+    case "error":
+      return "失败";
+    case "skipped":
+      return "已跳过";
+    case "idle":
+    default:
+      return "空闲";
+  }
+}
+
 function distillStatusText(status: DistillStatusView): string | null {
   if (status.lastStatus === "idle") {
     return null;
   }
-  const parts: string[] = [`上次提炼：${status.lastStatus}`];
+  const parts: string[] = [`上次提炼：${distillLastStatusLabel(status.lastStatus)}`];
   if (status.lastWritten != null) {
     parts.push(`写入 ${status.lastWritten}`);
   }
@@ -176,7 +209,7 @@ export function MemorySettingsPanel({
         <div className="switch-label">
           <span className="switch-title">启用 OpenViking</span>
           <span className="switch-desc">
-            开启后由记忆门面做蒸馏、召回与浏览；对话工具不含 openviking
+            开启后可蒸馏、召回和浏览长期记忆。
           </span>
         </div>
         <label className="switch" aria-label="启用 OpenViking">
@@ -199,10 +232,12 @@ export function MemorySettingsPanel({
             将本轮对话要点写入 OpenViking（需服务就绪）
           </span>
           {!ovReady ? (
-            <span className="switch-desc memory-distill-inactive">
+            <span className="switch-status memory-distill-inactive" data-tone="warn">
               当前未生效：OpenViking 未就绪
             </span>
-          ) : null}
+          ) : (
+            <span className="switch-status">当前已生效</span>
+          )}
           {lastDistill ? (
             <span className="switch-desc memory-distill-last">{lastDistill}</span>
           ) : null}
@@ -227,10 +262,12 @@ export function MemorySettingsPanel({
             开新对话时检索相关冻结记忆并注入；同会话复用，线索句可刷新
           </span>
           {!ovReady ? (
-            <span className="switch-desc memory-distill-inactive">
+            <span className="switch-status memory-distill-inactive" data-tone="warn">
               当前未生效：OpenViking 未就绪
             </span>
-          ) : null}
+          ) : (
+            <span className="switch-status">当前已生效</span>
+          )}
         </div>
         <label className="switch" aria-label="自动召回长期记忆">
           <input
@@ -357,7 +394,7 @@ export function MemorySettingsPanel({
         <div className="memory-status-left">
           <div className={`mcp-status-pill ${statusPillClass(status)}`}>
             <span className="mcp-status-dot" aria-hidden />
-            <span className="memory-status-badge">{status}</span>
+            <span className="memory-status-badge">{statusLabel(status)}</span>
           </div>
           {detail ? <span className="memory-status-detail">{detail}</span> : null}
         </div>

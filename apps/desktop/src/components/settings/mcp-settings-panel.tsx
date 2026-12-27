@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
+import { GlassSelect } from "@/components/ui/select";
 import { useSettingsStore } from "@/stores/settings-store";
 
 type McpFormState = {
@@ -45,15 +46,15 @@ const EMPTY_FORM: McpFormState = {
 function statusLabel(status: McpServerStatusView["status"]): string {
   switch (status) {
     case "ready":
-      return "ready";
+      return "已就绪";
     case "connecting":
-      return "connecting";
+      return "连接中";
     case "error":
-      return "error";
+      return "出错";
     case "disabled":
-      return "disabled";
+      return "已禁用";
     case "closed":
-      return "closed";
+      return "未连接";
     default:
       return status;
   }
@@ -462,20 +463,21 @@ export function McpSettingsPanel({
               <label className="field-label" htmlFor="mcp-transport">
                 传输类型
               </label>
-              <select
+              <GlassSelect
                 id="mcp-transport"
                 className="select"
                 value={form.transport}
-                onChange={(event) =>
+                options={[
+                  { value: "stdio", label: "stdio" },
+                  { value: "http", label: "http" },
+                ]}
+                onValueChange={(next) =>
                   setForm((prev) => ({
                     ...prev,
-                    transport: event.target.value as "stdio" | "http",
+                    transport: next as "stdio" | "http",
                   }))
                 }
-              >
-                <option value="stdio">stdio</option>
-                <option value="http">http</option>
-              </select>
+              />
             </div>
           </div>
 

@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 export type AppView = "workbench" | "settings" | "memory";
 export type ThemeMode = "light" | "dark" | "system";
+export type WindowMaterial = "mica" | "vibrancy" | "none";
 
 const THEME_KEY = "agent2026.theme";
 
@@ -28,6 +29,27 @@ export function applyTheme(mode: ThemeMode): void {
   }
 }
 
+function applyWindowMaterial(material: WindowMaterial): void {
+  document.documentElement.dataset.windowMaterial = material;
+}
+
+async function syncNativeTheme(mode: ThemeMode): Promise<void> {
+  if (window.agentDesktop?.setNativeTheme) {
+    await window.agentDesktop.setNativeTheme(mode);
+  }
+}
+
+async function hydrateWindowMaterial(): Promise<void> {
+  try {
+    const material = window.agentDesktop?.getWindowMaterial
+      ? await window.agentDesktop.getWindowMaterial()
+      : "none";
+    applyWindowMaterial(material);
+  } catch {
+    applyWindowMaterial("none");
+  }
+}
+
 type UiStore = {
   view: AppView;
   theme: ThemeMode;
@@ -36,6 +58,7 @@ type UiStore = {
   setTheme: (theme: ThemeMode) => void;
   setSettingsSection: (id: string) => void;
   hydrateTheme: () => void;
+  hydrateWindowChrome: () => Promise<void>;
 };
 
 export const useUiStore = create<UiStore>((set) => ({
@@ -47,6 +70,9 @@ export const useUiStore = create<UiStore>((set) => ({
     localStorage.setItem(THEME_KEY, theme);
     applyTheme(theme);
     set({ theme });
+    void syncNativeTheme(theme).then(() => {
+      applyTheme(theme);
+    });
   },
   setSettingsSection: (settingsSection) => set({ settingsSection }),
   hydrateTheme: () => {
@@ -55,5 +81,11 @@ export const useUiStore = create<UiStore>((set) => ({
       raw === "light" || raw === "dark" || raw === "system" ? raw : "dark";
     applyTheme(theme);
     set({ theme });
+  },
+  hydrateWindowChrome: async () => {
+    const theme = useUiStore.getState().theme;
+    await syncNativeTheme(theme);
+    applyTheme(theme);
+    await hydrateWindowMaterial();
   },
 }));

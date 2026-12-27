@@ -110,6 +110,17 @@ export async function waitForRunStatus(
   ).toContainText(`· ${status}`, { timeout });
 }
 
+export async function chooseGlassOption(
+  window: Page,
+  trigger: string,
+  value: string,
+): Promise<void> {
+  await window.locator(trigger).click();
+  const option = window.locator(`[role="option"][data-value="${value}"]`);
+  await expect(option).toBeVisible();
+  await option.click();
+}
+
 export async function setPermissionMode(
   window: Page,
   mode: "default" | "ask_all" | "allowlist",
@@ -117,7 +128,7 @@ export async function setPermissionMode(
   await window.locator('[data-nav="设置"]').click();
   await expect(window.locator("[data-settings-page]")).toBeVisible();
   await window.locator('[data-settings-nav="section-permissions"]').click();
-  await window.locator("#perm-mode").selectOption(mode);
+  await chooseGlassOption(window, "#perm-mode", mode);
   await window.locator("[data-settings-save-permissions]").click();
   await expect(window.locator("[data-settings-hint]")).toContainText("已保存");
 }

@@ -22,7 +22,7 @@ export function SettingsSection({
         <h2 className="text-[20px] font-bold tracking-[-0.2px] text-[#f5f5f7]">
           {title}
         </h2>
-        <p className="mt-1.5 text-sm text-[#8e8e93]">{description}</p>
+        <p className="mt-1.5 text-sm text-[var(--muted-foreground)]">{description}</p>
       </header>
       <div className="space-y-5 px-7 py-6">{children}</div>
     </section>
@@ -58,14 +58,14 @@ export function SettingsField({
     <label className={cn("block space-y-2", className)}>
       <SettingsLabel>{label}</SettingsLabel>
       {children}
-      {hint ? <p className="text-xs text-[#8e8e93]">{hint}</p> : null}
+      {hint ? <p className="text-xs text-[var(--muted-foreground)]">{hint}</p> : null}
     </label>
   );
 }
 
 export function settingsControlClassName(extra?: string) {
   return cn(
-    "h-10 w-full rounded-[19.2px] border border-[#3a3a3c] bg-black px-[15px] text-sm text-[#f5f5f7] outline-none placeholder:text-[#8e8e93] focus-visible:ring-1 focus-visible:ring-[#2e8dff]",
+        "h-10 w-full rounded-[19.2px] border border-[#3a3a3c] bg-black px-[15px] text-sm text-[#f5f5f7] outline-none placeholder:text-[var(--muted-foreground)] focus-visible:ring-1 focus-visible:ring-[#2e8dff]",
     extra,
   );
 }

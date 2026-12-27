@@ -1,8 +1,9 @@
 import type { AppConfig } from "@agent2026/shared";
-import { ChevronDown, User } from "lucide-react";
+import { User } from "lucide-react";
 import { useState } from "react";
 import { useSessionStore } from "@/stores/session-store";
 import { useUiStore } from "@/stores/ui-store";
+import { GlassSelect } from "@/components/ui/select";
 import { ChatPane } from "./chat-pane";
 import { RunDetails } from "./run-details";
 import { SessionList } from "./session-list";
@@ -49,25 +50,17 @@ export function Workbench() {
     <div className="flex h-full min-h-0 flex-col" data-workbench>
       <header className="topbar">
         <span className="topbar-title">Agent 工作台</span>
-        <label className="model-switcher-trigger">
-          <select
-            className="model-switcher-select font-mono text-xs"
-            value={currentModel}
-            disabled={!config || switching}
-            aria-label="选择默认模型"
-            data-current-model={currentModel}
-            onChange={(e) => {
-              void onModelChange(e.target.value);
-            }}
-          >
-            {modelOptions.map((model) => (
-              <option key={model} value={model}>
-                {model}
-              </option>
-            ))}
-          </select>
-          <ChevronDown width={14} height={14} aria-hidden />
-        </label>
+        <GlassSelect
+          className="model-switcher-trigger font-mono text-xs"
+          value={currentModel}
+          disabled={!config || switching}
+          aria-label="选择默认模型"
+          data-current-model={currentModel}
+          options={modelOptions.map((model) => ({ value: model, label: model }))}
+          onValueChange={(next) => {
+            void onModelChange(next);
+          }}
+        />
         <button
           type="button"
           className="btn btn-secondary btn-sm"
