@@ -141,6 +141,51 @@ export function appendThinkingHistory(
   writeFileSync(path, `${lines.join("\n")}\n`);
 }
 
+export function appendTurnHistory(sessionId: string, turns: number): void {
+  const path = join(homedir(), ".agent2026", "pi-sessions", `${sessionId}.jsonl`);
+  const lines = readFileSync(path, "utf8").trimEnd().split(/\r?\n/);
+  const now = new Date().toISOString();
+  for (let i = 1; i <= turns; i += 1) {
+    lines.push(
+      JSON.stringify({
+        type: "message",
+        id: `e2e-turn-user-${i}-${Date.now()}`,
+        createdAt: now,
+        message: {
+          role: "user",
+          content: `E2E_TURN_USER_${i}`,
+          timestamp: Date.now(),
+        },
+      }),
+    );
+    lines.push(
+      JSON.stringify({
+        type: "message",
+        id: `e2e-turn-assistant-${i}-${Date.now()}`,
+        createdAt: now,
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: `E2E_TURN_ASSISTANT_${i}` }],
+          api: "e2e",
+          provider: "e2e",
+          model: "e2e",
+          usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "stop",
+          timestamp: Date.now(),
+        },
+      }),
+    );
+  }
+  writeFileSync(path, `${lines.join("\n")}\n`);
+}
+
 export function appendUsageHistory(
   sessionId: string,
   text: string,

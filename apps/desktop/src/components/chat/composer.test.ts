@@ -23,6 +23,11 @@ describe("composer runId window", () => {
     expect(source).not.toMatch(/sendContinue\(\);\s*clearComposer\(\);/);
   });
 
+  it("exposes a compact button that does not clear the draft", () => {
+    expect(source).toContain("data-compact-context");
+    expect(source).not.toMatch(/compactCurrentSession\(\);\s*clearComposer\(\);/);
+  });
+
   it("does not clear the draft before steer or follow-up is accepted", () => {
     expect(source).toMatch(/if\s*\(\s*running\s*&&\s*!runId\s*\)/);
     expect(source).not.toMatch(

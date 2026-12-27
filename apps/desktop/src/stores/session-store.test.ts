@@ -10,8 +10,10 @@ const listSessionRuns = vi.fn();
 const getSession = vi.fn();
 const patchSession = vi.fn();
 const deleteSessionApi = vi.fn();
+const compactSessionApi = vi.fn();
 
 vi.mock("@/lib/api", () => ({
+  compactSession: (...args: unknown[]) => compactSessionApi(...args),
   createSession: vi.fn(),
   deleteSession: (...args: unknown[]) => deleteSessionApi(...args),
   fetchConfig: (...args: unknown[]) => fetchConfig(...args),
@@ -95,6 +97,7 @@ describe("session store", () => {
     getSession.mockResolvedValue({ id: "s1", messages: [] });
     patchSession.mockReset();
     deleteSessionApi.mockReset();
+    compactSessionApi.mockReset();
     sendSteer.mockReset();
     sendFollowUp.mockReset();
     sendRun.mockReset();
@@ -656,5 +659,58 @@ describe("session store", () => {
       useSessionStore.getState().run.items.some((item) => item.kind === "user"),
     ).toBe(false);
     expect(useSessionStore.getState().run.status).toBe("running");
+  });
+
+  it("sends continue after a stopped run without adding a user bubble", async () => {
+    const { useSessionStore } = await import("./session-store.js");
+    await useSessionStore.getState().init();
+    useSessionStore.setState({
+      selectedSessionId: "s1",
+      thinkingLevel: "low",
+      run: {
+        ...emptyProjection(),
+        sessionId: "s1",
+        status: "stopped",
+        runId: "r1",
+      },
+    });
+
+    expect(useSessionStore.getState().sendContinue()).toBe(true);
+    expect(sendContinue).toHaveBeenCalledWith("s1", "low");
+    expect(useSessionStore.getState().run.status).toBe("running");
+  });
+
+  it("inserts a compact notice after a successful manual compact", async () => {
+    const { useSessionStore } = await import("./session-store.js");
+    compactSessionApi.mockResolvedValue({
+      compacted: true,
+      message: "已压缩较早上下文，完整记录仍可回看",
+    });
+    useSessionStore.setState({
+      baseUrl: "http://127.0.0.1:9800",
+      selectedSessionId: "s1",
+      compacting: false,
+      compactLockedTurns: null,
+      run: {
+        ...emptyProjection(),
+        sessionId: "s1",
+        status: "completed",
+        items: [
+          { kind: "user", id: "u1", content: "1" },
+          { kind: "user", id: "u2", content: "2" },
+          { kind: "user", id: "u3", content: "3" },
+          { kind: "user", id: "u4", content: "4" },
+          { kind: "user", id: "u5", content: "5" },
+        ],
+      },
+    });
+
+    await expect(useSessionStore.getState().compactCurrentSession()).resolves.toBe(
+      true,
+    );
+    expect(compactSessionApi).toHaveBeenCalledWith("http://127.0.0.1:9800", "s1");
+    expect(
+      useSessionStore.getState().run.items.some((item) => item.kind === "compact"),
+    ).toBe(true);
   });
 });

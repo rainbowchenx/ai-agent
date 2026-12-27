@@ -6,6 +6,7 @@ import {
   validateComposerImages,
   type ComposerImage,
 } from "@/lib/composer-images";
+import { canShowCompact, countUserTurns } from "@/lib/compact-context";
 import { canShowContinue } from "@/lib/continue-run";
 import { useSessionStore } from "@/stores/session-store";
 
@@ -16,16 +17,31 @@ export function Composer() {
   const sendMessage = useSessionStore((s) => s.sendMessage);
   const sendFollowUp = useSessionStore((s) => s.sendFollowUp);
   const sendContinue = useSessionStore((s) => s.sendContinue);
+  const compactCurrentSession = useSessionStore((s) => s.compactCurrentSession);
+  const compacting = useSessionStore((s) => s.compacting);
+  const compactLockedTurns = useSessionStore((s) => s.compactLockedTurns);
+  const items = useSessionStore((s) => s.run.items);
   const sessionRuns = useSessionStore((s) => s.sessionRuns);
   const stopCurrentRun = useSessionStore((s) => s.stopCurrentRun);
   const [value, setValue] = useState("");
   const [images, setImages] = useState<ComposerImage[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const running = status === "running";
-  const canContinue = canShowContinue({
+  const userTurnCount = countUserTurns(items);
+  const canContinue =
+    !compacting &&
+    canShowContinue({
+      selectedSessionId,
+      status,
+      latestRunStatus: sessionRuns[0]?.status,
+    });
+  const canCompact = canShowCompact({
     selectedSessionId,
     status,
-    latestRunStatus: sessionRuns[0]?.status,
+    userTurnCount,
+    compacting,
+    compactLocked:
+      compactLockedTurns !== null && userTurnCount <= compactLockedTurns,
   });
 
   function payloadImages() {
@@ -104,16 +120,32 @@ export function Composer() {
       onSubmit={onSubmit}
       className="flex min-w-0 flex-col gap-2 p-3"
     >
-      {canContinue ? (
-        <Button
-          type="button"
-          data-continue-run
-          onClick={() => {
-            sendContinue();
-          }}
-        >
-          继续
-        </Button>
+      {canContinue || canCompact ? (
+        <div className="flex min-w-0 items-center gap-2">
+          {canContinue ? (
+            <Button
+              type="button"
+              data-continue-run
+              onClick={() => {
+                sendContinue();
+              }}
+            >
+              继续
+            </Button>
+          ) : null}
+          {canCompact ? (
+            <Button
+              type="button"
+              variant="secondary"
+              data-compact-context
+              onClick={() => {
+                void compactCurrentSession();
+              }}
+            >
+              压缩上下文
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {images.length > 0 ? (
         <div className="composer-previews">
