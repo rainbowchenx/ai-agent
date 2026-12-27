@@ -8,8 +8,11 @@ export function canShowContinue(input: {
   if (!input.selectedSessionId || input.status === "running") {
     return false;
   }
-  if (input.status === "error") {
+  if (input.status === "error" || input.status === "stopped") {
     return true;
   }
-  return input.status === "idle" && input.latestRunStatus === "error";
+  return (
+    input.status === "idle" &&
+    (input.latestRunStatus === "error" || input.latestRunStatus === "stopped")
+  );
 }

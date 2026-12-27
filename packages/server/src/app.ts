@@ -499,6 +499,9 @@ export async function createApp(
     tracePort,
     memoryRecaller,
     migrationFailed: sessionMigrationFailed,
+    getConfig: () => configService.get(),
+    models: runtimeModels,
+    workspaceRoot,
   });
   registerRunRoutes(app, {
     getConfig: () => configService.get(),

@@ -56,6 +56,7 @@ export {
   type GetSessionResponse,
   type PatchSessionRequest,
   type PatchSessionResponse,
+  type CompactSessionResponse,
   type DeleteSessionResponse,
   type HealthResponse,
   type ImageAttachment,

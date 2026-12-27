@@ -8,6 +8,7 @@ import {
 } from "@earendil-works/pi-ai";
 import type {
   AppConfig,
+  CompactSessionResponse,
   CreateSessionResponse,
   GetRunTraceResponse,
   GetSessionResponse,
@@ -803,7 +804,7 @@ describe("WebSocket run + stop", () => {
     expect(body.messages.some((m) => m.role === "tool")).toBe(true);
   });
 
-  it("after stop during tool-call streaming, GET session has no unpaired toolCalls", async () => {
+  it("after stop during tool-call streaming, GET session keeps unpaired toolCalls", async () => {
     dir = await mkdtemp(join(tmpdir(), "agent2026-runs-"));
     const runtime = createFauxAppModels({ tokensPerSecond: 4 });
     runtime.faux.setResponses([
@@ -899,7 +900,7 @@ describe("WebSocket run + stop", () => {
       url: `/sessions/${sessionId}`,
     });
     const body = session.json<GetSessionResponse>();
-    expect(unpairedToolCallAssistants(body.messages)).toEqual([]);
+    expect(unpairedToolCallAssistants(body.messages).length).toBeGreaterThan(0);
   });
 
   it("ask_all: WS disconnect while waiting cancels without tool execution", async () => {
@@ -1970,7 +1971,7 @@ describe("WebSocket run + stop", () => {
     expect(messages.at(-1)?.content).toBe("recovered");
   });
 
-  it("rejects continue after a completed or stopped run", async () => {
+  it("rejects continue after a completed run", async () => {
     const app = await appWithFaux(({ faux }) => {
       faux.setResponses([fauxAssistantMessage("ok")]);
     });
@@ -2001,8 +2002,10 @@ describe("WebSocket run + stop", () => {
     expect(events.some((event) => event.type === "error")).toBe(true);
   });
 
-  it("rejects continue after a stopped run", async () => {
+  it("continues after a stopped run without appending a new user message", async () => {
+    let fauxRef: ReturnType<typeof createFauxAppModels>["faux"] | undefined;
     const app = await appWithFaux(({ faux }) => {
+      fauxRef = faux;
       faux.setResponses([
         async (_context, options) => {
           await abortableDelay(10_000, options?.signal);
@@ -2050,14 +2053,30 @@ describe("WebSocket run + stop", () => {
     await app.inject({ method: "POST", url: `/runs/${runId}/stop` });
     await ended;
     runWs.terminate();
+    fauxRef?.setResponses([fauxAssistantMessage("resumed")]);
 
     const continueWs = await app.injectWS("/ws");
     const continuePending = collectUntilEnd(continueWs);
     continueWs.send(JSON.stringify({ type: "continue", sessionId }));
     const continueEvents = await continuePending;
     continueWs.terminate();
-    expect(continueEvents.some((event) => event.type === "run_start")).toBe(false);
-    expect(continueEvents.some((event) => event.type === "error")).toBe(true);
+    expect(continueEvents.at(-1)).toMatchObject({
+      type: "run_end",
+      reason: "completed",
+    });
+    expect(
+      continueEvents
+        .filter((event) => event.type === "message_delta")
+        .map((event) => (event.type === "message_delta" ? event.delta : ""))
+        .join(""),
+    ).toContain("resumed");
+    const session = await app.inject({
+      method: "GET",
+      url: `/sessions/${sessionId}`,
+    });
+    const messages = session.json<GetSessionResponse>().messages;
+    expect(messages.filter((message) => message.role === "user")).toHaveLength(1);
+    expect(messages.at(-1)?.content).toBe("resumed");
   });
 
   it("rejects continue while the session is busy", async () => {
@@ -2278,6 +2297,113 @@ describe("WebSocket run + stop", () => {
       .messages.map((message) => message.content);
     expect(contents).toContain("keep-user-1");
     expect(contents).toContain("keep-assistant-5");
+  });
+
+  it("manually compacts more than 4 turns without rewriting JSONL", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("manual summary")]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "manual-compact" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const store = new JsonlPiSessionStore(join(dir, "pi-sessions"));
+    for (let i = 1; i <= 5; i += 1) {
+      await store.appendMessages(sessionId, [
+        { role: "user", content: `manual-user-${i}`, timestamp: Date.now() },
+        {
+          role: "assistant",
+          content: [{ type: "text", text: `manual-assistant-${i}` }],
+          api: "faux",
+          provider: "openai",
+          model: "gpt-4.1",
+          usage: {
+            input: 1,
+            output: 1,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 2,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "stop",
+          timestamp: Date.now(),
+        },
+      ]);
+    }
+
+    const compact = await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/compact`,
+    });
+    expect(compact.statusCode).toBe(200);
+    expect(compact.json<CompactSessionResponse>()).toEqual({
+      compacted: true,
+      message: "已压缩较早上下文，完整记录仍可回看",
+    });
+    const session = await app.inject({
+      method: "GET",
+      url: `/sessions/${sessionId}`,
+    });
+    const contents = session
+      .json<GetSessionResponse>()
+      .messages.map((message) => message.content);
+    expect(contents).toContain("manual-user-1");
+    expect(contents).toContain("manual-assistant-5");
+    const sidecar = JSON.parse(
+      await readFile(join(dir, "pi-sessions", `${sessionId}.compact.json`), "utf8"),
+    ) as { summary: string; keptFromMessageId: string };
+    expect(sidecar.summary).toContain("manual summary");
+
+    const again = await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/compact`,
+    });
+    expect(again.statusCode).toBe(200);
+    expect(again.json<CompactSessionResponse>()).toEqual({ compacted: false });
+  });
+
+  it("rejects manual compact while the session is busy", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        async (_context, options) => {
+          await abortableDelay(10_000, options?.signal);
+          return fauxAssistantMessage("late");
+        },
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "compact-busy" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const started = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("no run_start")), 3000);
+      ws.on("message", (data) => {
+        const event = JSON.parse(data.toString()) as RunEvent;
+        if (event.type === "run_start") {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+    });
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "hold",
+      } satisfies WsClientMessage),
+    );
+    await started;
+    const compact = await app.inject({
+      method: "POST",
+      url: `/sessions/${sessionId}/compact`,
+    });
+    expect(compact.statusCode).toBe(409);
+    ws.terminate();
   });
 
   it("fails the run when the compact sidecar is corrupt", async () => {

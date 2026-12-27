@@ -1,6 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import {
   appendThinkingHistory,
+  appendTurnHistory,
   appendUsageHistory,
   createSession,
   expandToolCard,
@@ -271,6 +272,15 @@ test("MCP ask_all allow and deny work for namespaced tools", async () => {
   );
   await expandToolCard(deniedTool);
   await expect(deniedTool).toContainText(/Permission denied/i);
+});
+
+test("shows compact context after more than four turns", async () => {
+  const sessionId = await createSession(window, `e2e-compact-${Date.now()}`);
+  appendTurnHistory(sessionId, 5);
+  await reselectSession(window, sessionId);
+  await expect(window.locator("[data-chat-list]")).toContainText("E2E_TURN_USER_5");
+  await expect(window.locator("[data-compact-context]")).toBeVisible();
+  await expect(window.locator("[data-continue-run]")).toHaveCount(0);
 });
 
 test("history assistant bubble shows stored usage", async () => {

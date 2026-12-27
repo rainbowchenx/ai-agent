@@ -8,7 +8,9 @@ import {
   COMPACT_NOTICE,
   buildModelMessages,
   compactIfNeeded,
+  compactNow,
   compactPath,
+  trimContinueTail,
   deleteCompactState,
   estimateContextTokens,
   readCompactState,
@@ -192,6 +194,53 @@ describe("context estimate and keep-4 split", () => {
     expect(messages.map(messageText)).toEqual(["user-1-ok", "assistant-1-ok", "retry"]);
     expect(rows.at(-1)?.id).toBe("a-fail");
   });
+
+  it("drops a stopped trailing assistant and unpaired tool calls from model context only", () => {
+    const rows = [
+      ...turns(1),
+      userRow("u2", "read it"),
+      {
+        id: "a-tool",
+        createdAt: "2026-12-27T00:00:00.000Z",
+        message: {
+          role: "assistant" as const,
+          content: [
+            {
+              type: "toolCall" as const,
+              id: "call-1",
+              name: "read_file",
+              arguments: { path: "note.txt" },
+            },
+          ],
+          api: "faux",
+          provider: "openai",
+          model: "gpt-4.1",
+          usage,
+          stopReason: "toolUse" as const,
+          timestamp: 1,
+        },
+      },
+    ];
+    const messages = buildModelMessages(rows, undefined, {
+      dropContinueTail: "stopped",
+    });
+    expect(messages.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+    ]);
+    expect(rows.at(-1)?.id).toBe("a-tool");
+  });
+});
+
+describe("trimContinueTail", () => {
+  it("keeps a completed assistant after stop so continue can reject", () => {
+    const messages = [
+      { role: "user" as const, content: "done", timestamp: 1 },
+      assistantRow("a1", "finished").message,
+    ];
+    expect(trimContinueTail(messages, "stopped").at(-1)?.role).toBe("assistant");
+  });
 });
 
 describe("compactIfNeeded", () => {
@@ -277,5 +326,50 @@ describe("compactIfNeeded", () => {
 
   it("exports the live compact notice text", () => {
     expect(COMPACT_NOTICE).toBe("已压缩较早上下文，完整记录仍可回看");
+  });
+});
+
+describe("compactNow", () => {
+  let dir = "";
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  it("compacts more than 4 turns even when tokens are far below 80%", async () => {
+    dir = await mkdtemp(join(tmpdir(), "compact-now-"));
+    const rows = turns(5, "short", 1);
+    const result = await compactNow({
+      rootDir: dir,
+      sessionId: "sess-1",
+      rows,
+      summarize: async () => "手动摘要",
+    });
+    expect(result.compacted).toBe(true);
+    expect(await readCompactState(dir, "sess-1")).toMatchObject({
+      summary: "手动摘要",
+      keptFromMessageId: "u2",
+    });
+  });
+
+  it("returns compacted false when the keep window cannot move", async () => {
+    dir = await mkdtemp(join(tmpdir(), "compact-now-same-"));
+    await writeCompactState(dir, "sess-1", {
+      summary: "已有摘要",
+      compactedThroughMessageId: "a1",
+      keptFromMessageId: "u2",
+      updatedAt: "2026-12-27T00:00:00.000Z",
+    });
+    const result = await compactNow({
+      rootDir: dir,
+      sessionId: "sess-1",
+      rows: turns(5, "short", 1),
+      summarize: async () => {
+        throw new Error("should not summarize");
+      },
+    });
+    expect(result.compacted).toBe(false);
+    expect(await readCompactState(dir, "sess-1")).toMatchObject({
+      summary: "已有摘要",
+    });
   });
 });

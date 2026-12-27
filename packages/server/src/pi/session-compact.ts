@@ -7,6 +7,7 @@ import {
   type PiStoredMessageRow,
 } from "./jsonl-session-store.js";
 import { piMessageContent, projectUsage } from "./project-message.js";
+import { dropUnpairedToolCalls } from "./sanitize-messages.js";
 
 export const COMPACT_NOTICE = "已压缩较早上下文，完整记录仍可回看";
 export const DEFAULT_CONTEXT_WINDOW = 128000;
@@ -183,10 +184,36 @@ function rowIndexById(rows: PiStoredMessageRow[], id: string): number {
   return rows.findIndex((row) => row.id === id);
 }
 
+export function isUnfinishedAssistant(message: AgentMessage): boolean {
+  return (
+    message.role === "assistant" &&
+    message.stopReason !== "stop" &&
+    !isFailedAssistant(message)
+  );
+}
+
+export function trimContinueTail(
+  messages: AgentMessage[],
+  latest: "error" | "stopped",
+): AgentMessage[] {
+  let next = dropUnpairedToolCalls(messages);
+  const last = next.at(-1);
+  if (last && isFailedAssistant(last)) {
+    next = next.slice(0, -1);
+  } else if (latest === "stopped" && last && isUnfinishedAssistant(last)) {
+    next = next.slice(0, -1);
+  }
+  return next;
+}
+
 export function buildModelMessages(
   rows: PiStoredMessageRow[],
   compact?: SessionCompactState,
-  options?: { dropTrailingFailedAssistant?: boolean },
+  options?: {
+    dropTrailingFailedAssistant?: boolean;
+    dropContinueTail?: "error" | "stopped";
+    dropUnpairedTools?: boolean;
+  },
 ): AgentMessage[] {
   let start = 0;
   if (compact) {
@@ -196,7 +223,12 @@ export function buildModelMessages(
     }
   }
   let kept = rows.slice(start).map((row) => row.message);
-  if (options?.dropTrailingFailedAssistant) {
+  if (options?.dropUnpairedTools || options?.dropContinueTail) {
+    kept = dropUnpairedToolCalls(kept);
+  }
+  if (options?.dropContinueTail) {
+    kept = trimContinueTail(kept, options.dropContinueTail);
+  } else if (options?.dropTrailingFailedAssistant) {
     const last = kept.at(-1);
     if (last && isFailedAssistant(last)) {
       kept = kept.slice(0, -1);
@@ -234,6 +266,77 @@ function formatCompactSource(
   return parts.join("\n\n");
 }
 
+type CompactBuildOptions = {
+  dropTrailingFailedAssistant?: boolean;
+  dropContinueTail?: "error" | "stopped";
+  dropUnpairedTools?: boolean;
+};
+
+async function writeCompactSplit(input: {
+  rootDir: string;
+  sessionId: string;
+  rows: PiStoredMessageRow[];
+  existing?: SessionCompactState;
+  keepIndex: number;
+  summarize: (text: string) => Promise<string>;
+  buildOptions?: CompactBuildOptions;
+}): Promise<{
+  compacted: true;
+  state: SessionCompactState;
+  messages: AgentMessage[];
+}> {
+  let sourceFrom = 0;
+  if (input.existing) {
+    sourceFrom = rowIndexById(input.rows, input.existing.keptFromMessageId);
+    if (sourceFrom < 0) {
+      throw new Error("Corrupt compact sidecar");
+    }
+  }
+  const source = formatCompactSource(
+    input.rows,
+    sourceFrom,
+    input.keepIndex,
+    input.existing?.summary,
+  );
+  const summary = (await input.summarize(source)).trim();
+  if (!summary) {
+    throw new Error("摘要失败");
+  }
+
+  const keptFrom = input.rows[input.keepIndex];
+  const compactedThrough = input.rows[input.keepIndex - 1];
+  if (!keptFrom || !compactedThrough) {
+    throw new Error("Unable to split compact turns");
+  }
+  const state: SessionCompactState = {
+    summary,
+    compactedThroughMessageId: compactedThrough.id,
+    keptFromMessageId: keptFrom.id,
+    updatedAt: new Date().toISOString(),
+  };
+  await writeCompactState(input.rootDir, input.sessionId, state);
+  return {
+    compacted: true,
+    state,
+    messages: buildModelMessages(input.rows, state, input.buildOptions),
+  };
+}
+
+function canAdvanceKeepWindow(
+  rows: PiStoredMessageRow[],
+  existing: SessionCompactState | undefined,
+  keepIndex: number,
+): boolean {
+  if (!existing) {
+    return true;
+  }
+  const sourceFrom = rowIndexById(rows, existing.keptFromMessageId);
+  if (sourceFrom < 0) {
+    throw new Error("Corrupt compact sidecar");
+  }
+  return keepIndex > sourceFrom;
+}
+
 export async function compactIfNeeded(input: {
   rootDir: string;
   sessionId: string;
@@ -241,15 +344,20 @@ export async function compactIfNeeded(input: {
   contextWindow?: number;
   summarize: (text: string) => Promise<string>;
   dropTrailingFailedAssistant?: boolean;
+  dropContinueTail?: "error" | "stopped";
+  dropUnpairedTools?: boolean;
 }): Promise<{
   compacted: boolean;
   state?: SessionCompactState;
   messages: AgentMessage[];
 }> {
   const existing = await readCompactState(input.rootDir, input.sessionId);
-  const currentMessages = buildModelMessages(input.rows, existing, {
+  const buildOptions: CompactBuildOptions = {
     dropTrailingFailedAssistant: input.dropTrailingFailedAssistant,
-  });
+    dropContinueTail: input.dropContinueTail,
+    dropUnpairedTools: input.dropUnpairedTools,
+  };
+  const currentMessages = buildModelMessages(input.rows, existing, buildOptions);
   const estimatedTokens = estimateContextTokens(currentMessages);
   if (
     !shouldCompact({
@@ -274,41 +382,50 @@ export async function compactIfNeeded(input: {
     };
   }
 
-  let sourceFrom = 0;
-  if (existing) {
-    sourceFrom = rowIndexById(input.rows, existing.keptFromMessageId);
-    if (sourceFrom < 0) {
-      throw new Error("Corrupt compact sidecar");
-    }
-  }
-  const source = formatCompactSource(
-    input.rows,
-    sourceFrom,
+  return writeCompactSplit({
+    rootDir: input.rootDir,
+    sessionId: input.sessionId,
+    rows: input.rows,
+    existing,
     keepIndex,
-    existing?.summary,
-  );
-  const summary = (await input.summarize(source)).trim();
-  if (!summary) {
-    throw new Error("摘要失败");
-  }
+    summarize: input.summarize,
+    buildOptions,
+  });
+}
 
-  const keptFrom = input.rows[keepIndex];
-  const compactedThrough = input.rows[keepIndex - 1];
-  if (!keptFrom || !compactedThrough) {
-    throw new Error("Unable to split compact turns");
+export async function compactNow(input: {
+  rootDir: string;
+  sessionId: string;
+  rows: PiStoredMessageRow[];
+  summarize: (text: string) => Promise<string>;
+}): Promise<{
+  compacted: boolean;
+  state?: SessionCompactState;
+  messages: AgentMessage[];
+}> {
+  const existing = await readCompactState(input.rootDir, input.sessionId);
+  const currentMessages = buildModelMessages(input.rows, existing, {
+    dropUnpairedTools: true,
+  });
+  const keepIndex = keepFromIndex(input.rows);
+  if (
+    keepIndex === undefined ||
+    keepIndex <= 0 ||
+    !canAdvanceKeepWindow(input.rows, existing, keepIndex)
+  ) {
+    return {
+      compacted: false,
+      state: existing,
+      messages: currentMessages,
+    };
   }
-  const state: SessionCompactState = {
-    summary,
-    compactedThroughMessageId: compactedThrough.id,
-    keptFromMessageId: keptFrom.id,
-    updatedAt: new Date().toISOString(),
-  };
-  await writeCompactState(input.rootDir, input.sessionId, state);
-  return {
-    compacted: true,
-    state,
-    messages: buildModelMessages(input.rows, state, {
-      dropTrailingFailedAssistant: input.dropTrailingFailedAssistant,
-    }),
-  };
+  return writeCompactSplit({
+    rootDir: input.rootDir,
+    sessionId: input.sessionId,
+    rows: input.rows,
+    existing,
+    keepIndex,
+    summarize: input.summarize,
+    buildOptions: { dropUnpairedTools: true },
+  });
 }

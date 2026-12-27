@@ -92,6 +92,11 @@ export type DeleteSessionResponse = {
   ok: true;
 };
 
+export type CompactSessionResponse = {
+  compacted: boolean;
+  message?: string;
+};
+
 export type PostMessageRequest = {
   content: string;
 };

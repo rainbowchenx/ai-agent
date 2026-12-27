@@ -4,6 +4,7 @@ import type {
   CredentialInfo,
   DistillStatusView,
   GetRunTraceResponse,
+  CompactSessionResponse,
   DeleteSessionResponse,
   GetSessionResponse,
   HealthResponse,
@@ -164,6 +165,23 @@ export async function deleteSession(
     throw new Error(`delete session ${res.status}`);
   }
   return (await res.json()) as DeleteSessionResponse;
+}
+
+export async function compactSession(
+  baseUrl: string,
+  id: string,
+): Promise<CompactSessionResponse> {
+  const res = await fetch(
+    `${baseUrl}/sessions/${encodeURIComponent(id)}/compact`,
+    { method: "POST" },
+  );
+  if (res.status === 409) {
+    throw new Error("当前会话已有进行中的运行");
+  }
+  if (!res.ok) {
+    throw new Error(`compact session ${res.status}`);
+  }
+  return (await res.json()) as CompactSessionResponse;
 }
 
 export async function stopRun(

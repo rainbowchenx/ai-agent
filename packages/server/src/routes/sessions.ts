@@ -1,5 +1,8 @@
 import type { FastifyInstance } from "fastify";
+import type { Models } from "@earendil-works/pi-ai";
 import type {
+  AppConfig,
+  CompactSessionResponse,
   CreateSessionRequest,
   CreateSessionResponse,
   DeleteSessionResponse,
@@ -9,14 +12,20 @@ import type {
   PatchSessionResponse,
   SessionSummary,
 } from "@agent2026/shared";
+import { assembleRuntime } from "../assemble/runtime.js";
 import type { MemoryRecaller } from "../memory/recaller.js";
+import { completeText } from "../pi/complete-text.js";
 import {
   isSafeSessionId,
   type JsonlPiSessionStore,
   type PiSessionRecord,
 } from "../pi/jsonl-session-store.js";
 import { projectPiMessageRow } from "../pi/project-message.js";
-import { deleteCompactState } from "../pi/session-compact.js";
+import {
+  COMPACT_NOTICE,
+  compactNow,
+  deleteCompactState,
+} from "../pi/session-compact.js";
 import type { SqliteTracePort } from "../store/sqlite-trace-port.js";
 import type { RunHub } from "../ws/run-hub.js";
 import { rejectIfSessionMigrationFailed } from "./session-migration-guard.js";
@@ -27,14 +36,25 @@ export type SessionsRouteDeps = {
   tracePort: SqliteTracePort;
   memoryRecaller?: MemoryRecaller;
   migrationFailed?: boolean;
+  getConfig?: () => AppConfig;
+  models?: Models;
+  workspaceRoot?: string;
 };
 
 export function registerSessionsRoutes(
   app: FastifyInstance,
   deps: SessionsRouteDeps,
 ): void {
-  const { sessionStore, hub, tracePort, memoryRecaller, migrationFailed } =
-    deps;
+  const {
+    sessionStore,
+    hub,
+    tracePort,
+    memoryRecaller,
+    migrationFailed,
+    getConfig,
+    models,
+    workspaceRoot,
+  } = deps;
 
   app.post<{ Body: CreateSessionRequest | undefined }>(
     "/sessions",
@@ -116,6 +136,61 @@ export function registerSessionsRoutes(
       } catch (error) {
         request.log.error(error);
         await reply.code(500).send({ error: "session_update_failed" });
+        return;
+      }
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    "/sessions/:id/compact",
+    async (request, reply): Promise<CompactSessionResponse | undefined> => {
+      if (await rejectIfSessionMigrationFailed(migrationFailed, reply)) {
+        return;
+      }
+      if (!isSafeSessionId(request.params.id)) {
+        await reply.code(400).send({ error: "invalid_session_id" });
+        return;
+      }
+      const existing = await sessionStore.get(request.params.id);
+      if (!existing) {
+        await reply.code(404).send({ error: "not_found" });
+        return;
+      }
+      if (hub.findLiveRunBySession(request.params.id)) {
+        await reply.code(409).send({ error: "session_busy" });
+        return;
+      }
+      if (!getConfig || !models || !workspaceRoot) {
+        await reply.code(500).send({ error: "compact_unavailable" });
+        return;
+      }
+      try {
+        const runtime = assembleRuntime({
+          config: getConfig(),
+          workspaceRoot,
+          models,
+        });
+        const rows = await sessionStore.getMessageRows(request.params.id);
+        const result = await compactNow({
+          rootDir: sessionStore.getRootDir(),
+          sessionId: request.params.id,
+          rows,
+          summarize: (text) =>
+            completeText({
+              models,
+              modelRef: runtime.modelRef,
+              system:
+                "你在压缩较早对话。保留未完成事项、关键结论和用户约束。只输出摘要正文。",
+              user: text,
+            }),
+        });
+        if (!result.compacted) {
+          return { compacted: false };
+        }
+        return { compacted: true, message: COMPACT_NOTICE };
+      } catch (error) {
+        request.log.error(error);
+        await reply.code(500).send({ error: "compact_failed" });
         return;
       }
     },

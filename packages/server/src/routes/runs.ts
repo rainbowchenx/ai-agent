@@ -26,8 +26,8 @@ import { runPiSession } from "../pi/run-session.js";
 import {
   COMPACT_NOTICE,
   compactIfNeeded,
-  isFailedAssistant,
   readCompactState,
+  trimContinueTail,
 } from "../pi/session-compact.js";
 import { dropUnpairedToolCalls } from "../pi/sanitize-messages.js";
 import type { SqliteTracePort } from "../store/sqlite-trace-port.js";
@@ -214,10 +214,7 @@ function completedSessionMessages(
       unmatched.push(user);
     }
   }
-  return dropUnpairedToolCalls([...completed, ...unmatched], [
-    ...completed,
-    ...unmatched,
-  ]);
+  return [...completed, ...unmatched];
 }
 
 function isSummaryMessage(message: AgentMessage): boolean {
@@ -255,10 +252,7 @@ function mergeContinueMessages(
   const extras = produced.filter(
     (message) => message.role === "assistant" || message.role === "toolResult",
   );
-  const merged = droppedFailed
-    ? [...jsonl, ...extras]
-    : [...jsonl, ...extras];
-  return dropUnpairedToolCalls(merged, merged);
+  return [...jsonl, ...extras];
 }
 
 async function persistCompletedMessages(input: {
@@ -276,15 +270,15 @@ async function persistCompletedMessages(input: {
     input.sessionStore.getRootDir(),
     input.sessionId,
   );
+  if (input.mode === "continue") {
+    return mergeContinueMessages(
+      input.persisted,
+      input.modelPrior,
+      input.resultMessages,
+      input.droppedFailed,
+    );
+  }
   if (!compact) {
-    if (input.mode === "continue") {
-      return mergeContinueMessages(
-        input.persisted,
-        input.modelPrior,
-        input.resultMessages,
-        input.droppedFailed,
-      );
-    }
     return completedSessionMessages(
       input.prior,
       input.resultMessages,
@@ -303,19 +297,10 @@ async function persistCompletedMessages(input: {
   );
   const prefix =
     keptIndex > 0 ? rows.slice(0, keptIndex).map((row) => row.message) : [];
-  let body = withoutSummary(
+  const body = withoutSummary(
     stripSystemPrefix(input.modelPrior, input.resultMessages),
   );
-  if (input.droppedFailed) {
-    const priorBody = withoutSummary(input.modelPrior);
-    body = [
-      ...body.slice(0, priorBody.length),
-      input.droppedFailed,
-      ...body.slice(priorBody.length),
-    ];
-  }
-  const completed = [...prefix, ...body];
-  return dropUnpairedToolCalls(completed, completed);
+  return [...prefix, ...body];
 }
 
 async function prepareModelContext(input: {
@@ -325,6 +310,7 @@ async function prepareModelContext(input: {
   modelRef: string;
   contextWindow?: number;
   mode: "prompt" | "continue";
+  continueFrom?: "error" | "stopped";
   signal?: AbortSignal;
   onEvent: (event: RunEvent) => void;
 }): Promise<AgentMessage[]> {
@@ -334,7 +320,8 @@ async function prepareModelContext(input: {
     sessionId: input.sessionId,
     rows,
     contextWindow: input.contextWindow,
-    dropTrailingFailedAssistant: input.mode === "continue",
+    dropUnpairedTools: true,
+    dropContinueTail: input.continueFrom,
     summarize: (text) =>
       completeText({
         models: input.deps.models,
@@ -353,11 +340,15 @@ async function prepareModelContext(input: {
     });
   }
   let messages = compact.messages;
+  messages = dropUnpairedToolCalls(messages);
   if (input.mode === "prompt") {
     if (messages.at(-1)?.role === "user") {
       messages = messages.slice(0, -1);
     }
     return messages;
+  }
+  if (input.continueFrom) {
+    messages = trimContinueTail(messages, input.continueFrom);
   }
   const last = messages.at(-1);
   if (!last || (last.role !== "user" && last.role !== "toolResult")) {
@@ -645,10 +636,11 @@ async function startContinue(
     }
 
     const latest = (await deps.tracePort.listRunsBySession(request.sessionId, 1))[0];
-    if (latest?.status !== "error") {
-      reject("仅在运行失败后可以继续");
+    if (latest?.status !== "error" && latest?.status !== "stopped") {
+      reject("仅在运行失败或停止后可以继续");
       return;
     }
+    const continueFrom = latest.status;
 
     let runtime: ReturnType<typeof assembleRuntime>;
     let thinkingLevel: import("@agent2026/shared").ThinkingLevel;
@@ -674,10 +666,13 @@ async function startContinue(
     }
 
     const rows = await deps.sessionStore.getMessageRows(request.sessionId);
-    const last = rows.at(-1)?.message;
+    const trimmed = trimContinueTail(
+      rows.map((row) => row.message),
+      continueFrom,
+    );
+    const tail = trimmed.at(-1);
     const droppedFailed =
-      last && isFailedAssistant(last) ? last : undefined;
-    const tail = droppedFailed ? rows.at(-2)?.message : last;
+      trimmed.length < rows.length ? rows.at(-1)?.message : undefined;
     if (!tail || (tail.role !== "user" && tail.role !== "toolResult")) {
       reject("无法从当前会话继续");
       return;
@@ -751,6 +746,7 @@ async function startContinue(
             modelRef: runtime.modelRef,
             contextWindow: model?.contextWindow,
             mode: "continue",
+            continueFrom,
             signal: controller.signal,
             onEvent: (event) => {
               recorder?.onEvent(event);

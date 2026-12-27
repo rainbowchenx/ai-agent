@@ -8,6 +8,7 @@ import type {
 } from "@agent2026/shared";
 import { create } from "zustand";
 import {
+  compactSession,
   createSession,
   deleteSession as deleteSessionRequest,
   fetchConfig,
@@ -73,6 +74,9 @@ type SessionStore = {
   sendMessage: (content: string, images?: ImageAttachment[]) => boolean;
   sendFollowUp: (content: string, images?: ImageAttachment[]) => boolean;
   sendContinue: () => boolean;
+  compactCurrentSession: () => Promise<boolean>;
+  compacting: boolean;
+  compactLockedTurns: number | null;
   stopCurrentRun: () => Promise<void>;
   respondPermission: (
     requestId: string,
@@ -215,6 +219,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   historicalTrace: null,
   historicalTraceLoading: false,
   historicalTraceError: null,
+  compacting: false,
+  compactLockedTurns: null,
   ready: false,
   error: null,
 
@@ -539,6 +545,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         run: projectionFromMessages(id, session.messages),
         selectedTraceRunId: null,
         sessionRuns: [],
+        compactLockedTurns: null,
+        compacting: false,
         ...clearHistoricalTraceState(),
         error: null,
       });
@@ -607,14 +615,18 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   sendContinue: () => {
     const { selectedSessionId, run: previousRun, thinkingLevel, sessionRuns } =
       get();
-    const lastError =
+    const lastContinuable =
       previousRun.status === "error" ||
-      (previousRun.status === "idle" && sessionRuns[0]?.status === "error");
+      previousRun.status === "stopped" ||
+      (previousRun.status === "idle" &&
+        (sessionRuns[0]?.status === "error" ||
+          sessionRuns[0]?.status === "stopped"));
     if (
       !selectedSessionId ||
       !socket ||
       previousRun.status === "running" ||
-      !lastError
+      get().compacting ||
+      !lastContinuable
     ) {
       return false;
     }
@@ -636,6 +648,52 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       });
     }
     return true;
+  },
+
+  compactCurrentSession: async () => {
+    const { selectedSessionId, run, baseUrl, compacting } = get();
+    if (
+      !selectedSessionId ||
+      !baseUrl ||
+      compacting ||
+      run.status === "running"
+    ) {
+      return false;
+    }
+    set({ compacting: true, error: null });
+    try {
+      const result = await compactSession(baseUrl, selectedSessionId);
+      const userTurnCount = get().run.items.filter(
+        (item) => item.kind === "user",
+      ).length;
+      if (!result.compacted) {
+        set({ compacting: false, compactLockedTurns: userTurnCount });
+        return true;
+      }
+      set((state) => ({
+        compacting: false,
+        compactLockedTurns: null,
+        run: {
+          ...state.run,
+          items: [
+            ...state.run.items,
+            {
+              kind: "compact",
+              id: `compact-${selectedSessionId}-${state.run.items.length}`,
+              message:
+                result.message ?? "已压缩较早上下文，完整记录仍可回看",
+            },
+          ],
+        },
+      }));
+      return true;
+    } catch (err) {
+      set({
+        compacting: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
   },
 
   sendFollowUp: (content, images) => {

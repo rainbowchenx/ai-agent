@@ -18,14 +18,23 @@ describe("canShowContinue", () => {
     ).toBe(true);
   });
 
-  it("hides continue after stop, completion, or while running", () => {
+  it("shows continue after a live stop and after reload of a stopped run", () => {
     expect(
       canShowContinue({
         selectedSessionId: "s1",
         status: "stopped",
+      }),
+    ).toBe(true);
+    expect(
+      canShowContinue({
+        selectedSessionId: "s1",
+        status: "idle",
         latestRunStatus: "stopped",
       }),
-    ).toBe(false);
+    ).toBe(true);
+  });
+
+  it("hides continue after completion or while running", () => {
     expect(
       canShowContinue({
         selectedSessionId: "s1",
