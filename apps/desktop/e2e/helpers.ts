@@ -141,6 +141,52 @@ export function appendThinkingHistory(
   writeFileSync(path, `${lines.join("\n")}\n`);
 }
 
+export function appendUsageHistory(
+  sessionId: string,
+  text: string,
+  usage: {
+    input: number;
+    output: number;
+    totalTokens: number;
+    costTotal?: number;
+  },
+): void {
+  const path = join(homedir(), ".agent2026", "pi-sessions", `${sessionId}.jsonl`);
+  const lines = readFileSync(path, "utf8").trimEnd().split(/\r?\n/);
+  const now = new Date().toISOString();
+  lines.push(
+    JSON.stringify({
+      type: "message",
+      id: `e2e-usage-${Date.now()}`,
+      createdAt: now,
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text }],
+        api: "e2e",
+        provider: "e2e",
+        model: "e2e",
+        usage: {
+          input: usage.input,
+          output: usage.output,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: usage.totalTokens,
+          cost: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            total: usage.costTotal ?? 0,
+          },
+        },
+        stopReason: "stop",
+        timestamp: Date.now(),
+      },
+    }),
+  );
+  writeFileSync(path, `${lines.join("\n")}\n`);
+}
+
 export async function sendMessage(window: Page, content: string): Promise<void> {
   await closeTracePanel(window);
   await window.locator("[data-composer-input]").fill(content);

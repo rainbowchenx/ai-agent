@@ -59,6 +59,41 @@ describe("projectPiMessageRow", () => {
     });
   });
 
+  it("projects assistant usage", () => {
+    expect(
+      projectPiMessageRow({
+        id: "a-usage",
+        createdAt: "2026-12-27T00:00:00.000Z",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "好了" }],
+          api: "faux",
+          provider: "openai",
+          model: "gpt-4.1",
+          usage: {
+            input: 12,
+            output: 4,
+            cacheRead: 1,
+            cacheWrite: 0,
+            totalTokens: 17,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.02 },
+          },
+          stopReason: "stop",
+          timestamp: 1,
+        },
+      }),
+    ).toMatchObject({
+      usage: {
+        input: 12,
+        output: 4,
+        cacheRead: 1,
+        cacheWrite: 0,
+        totalTokens: 17,
+        costTotal: 0.02,
+      },
+    });
+  });
+
   it("hides redacted thinking text", () => {
     expect(
       projectPiMessageRow({

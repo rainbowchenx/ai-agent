@@ -67,6 +67,44 @@ describe("parseRunEvent", () => {
     ).toEqual({ type: "interjection_accepted", runId: "r" });
   });
 
+  it("parses usage, tool_progress, and context_compacted", () => {
+    expect(
+      parseRunEvent(
+        JSON.stringify({
+          type: "usage",
+          runId: "r",
+          usage: {
+            input: 1,
+            output: 1,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 2,
+          },
+        }),
+      ),
+    ).toMatchObject({ type: "usage", runId: "r" });
+    expect(
+      parseRunEvent(
+        JSON.stringify({
+          type: "tool_progress",
+          runId: "r",
+          toolCallId: "c1",
+          name: "http_fetch",
+          text: "partial",
+        }),
+      ),
+    ).toMatchObject({ type: "tool_progress", text: "partial" });
+    expect(
+      parseRunEvent(
+        JSON.stringify({
+          type: "context_compacted",
+          runId: "r",
+          message: "已压缩较早上下文，完整记录仍可回看",
+        }),
+      ),
+    ).toMatchObject({ type: "context_compacted" });
+  });
+
   it("parses thinking_delta", () => {
     expect(
       parseRunEvent(
@@ -113,6 +151,17 @@ describe("createRunMessage", () => {
       sessionId: "s1",
       runId: "r1",
       content: "later",
+    });
+  });
+});
+
+describe("createContinueMessage", () => {
+  it("builds the WS continue request", async () => {
+    const { createContinueMessage } = await import("./ws-client.js");
+    expect(createContinueMessage("s1", "low")).toEqual({
+      type: "continue",
+      sessionId: "s1",
+      thinkingLevel: "low",
     });
   });
 });

@@ -68,6 +68,54 @@ describe("mapAgentEvent", () => {
     expect(mapAgentEvent(event, ids)).toBeUndefined();
   });
 
+  it("maps assistant message_end usage to usage", () => {
+    const message = fauxAssistantMessage("ok");
+    message.usage = {
+      input: 10,
+      output: 3,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 13,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
+    const event: AgentEvent = {
+      type: "message_end",
+      message,
+    };
+    expect(mapAgentEvent(event, ids)).toEqual({
+      type: "usage",
+      runId: "run-1",
+      usage: {
+        input: 10,
+        output: 3,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 13,
+        costTotal: 0,
+      },
+    });
+  });
+
+  it("maps tool_execution_update to tool_progress", () => {
+    const event: AgentEvent = {
+      type: "tool_execution_update",
+      toolCallId: "call-1",
+      toolName: "http_fetch",
+      args: { url: "https://example.com" },
+      partialResult: {
+        content: [{ type: "text", text: "partial" }],
+        details: undefined,
+      },
+    };
+    expect(mapAgentEvent(event, ids)).toEqual({
+      type: "tool_progress",
+      runId: "run-1",
+      toolCallId: "call-1",
+      name: "http_fetch",
+      text: "partial",
+    });
+  });
+
   it("maps thinking_delta to thinking_delta", () => {
     const message = fauxAssistantMessage("ok");
     const event: AgentEvent = {

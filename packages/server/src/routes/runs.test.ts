@@ -81,7 +81,7 @@ describe("WebSocket run + stop", () => {
 
   async function appWithFaux(
     setup: (runtime: ReturnType<typeof createFauxAppModels>) => void,
-    options?: { reasoning?: boolean },
+    options?: { reasoning?: boolean; contextWindow?: number },
   ) {
     dir = await mkdtemp(join(tmpdir(), "agent2026-runs-"));
     const runtime = createFauxAppModels(options);
@@ -146,6 +146,17 @@ describe("WebSocket run + stop", () => {
       { role: "user", content: "say hello" },
       { role: "assistant", content: "hello" },
     ]);
+    expect(events.some((event) => event.type === "usage")).toBe(true);
+    expect(body.messages[1]?.usage?.totalTokens).toEqual(expect.any(Number));
+
+    const runId = events[0]?.type === "run_start" ? events[0].runId : "";
+    const trace = await app.inject({
+      method: "GET",
+      url: `/runs/${runId}/trace`,
+    });
+    expect(
+      trace.json<GetRunTraceResponse>().spans.some((span) => span.usage),
+    ).toBe(true);
   });
 
   it("second run on the same session appends only the new turn", async () => {
@@ -1899,6 +1910,415 @@ describe("WebSocket run + stop", () => {
     expect(events.some((event) => event.type === "run_start")).toBe(false);
     expect(events.some((event) => event.type === "error")).toBe(true);
     ws.terminate();
+  });
+
+  it("continues after an error without appending a new user message", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        fauxAssistantMessage("partial", {
+          stopReason: "error",
+          errorMessage: "model failed",
+        }),
+        fauxAssistantMessage("recovered"),
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "continue-error" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+
+    const firstWs = await app.injectWS("/ws");
+    const firstPending = collectUntilEnd(firstWs);
+    firstWs.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "try once",
+      } satisfies WsClientMessage),
+    );
+    const firstEvents = await firstPending;
+    firstWs.terminate();
+    expect(firstEvents.at(-1)).toMatchObject({ type: "run_end", reason: "error" });
+
+    const continueWs = await app.injectWS("/ws");
+    const continuePending = collectUntilEnd(continueWs);
+    continueWs.send(JSON.stringify({ type: "continue", sessionId }));
+    const continueEvents = await continuePending;
+    continueWs.terminate();
+    expect(continueEvents.at(-1)).toMatchObject({
+      type: "run_end",
+      reason: "completed",
+    });
+    expect(
+      continueEvents
+        .filter((event) => event.type === "message_delta")
+        .map((event) => (event.type === "message_delta" ? event.delta : ""))
+        .join(""),
+    ).toContain("recovered");
+
+    const session = await app.inject({
+      method: "GET",
+      url: `/sessions/${sessionId}`,
+    });
+    const messages = session.json<GetSessionResponse>().messages;
+    expect(messages.filter((message) => message.role === "user")).toHaveLength(1);
+    expect(messages.some((message) => message.content.includes("partial"))).toBe(
+      true,
+    );
+    expect(messages.at(-1)?.content).toBe("recovered");
+  });
+
+  it("rejects continue after a completed or stopped run", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("ok")]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "continue-completed" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const runWs = await app.injectWS("/ws");
+    const runPending = collectUntilEnd(runWs);
+    runWs.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "hello",
+      } satisfies WsClientMessage),
+    );
+    await runPending;
+    runWs.terminate();
+
+    const continueWs = await app.injectWS("/ws");
+    const continuePending = collectUntilEnd(continueWs);
+    continueWs.send(JSON.stringify({ type: "continue", sessionId }));
+    const events = await continuePending;
+    continueWs.terminate();
+    expect(events.some((event) => event.type === "run_start")).toBe(false);
+    expect(events.some((event) => event.type === "error")).toBe(true);
+  });
+
+  it("rejects continue after a stopped run", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        async (_context, options) => {
+          await abortableDelay(10_000, options?.signal);
+          return fauxAssistantMessage("late");
+        },
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "continue-stopped" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const runWs = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    const started = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("no run_start")), 3000);
+      runWs.on("message", (data) => {
+        const event = JSON.parse(data.toString()) as RunEvent;
+        events.push(event);
+        if (event.type === "run_start") {
+          clearTimeout(timer);
+          resolve(event.runId);
+        }
+      });
+    });
+    const ended = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("no run_end")), 3000);
+      runWs.on("message", (data) => {
+        const event = JSON.parse(data.toString()) as RunEvent;
+        if (event.type === "run_end") {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+    });
+    runWs.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "please hang",
+      } satisfies WsClientMessage),
+    );
+    const runId = await started;
+    await app.inject({ method: "POST", url: `/runs/${runId}/stop` });
+    await ended;
+    runWs.terminate();
+
+    const continueWs = await app.injectWS("/ws");
+    const continuePending = collectUntilEnd(continueWs);
+    continueWs.send(JSON.stringify({ type: "continue", sessionId }));
+    const continueEvents = await continuePending;
+    continueWs.terminate();
+    expect(continueEvents.some((event) => event.type === "run_start")).toBe(false);
+    expect(continueEvents.some((event) => event.type === "error")).toBe(true);
+  });
+
+  it("rejects continue while the session is busy", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        async (_context, options) => {
+          await abortableDelay(10_000, options?.signal);
+          return fauxAssistantMessage("late");
+        },
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "continue-busy" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "hold",
+      } satisfies WsClientMessage),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const busyWs = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    busyWs.on("message", (data) => {
+      events.push(JSON.parse(data.toString()) as RunEvent);
+    });
+    busyWs.send(JSON.stringify({ type: "continue", sessionId }));
+    await expect
+      .poll(() =>
+        events.some(
+          (event) =>
+            event.type === "error" && /已有进行中的运行/.test(event.message),
+        ),
+      )
+      .toBe(true);
+    busyWs.terminate();
+    ws.terminate();
+  });
+
+  it("compacts older turns at 80% of the window and keeps full JSONL history", async () => {
+    const app = await appWithFaux(
+      ({ faux }) => {
+        faux.setResponses([
+          fauxAssistantMessage("older summary"),
+          fauxAssistantMessage("after compact"),
+        ]);
+      },
+      { contextWindow: 80 },
+    );
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "compact" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const store = new JsonlPiSessionStore(join(dir, "pi-sessions"));
+    const usage = {
+      input: 10,
+      output: 10,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 70,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
+    for (let i = 1; i <= 5; i += 1) {
+      await store.appendMessages(sessionId, [
+        { role: "user", content: `old-user-${i}`, timestamp: Date.now() },
+        {
+          role: "assistant",
+          content: [{ type: "text", text: `old-assistant-${i}` }],
+          api: "faux",
+          provider: "openai",
+          model: "gpt-4.1",
+          usage,
+          stopReason: "stop",
+          timestamp: Date.now(),
+        },
+      ]);
+    }
+
+    const ws = await app.injectWS("/ws");
+    const pending = collectUntilEnd(ws);
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "new-user",
+      } satisfies WsClientMessage),
+    );
+    const events = await pending;
+    ws.terminate();
+    expect(events.some((event) => event.type === "context_compacted")).toBe(true);
+    expect(events.at(-1)).toMatchObject({ type: "run_end", reason: "completed" });
+
+    const session = await app.inject({
+      method: "GET",
+      url: `/sessions/${sessionId}`,
+    });
+    const contents = session
+      .json<GetSessionResponse>()
+      .messages.map((message) => message.content);
+    expect(contents).toContain("old-user-1");
+    expect(contents).toContain("new-user");
+    expect(contents).toContain("after compact");
+    const compact = JSON.parse(
+      await readFile(join(dir, "pi-sessions", `${sessionId}.compact.json`), "utf8"),
+    ) as { keptFromMessageId: string; summary: string };
+    expect(compact.summary).toContain("older summary");
+  });
+
+  it("fails the run and leaves JSONL history when summarize fails", async () => {
+    const app = await appWithFaux(
+      ({ faux }) => {
+        faux.setResponses([
+          async () => {
+            throw new Error("summarize failed");
+          },
+        ]);
+      },
+      { contextWindow: 80 },
+    );
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "compact-fail" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const store = new JsonlPiSessionStore(join(dir, "pi-sessions"));
+    const usage = {
+      input: 10,
+      output: 10,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 70,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
+    await store.appendMessages(sessionId, [
+      { role: "user", content: "keep-user-1", timestamp: Date.now() },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "keep-assistant-1" }],
+        api: "faux",
+        provider: "openai",
+        model: "gpt-4.1",
+        usage,
+        stopReason: "stop",
+        timestamp: Date.now(),
+      },
+      { role: "user", content: "keep-user-2", timestamp: Date.now() },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "keep-assistant-2" }],
+        api: "faux",
+        provider: "openai",
+        model: "gpt-4.1",
+        usage,
+        stopReason: "stop",
+        timestamp: Date.now(),
+      },
+      { role: "user", content: "keep-user-3", timestamp: Date.now() },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "keep-assistant-3" }],
+        api: "faux",
+        provider: "openai",
+        model: "gpt-4.1",
+        usage,
+        stopReason: "stop",
+        timestamp: Date.now(),
+      },
+      { role: "user", content: "keep-user-4", timestamp: Date.now() },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "keep-assistant-4" }],
+        api: "faux",
+        provider: "openai",
+        model: "gpt-4.1",
+        usage,
+        stopReason: "stop",
+        timestamp: Date.now(),
+      },
+      { role: "user", content: "keep-user-5", timestamp: Date.now() },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "keep-assistant-5" }],
+        api: "faux",
+        provider: "openai",
+        model: "gpt-4.1",
+        usage,
+        stopReason: "stop",
+        timestamp: Date.now(),
+      },
+    ]);
+
+    const ws = await app.injectWS("/ws");
+    const pending = collectUntilEnd(ws);
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "trigger-compact",
+      } satisfies WsClientMessage),
+    );
+    const events = await pending;
+    ws.terminate();
+    expect(events.at(-1)).toMatchObject({ type: "run_end", reason: "error" });
+    const session = await app.inject({
+      method: "GET",
+      url: `/sessions/${sessionId}`,
+    });
+    const contents = session
+      .json<GetSessionResponse>()
+      .messages.map((message) => message.content);
+    expect(contents).toContain("keep-user-1");
+    expect(contents).toContain("keep-assistant-5");
+  });
+
+  it("fails the run when the compact sidecar is corrupt", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([fauxAssistantMessage("should-not-run")]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "compact-corrupt" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const store = new JsonlPiSessionStore(join(dir, "pi-sessions"));
+    await store.appendMessages(sessionId, [
+      { role: "user", content: "keep-me", timestamp: Date.now() },
+    ]);
+    await writeFile(
+      join(dir, "pi-sessions", `${sessionId}.compact.json`),
+      "{not-json",
+      "utf8",
+    );
+
+    const ws = await app.injectWS("/ws");
+    const pending = collectUntilEnd(ws);
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "next",
+      } satisfies WsClientMessage),
+    );
+    const events = await pending;
+    ws.terminate();
+    expect(events.at(-1)).toMatchObject({ type: "run_end", reason: "error" });
+    const session = await app.inject({
+      method: "GET",
+      url: `/sessions/${sessionId}`,
+    });
+    expect(
+      session.json<GetSessionResponse>().messages.map((message) => message.content),
+    ).toContain("keep-me");
   });
 });
 

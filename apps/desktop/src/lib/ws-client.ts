@@ -1,4 +1,5 @@
 import type {
+  ContinueWsRequest,
   FollowUpWsRequest,
   ImageAttachment,
   PermissionWsResponse,
@@ -13,6 +14,9 @@ const RUN_EVENT_TYPES = new Set<RunEvent["type"]>([
   "run_start",
   "message_delta",
   "thinking_delta",
+  "usage",
+  "tool_progress",
+  "context_compacted",
   "interjection_accepted",
   "interjection_rejected",
   "tool_start",
@@ -60,6 +64,17 @@ export function createSteerMessage(
     runId,
     content,
     ...(images && images.length > 0 ? { images } : {}),
+  };
+}
+
+export function createContinueMessage(
+  sessionId: string,
+  thinkingLevel?: ThinkingLevel,
+): ContinueWsRequest {
+  return {
+    type: "continue",
+    sessionId,
+    ...(thinkingLevel ? { thinkingLevel } : {}),
   };
 }
 
@@ -139,6 +154,10 @@ export class RunSocket {
     images?: ImageAttachment[],
   ): void {
     this.sendJson(createSteerMessage(sessionId, runId, content, images));
+  }
+
+  sendContinue(sessionId: string, thinkingLevel?: ThinkingLevel): void {
+    this.sendJson(createContinueMessage(sessionId, thinkingLevel));
   }
 
   sendFollowUp(

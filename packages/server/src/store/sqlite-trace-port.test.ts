@@ -41,4 +41,40 @@ describe("SqliteTracePort.deleteBySessionId", () => {
     ).toEqual(["run-keep"]);
     expect(keep.traceId).toEqual(expect.any(String));
   });
+
+  it("projects generation usage from span metadata", async () => {
+    dir = await mkdtemp(join(tmpdir(), "trace-usage-"));
+    db = openSqlite(join(dir, "data.sqlite"));
+    const port = new SqliteTracePort(db);
+    const { traceId } = await port.startTrace({
+      runId: "run-usage",
+      sessionId: "sess-usage",
+    });
+    const { spanId } = await port.startSpan({
+      traceId,
+      name: "generation",
+      kind: "generation",
+    });
+    await port.endSpan({
+      spanId,
+      status: "ok",
+      metadata: {
+        usage: {
+          input: 3,
+          output: 1,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 4,
+        },
+      },
+    });
+    const full = await port.getByRunId("run-usage");
+    expect(full?.spans[0]?.usage).toEqual({
+      input: 3,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 4,
+    });
+  });
 });

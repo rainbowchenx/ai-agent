@@ -183,6 +183,50 @@ describe("createRunTraceRecorder", () => {
     ]);
   });
 
+  it("writes generation usage into span metadata", async () => {
+    const { port, endSpanCalls } = createFakePort();
+    const recorder = createRunTraceRecorder(port);
+
+    recorder.onEvent({
+      type: "run_start",
+      runId: "run-1",
+      sessionId: "session-1",
+      traceId: "trace-1",
+    });
+    recorder.onEvent({ type: "message_delta", runId: "run-1", delta: "Hello" });
+    recorder.onEvent({
+      type: "usage",
+      runId: "run-1",
+      usage: {
+        input: 8,
+        output: 2,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 10,
+        costTotal: 0.01,
+      },
+    });
+    recorder.onEvent({ type: "run_end", runId: "run-1", reason: "completed" });
+    await flushAsync();
+
+    expect(endSpanCalls).toEqual([
+      {
+        spanId: "span-1",
+        status: "ok",
+        metadata: {
+          usage: {
+            input: 8,
+            output: 2,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 10,
+            costTotal: 0.01,
+          },
+        },
+      },
+    ]);
+  });
+
   it("does not throw when port calls fail", async () => {
     const { port } = createFakePort({
       startSpan: async () => {

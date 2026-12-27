@@ -14,5 +14,6 @@ describe("message bubble thinking markup", () => {
     expect(source).toContain("<details");
     expect(source).not.toMatch(/<details[^>]*\sopen/);
     expect(source).toContain("data-message-image");
+    expect(source).toContain("data-message-usage");
   });
 });

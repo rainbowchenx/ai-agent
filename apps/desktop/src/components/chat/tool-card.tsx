@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ChatItem } from "@/lib/apply-run-event";
 import { cn } from "@/lib/utils";
 
@@ -8,6 +8,11 @@ export function ToolCard({
   item: Extract<ChatItem, { kind: "tool" }>;
 }) {
   const [open, setOpen] = useState(item.status === "running");
+  useEffect(() => {
+    if (item.status === "running") {
+      setOpen(true);
+    }
+  }, [item.status]);
 
   return (
     <div
@@ -49,7 +54,16 @@ export function ToolCard({
                 {item.result}
               </pre>
             </div>
-          ) : null}
+          ) : item.progress ? (
+            <div data-tool-progress>
+              <div className="text-xs text-muted-foreground">progress</div>
+              <pre className="overflow-x-auto whitespace-pre-wrap text-xs">
+                {item.progress}
+              </pre>
+            </div>
+          ) : (
+            <div className="text-xs text-muted-foreground">执行中</div>
+          )}
         </div>
       ) : null}
     </div>
