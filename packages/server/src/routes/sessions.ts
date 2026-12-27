@@ -32,7 +32,10 @@ import type { RunHub } from "../ws/run-hub.js";
 import { rejectIfSessionMigrationFailed } from "./session-migration-guard.js";
 import type { WorkspaceTrustStore } from "../workspace/workspace-trust.js";
 import { resolveSessionWorkspace } from "../workspace/resolve-session-workspace.js";
-import { readWorkspaceText } from "../workspace/workspace-files.js";
+import {
+  readWorkspaceText,
+  searchWorkspaceFiles,
+} from "../workspace/workspace-files.js";
 import {
   collectSessionEvidence,
   collectSessionReport,
@@ -148,6 +151,42 @@ export function registerSessionsRoutes(
     },
   );
 
+  app.get<{ Params: { id: string }; Querystring: { q?: string } }>(
+    "/sessions/:id/files",
+    async (request, reply) => {
+      if (await rejectIfSessionMigrationFailed(migrationFailed, reply)) {
+        return;
+      }
+      if (!isSafeSessionId(request.params.id)) {
+        await reply.code(400).send({ error: "invalid_session_id" });
+        return;
+      }
+      const session = await sessionStore.get(request.params.id);
+      if (!session) {
+        await reply.code(404).send({ error: "not_found" });
+        return;
+      }
+      try {
+        const root = await resolveSessionWorkspace({
+          session,
+          fallbackRoot: workspaceRoot ?? process.cwd(),
+          requireTrust: Boolean(requireTrust),
+          trust: trust ?? {
+            isTrusted: async () => true,
+          } as WorkspaceTrustStore,
+        });
+        const listed = await searchWorkspaceFiles(root, {
+          query: request.query.q,
+        });
+        return { files: listed.files };
+      } catch (error) {
+        await reply.code(400).send({
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+  );
+
   app.get<{ Params: { id: string }; Querystring: { sourceId?: string } }>(
     "/sessions/:id/preview",
     async (request, reply): Promise<SessionPreviewResponse | undefined> => {
@@ -258,12 +297,14 @@ export function registerSessionsRoutes(
         return;
       }
       const body = request.body;
-      if (
-        !body ||
-        typeof body !== "object" ||
-        Array.isArray(body) ||
-        typeof body.title !== "string"
-      ) {
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        await reply.code(400).send({ error: "invalid_title" });
+        return;
+      }
+      const hasTitle = typeof body.title === "string";
+      const hasPinned = typeof body.pinned === "boolean";
+      const hasArchived = typeof body.archived === "boolean";
+      if (!hasTitle && !hasPinned && !hasArchived) {
         await reply.code(400).send({ error: "invalid_title" });
         return;
       }
@@ -272,12 +313,21 @@ export function registerSessionsRoutes(
         await reply.code(404).send({ error: "not_found" });
         return;
       }
-      const trimmed = body.title.trim();
       try {
-        const updated = await sessionStore.updateTitle(
-          request.params.id,
-          trimmed === "" ? undefined : trimmed,
-        );
+        let updated = existing;
+        if (hasTitle) {
+          const trimmed = body.title!.trim();
+          updated = await sessionStore.updateTitle(
+            request.params.id,
+            trimmed === "" ? undefined : trimmed,
+          );
+        }
+        if (hasPinned || hasArchived) {
+          updated = await sessionStore.updateFlags(request.params.id, {
+            ...(hasPinned ? { pinned: body.pinned } : {}),
+            ...(hasArchived ? { archived: body.archived } : {}),
+          });
+        }
         return toSessionSummary(updated);
       } catch (error) {
         request.log.error(error);
@@ -389,5 +439,7 @@ function toSessionSummary(session: PiSessionRecord): SessionSummary {
     updatedAt: session.updatedAt.toISOString(),
     ...(session.workspaceRoot ? { workspaceRoot: session.workspaceRoot } : {}),
     workspaceBound: Boolean(session.workspaceRoot),
+    ...(session.pinned ? { pinned: true } : {}),
+    ...(session.archived ? { archived: true } : {}),
   };
 }

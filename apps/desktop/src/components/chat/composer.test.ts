@@ -25,6 +25,8 @@ describe("composer runId window", () => {
 
   it("exposes a compact button that does not clear the draft", () => {
     expect(source).toContain("data-compact-context");
+    expect(source).toContain("data-compact-hint");
+    expect(source).toContain("canRunCompact");
     expect(source).not.toMatch(/compactCurrentSession\(\);\s*clearComposer\(\);/);
   });
 
@@ -36,6 +38,16 @@ describe("composer runId window", () => {
     expect(source).not.toMatch(
       /sendFollowUp\(value, payloadImages\(\)\);\s*clearComposer\(\);/,
     );
+  });
+
+  it("sends on Enter only when the IME is not composing", () => {
+    expect(source).toContain("shouldSendOnEnter");
+  });
+
+  it("exposes mention and slash suggestion popups", () => {
+    expect(source).toContain("data-composer-suggest");
+    expect(source).toContain("findAtMention");
+    expect(source).toContain("findSlashQuery");
   });
 
   it("keeps attach and pick-file selectors on labeled icon buttons", () => {

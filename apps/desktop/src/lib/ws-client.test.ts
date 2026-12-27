@@ -40,6 +40,26 @@ describe("parseRunEvent", () => {
     expect(parseRunEvent(JSON.stringify({ type: "nope" }))).toBeNull();
   });
 
+  it("parses user_question events", () => {
+    expect(
+      parseRunEvent(
+        JSON.stringify({
+          type: "user_question",
+          runId: "r",
+          requestId: "ask-1",
+          question: "下一步？",
+          options: ["A", "B"],
+        }),
+      ),
+    ).toEqual({
+      type: "user_question",
+      runId: "r",
+      requestId: "ask-1",
+      question: "下一步？",
+      options: ["A", "B"],
+    });
+  });
+
   it("parses interjection_rejected", () => {
     expect(
       parseRunEvent(
@@ -167,6 +187,17 @@ describe("createContinueMessage", () => {
     expect(createContinueMessage("s1", "low").requestId).toEqual(
       expect.any(String),
     );
+  });
+});
+
+describe("createUserAnswer", () => {
+  it("builds the WS user_answer payload", async () => {
+    const { createUserAnswer } = await import("./ws-client.js");
+    expect(createUserAnswer("ask-1", "方案 B")).toEqual({
+      type: "user_answer",
+      requestId: "ask-1",
+      answer: "方案 B",
+    });
   });
 });
 

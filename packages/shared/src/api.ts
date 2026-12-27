@@ -33,6 +33,8 @@ export type SessionSummary = {
   updatedAt: string;
   workspaceRoot?: string;
   workspaceBound?: boolean;
+  pinned?: boolean;
+  archived?: boolean;
 };
 
 export type WorkspaceView = {
@@ -116,7 +118,9 @@ export type SessionPreviewResponse = {
 };
 
 export type PatchSessionRequest = {
-  title: string;
+  title?: string;
+  pinned?: boolean;
+  archived?: boolean;
 };
 
 export type PatchSessionResponse = SessionSummary;
@@ -179,6 +183,16 @@ export type PermissionWsResponse = {
   scope?: "once" | "session";
 };
 
+export type UserAnswerWsResponse = {
+  type: "user_answer";
+  requestId: string;
+  answer: string;
+};
+
+export type ListSessionFilesResponse = {
+  files: Array<{ path: string; kind: "file" }>;
+};
+
 export type StopRunResponse = {
   ok: true;
 };
@@ -217,7 +231,8 @@ export type WsClientMessage =
   | SteerWsRequest
   | FollowUpWsRequest
   | ContinueWsRequest
-  | PermissionWsResponse;
+  | PermissionWsResponse
+  | UserAnswerWsResponse;
 
 export type McpServerStatus =
   | "connecting"

@@ -35,6 +35,13 @@ export type RunEvent =
       toolName: string;
       arguments: unknown;
     }
+  | {
+      type: "user_question";
+      runId: string;
+      requestId: string;
+      question: string;
+      options?: string[];
+    }
   | { type: "error"; runId: string; message: string; nextStep?: string }
   | {
       type: "run_end";

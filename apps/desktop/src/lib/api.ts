@@ -12,9 +12,11 @@ import type {
   SetupSampleWorkspaceResponse,
   SetupStatusResponse,
   PrivacyDestinationsResponse,
+  PatchSessionRequest,
   PatchSessionResponse,
   ListCredentialsResponse,
   ListMcpStatusResponse,
+  ListSessionFilesResponse,
   ListSessionRunsResponse,
   ListSessionsResponse,
   WorkspaceView,
@@ -155,6 +157,25 @@ export async function createSession(
   return (await res.json()) as CreateSessionResponse;
 }
 
+export async function listSessionFiles(
+  baseUrl: string,
+  id: string,
+  query = "",
+): Promise<ListSessionFilesResponse> {
+  const params = new URLSearchParams();
+  if (query) {
+    params.set("q", query);
+  }
+  const suffix = params.size > 0 ? `?${params.toString()}` : "";
+  const res = await apiFetch(
+    `${baseUrl}/sessions/${encodeURIComponent(id)}/files${suffix}`,
+  );
+  if (!res.ok) {
+    throw new Error(`list session files ${res.status}`);
+  }
+  return (await res.json()) as ListSessionFilesResponse;
+}
+
 export async function getSession(
   baseUrl: string,
   id: string,
@@ -169,12 +190,12 @@ export async function getSession(
 export async function patchSession(
   baseUrl: string,
   id: string,
-  title: string,
+  patch: PatchSessionRequest,
 ): Promise<PatchSessionResponse> {
   const res = await apiFetch(`${baseUrl}/sessions/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title }),
+    body: JSON.stringify(patch),
   });
   if (!res.ok) {
     throw new Error(`patch session ${res.status}`);

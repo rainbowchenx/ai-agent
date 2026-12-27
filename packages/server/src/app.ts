@@ -37,6 +37,7 @@ import {
 } from "./openviking/supervisor.js";
 import { OPENVIKING_SERVER_NAME } from "./openviking/constants.js";
 import { defaultOpenVikingPaths } from "./openviking/paths.js";
+import { AskUserBroker } from "./permissions/ask-user-broker.js";
 import { PermissionBroker } from "./permissions/permission-broker.js";
 import { completeText } from "./pi/complete-text.js";
 import { createAppModels } from "./pi/create-models.js";
@@ -304,6 +305,7 @@ export async function createApp(
 
   const hub = new RunHub();
   const permissionBroker = new PermissionBroker();
+  const askUserBroker = new AskUserBroker();
   const requestLedger = new RequestLedger();
   const mcp = options.mcp ?? createMcpSupervisor();
   const generalMcp = options.generalMcp ?? createGeneralMcpSupervisor();
@@ -569,6 +571,7 @@ export async function createApp(
     tracePort,
     hub,
     permissionBroker,
+    askUserBroker,
     models: runtimeModels,
     workspaceRoot,
     trust: trustStore,

@@ -9,6 +9,8 @@ export type PiSessionRecord = {
   createdAt: Date;
   updatedAt: Date;
   workspaceRoot?: string;
+  pinned?: boolean;
+  archived?: boolean;
 };
 
 export type PiStoredMessageRow = {
@@ -25,6 +27,8 @@ type SessionLine = {
   updatedAt: string;
   cwd: string;
   workspaceRoot?: string;
+  pinned?: boolean;
+  archived?: boolean;
 };
 
 type MessageLine = {
@@ -58,6 +62,8 @@ function toSessionRecord(line: SessionLine): PiSessionRecord {
     createdAt: new Date(line.createdAt),
     updatedAt: new Date(line.updatedAt),
     ...(line.workspaceRoot ? { workspaceRoot: line.workspaceRoot } : {}),
+    ...(line.pinned ? { pinned: true } : {}),
+    ...(line.archived ? { archived: true } : {}),
   };
 }
 
@@ -193,7 +199,13 @@ export class JsonlPiSessionStore {
         );
       }
     }
-    records.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+    records.sort((a, b) => {
+      const pin = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pin !== 0) {
+        return pin;
+      }
+      return b.updatedAt.getTime() - a.updatedAt.getTime();
+    });
     return records;
   }
 
@@ -263,6 +275,33 @@ export class JsonlPiSessionStore {
         delete header.title;
       } else {
         header.title = title;
+      }
+      await atomicWriteFile(path, serializeSessionFile(header, messages));
+      return toSessionRecord(header);
+    });
+  }
+
+  async updateFlags(
+    id: string,
+    flags: { pinned?: boolean; archived?: boolean },
+  ): Promise<PiSessionRecord> {
+    assertSafeSessionId(id);
+    return this.withLock(id, async () => {
+      const path = sessionFilePath(this.rootDir, id);
+      const { header, messages } = await readSessionFile(path);
+      if (flags.pinned !== undefined) {
+        if (flags.pinned) {
+          header.pinned = true;
+        } else {
+          delete header.pinned;
+        }
+      }
+      if (flags.archived !== undefined) {
+        if (flags.archived) {
+          header.archived = true;
+        } else {
+          delete header.archived;
+        }
       }
       await atomicWriteFile(path, serializeSessionFile(header, messages));
       return toSessionRecord(header);

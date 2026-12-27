@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
@@ -53,6 +53,7 @@ describe("session mutation routes", () => {
       hub,
       tracePort,
       memoryRecaller,
+      workspaceRoot: dir,
     });
     registerTraceRoutes(app, { sessionStore, tracePort });
     return { app, sessionStore, tracePort, hub, clearSession };
@@ -103,6 +104,33 @@ describe("session mutation routes", () => {
 
     expect(res.statusCode).toBe(400);
     expect(res.json()).toEqual({ error: "invalid_title" });
+  });
+
+  it("PATCH /sessions/:id can pin and archive a session", async () => {
+    const { app, sessionStore } = await fresh();
+    const { id } = await sessionStore.create({ title: "flags" });
+    const pinned = await app.inject({
+      method: "PATCH",
+      url: `/sessions/${id}`,
+      payload: { pinned: true },
+    });
+    const archived = await app.inject({
+      method: "PATCH",
+      url: `/sessions/${id}`,
+      payload: { archived: true },
+    });
+    await app.close();
+
+    expect(pinned.statusCode).toBe(200);
+    expect(pinned.json<PatchSessionResponse>()).toMatchObject({
+      id,
+      pinned: true,
+    });
+    expect(archived.statusCode).toBe(200);
+    expect(archived.json<PatchSessionResponse>()).toMatchObject({
+      id,
+      archived: true,
+    });
   });
 
   it("PATCH /sessions/:id returns 404 for a missing session", async () => {
@@ -231,5 +259,23 @@ describe("session mutation routes", () => {
 
     expect(res.statusCode).toBe(400);
     expect(res.json()).toEqual({ error: "invalid_session_id" });
+  });
+
+  it("GET /sessions/:id/files lists workspace files for composer mentions", async () => {
+    const { app, sessionStore } = await fresh();
+    await writeFile(join(dir, "notes.md"), "hello", "utf8");
+    await mkdir(join(dir, "src"));
+    await writeFile(join(dir, "src", "app.ts"), "export {}", "utf8");
+    const { id } = await sessionStore.create({ title: "files" });
+    const res = await app.inject({
+      method: "GET",
+      url: `/sessions/${id}/files?q=app`,
+    });
+    await app.close();
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      files: [{ path: "src/app.ts", kind: "file" }],
+    });
   });
 });

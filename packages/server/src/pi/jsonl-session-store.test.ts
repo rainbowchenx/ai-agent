@@ -120,6 +120,36 @@ describe("JsonlPiSessionStore", () => {
     expect((await store.get(id))?.title).toBeUndefined();
   });
 
+  it("pins a session to the top of the list without rewriting the transcript", async () => {
+    dir = await mkdtemp(join(tmpdir(), "pi-sess-pin-"));
+    const store = new JsonlPiSessionStore(dir);
+    const older = await store.create({ title: "older" });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const newer = await store.create({ title: "newer" });
+    await store.appendMessages(older.id, [
+      { role: "user", content: "keep", timestamp: Date.now() },
+    ]);
+    const pinned = await store.updateFlags(older.id, { pinned: true });
+    expect(pinned.pinned).toBe(true);
+    expect((await store.list()).map((session) => session.id)).toEqual([
+      older.id,
+      newer.id,
+    ]);
+    expect((await store.getMessages(older.id)).map((message) => message.content)).toEqual([
+      "keep",
+    ]);
+  });
+
+  it("archives a session and can restore it", async () => {
+    dir = await mkdtemp(join(tmpdir(), "pi-sess-archive-"));
+    const store = new JsonlPiSessionStore(dir);
+    const { id } = await store.create({ title: "archive-me" });
+    const archived = await store.updateFlags(id, { archived: true });
+    expect(archived.archived).toBe(true);
+    const restored = await store.updateFlags(id, { archived: false });
+    expect(restored.archived).toBeUndefined();
+  });
+
   it("delete removes the JSONL file so get and list miss it", async () => {
     dir = await mkdtemp(join(tmpdir(), "pi-sess-delete-"));
     const store = new JsonlPiSessionStore(dir);

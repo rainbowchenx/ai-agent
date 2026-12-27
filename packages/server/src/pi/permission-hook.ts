@@ -44,6 +44,16 @@ export function createBeforeToolCall(
 
     const toolName = context.toolCall.name;
     const args = context.args ?? context.toolCall.arguments;
+    if (toolName === "ask_user") {
+      opts.onEvent({
+        type: "tool_start",
+        runId: opts.runId,
+        toolCallId: context.toolCall.id,
+        name: toolName,
+        arguments: args,
+      });
+      return undefined;
+    }
     const grantKey = permissionGrantKey({
       toolName,
       arguments: args,

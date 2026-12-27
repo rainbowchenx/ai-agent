@@ -9,7 +9,15 @@ const IGNORED_NAMES = new Set([
   "dist",
   "out",
   "coverage",
+  ".turbo",
+  "test-results",
+  "playwright-report",
+  ".venv",
+  "venv",
+  "__pycache__",
+  ".next",
 ]);
+const MENTION_VISIT_LIMIT = 4000;
 const TEXT_EXTENSIONS = new Set([".txt", ".md", ".markdown"]);
 const DEFAULT_LIST_LIMIT = 50;
 const DEFAULT_SEARCH_LIMIT = 20;
@@ -236,6 +244,39 @@ export async function searchWorkspaceText(
   }));
 }
 
+export type WorkspaceFileHit = {
+  path: string;
+  kind: "file";
+};
+
+export async function searchWorkspaceFiles(
+  workspaceRoot: string,
+  input: { query?: string; limit?: number; signal?: AbortSignal },
+): Promise<{ files: WorkspaceFileHit[]; complete: boolean }> {
+  const query = (input.query ?? "").trim().toLowerCase();
+  const limit = Math.max(1, Math.floor(input.limit ?? 40));
+  const files: WorkspaceFileHit[] = [];
+  await walkWorkspaceFiles(
+    workspaceRoot,
+    workspaceRoot,
+    ".",
+    input.signal,
+    { remaining: MENTION_VISIT_LIMIT },
+    async (file) => {
+      if (query && !file.relativePath.toLowerCase().includes(query)) {
+        return false;
+      }
+      files.push({ path: file.relativePath, kind: "file" });
+      return files.length >= limit;
+    },
+  );
+  files.sort((a, b) => a.path.localeCompare(b.path));
+  return {
+    files,
+    complete: files.length < limit,
+  };
+}
+
 export async function readWorkspaceText(
   workspaceRoot: string,
   input: {
@@ -309,6 +350,101 @@ export async function readWorkspaceText(
     complete,
     evidence,
   };
+}
+
+async function walkWorkspaceFiles(
+  workspaceRoot: string,
+  absolutePath: string,
+  relativePath: string,
+  signal: AbortSignal | undefined,
+  budget: { remaining: number },
+  visit: (file: {
+    absolutePath: string;
+    relativePath: string;
+  }) => Promise<boolean>,
+): Promise<boolean> {
+  throwIfAborted(signal);
+  if (budget.remaining <= 0) {
+    return true;
+  }
+  const contained = await containedRealPath(workspaceRoot, absolutePath);
+  if (!contained) {
+    return false;
+  }
+  const info = await stat(contained);
+  if (info.isFile()) {
+    if (isSensitiveFileName(path.basename(contained))) {
+      return false;
+    }
+    budget.remaining -= 1;
+    return visit({ absolutePath: contained, relativePath });
+  }
+  const entries = (await readdir(contained, { withFileTypes: true })).sort(
+    (left, right) => left.name.localeCompare(right.name),
+  );
+  const directories: Array<{ abs: string; rel: string }> = [];
+  for (const entry of entries) {
+    if (budget.remaining <= 0) {
+      return true;
+    }
+    if (isIgnoredName(entry.name)) {
+      continue;
+    }
+    const childAbs = path.join(contained, entry.name);
+    const childRel =
+      relativePath === "." ? entry.name : `${relativePath}/${entry.name}`;
+    if (entry.isFile()) {
+      if (isSensitiveFileName(entry.name)) {
+        continue;
+      }
+      const childContained = await containedRealPath(workspaceRoot, childAbs);
+      if (!childContained) {
+        continue;
+      }
+      budget.remaining -= 1;
+      if (await visit({ absolutePath: childContained, relativePath: childRel })) {
+        return true;
+      }
+      continue;
+    }
+    if (entry.isDirectory()) {
+      directories.push({ abs: childAbs, rel: childRel });
+      continue;
+    }
+    if (entry.isSymbolicLink()) {
+      const childContained = await containedRealPath(workspaceRoot, childAbs);
+      if (!childContained) {
+        continue;
+      }
+      const childStat = await stat(childContained);
+      if (childStat.isFile()) {
+        if (isSensitiveFileName(entry.name)) {
+          continue;
+        }
+        budget.remaining -= 1;
+        if (await visit({ absolutePath: childContained, relativePath: childRel })) {
+          return true;
+        }
+      } else if (childStat.isDirectory()) {
+        directories.push({ abs: childContained, rel: childRel });
+      }
+    }
+  }
+  for (const directory of directories) {
+    if (
+      await walkWorkspaceFiles(
+        workspaceRoot,
+        directory.abs,
+        directory.rel,
+        signal,
+        budget,
+        visit,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 async function walkTextFiles(

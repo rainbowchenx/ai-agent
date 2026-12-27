@@ -38,6 +38,15 @@ export type ChatItem =
       toolName: string;
       arguments?: unknown;
       status: "pending" | "allowed" | "session_allowed" | "denied" | "expired";
+    }
+  | {
+      kind: "ask_user";
+      id: string;
+      requestId: string;
+      question: string;
+      options?: string[];
+      answer?: string;
+      status: "pending" | "answered" | "expired";
     };
 
 export type PermissionResolveStatus = "allowed" | "session_allowed" | "denied";
@@ -268,6 +277,18 @@ export function applyRunEvent(
         status: "pending",
       });
       return next;
+    case "user_question":
+      next.items.push({
+        kind: "ask_user",
+        id: event.requestId,
+        requestId: event.requestId,
+        question: event.question,
+        ...(event.options && event.options.length > 0
+          ? { options: event.options }
+          : {}),
+        status: "pending",
+      });
+      return next;
     case "error": {
       const liveTurn = next.status === "running" && next.runId !== null;
       if (!liveTurn) {
@@ -292,8 +313,24 @@ export function applyRunEvent(
         next.runId = event.runId;
       }
       expirePendingPermissions(next.items);
+      expirePendingAskUser(next.items);
       return next;
   }
+}
+
+export function resolveAskUserLocally(
+  state: RunProjection,
+  requestId: string,
+  answer: string,
+): RunProjection {
+  return {
+    ...state,
+    items: state.items.map((item) =>
+      item.kind === "ask_user" && item.requestId === requestId
+        ? { ...item, status: "answered", answer }
+        : item,
+    ),
+  };
 }
 
 export function resolvePermissionLocally(
@@ -315,6 +352,7 @@ export function resolvePermissionLocally(
 export function markRunDisconnected(state: RunProjection): RunProjection {
   const items = state.items.slice();
   expirePendingPermissions(items);
+  expirePendingAskUser(items);
   finalizeStreaming(items);
   if (state.status !== "running") {
     return { ...state, items };
@@ -508,6 +546,15 @@ function expirePendingPermissions(items: ChatItem[]): void {
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (item?.kind === "permission" && item.status === "pending") {
+      items[i] = { ...item, status: "expired" };
+    }
+  }
+}
+
+function expirePendingAskUser(items: ChatItem[]): void {
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item?.kind === "ask_user" && item.status === "pending") {
       items[i] = { ...item, status: "expired" };
     }
   }

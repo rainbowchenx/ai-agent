@@ -15,6 +15,7 @@ import {
 import { assembleRuntime } from "../assemble/runtime.js";
 import type { MemoryConsolidator } from "../memory/consolidator.js";
 import type { MemoryRecaller } from "../memory/recaller.js";
+import type { AskUserBroker } from "../permissions/ask-user-broker.js";
 import type { PermissionBroker } from "../permissions/permission-broker.js";
 import type { GeneralMcpSupervisor } from "../pi/general-mcp-supervisor.js";
 import {
@@ -63,6 +64,7 @@ export type RunRouteDeps = {
   tracePort: SqliteTracePort;
   hub: RunHub;
   permissionBroker: PermissionBroker;
+  askUserBroker: AskUserBroker;
   models: Models;
   workspaceRoot: string;
   trust?: WorkspaceTrustStore;
@@ -107,6 +109,7 @@ export function registerRunRoutes(
         return;
       }
       deps.permissionBroker.cancelRun(request.params.runId);
+      deps.askUserBroker.cancelRun(request.params.runId);
       return { ok: true };
     },
   );
@@ -125,6 +128,7 @@ export function registerRunRoutes(
         }
         deps.hub.abort(runId);
         deps.permissionBroker.cancelRun(runId);
+        deps.askUserBroker.cancelRun(runId);
       }
     });
 
@@ -159,6 +163,14 @@ async function handleClientMessage(
     const runId = crypto.randomUUID();
     send(socket, { type: "error", runId, message: "invalid message" });
     send(socket, errorRunEnd(runId));
+    return;
+  }
+
+  if (parsed.type === "user_answer") {
+    deps.askUserBroker.respond({
+      requestId: parsed.requestId,
+      answer: parsed.answer,
+    });
     return;
   }
 
@@ -554,6 +566,7 @@ async function startRun(
         tools: runtime.tools,
         permissions: runtime.permissions,
         broker: deps.permissionBroker,
+        askUserBroker: deps.askUserBroker,
         sessionId,
         runId,
         traceId,
@@ -803,6 +816,7 @@ async function startContinue(
         tools: runtime.tools,
         permissions: runtime.permissions,
         broker: deps.permissionBroker,
+        askUserBroker: deps.askUserBroker,
         sessionId,
         runId,
         traceId,
@@ -1066,7 +1080,12 @@ async function buildSystemPrompt(
   sessionId: string,
 ): Promise<string> {
   const task = await readTaskState(deps.sessionStore.getRootDir(), sessionId);
-  return [systemPrompt, formatTaskConstraints(task), recallBlock]
+  return [
+    systemPrompt,
+    formatTaskConstraints(task),
+    recallBlock,
+    "When you need a decision, preference, or missing detail from the user, call the ask_user tool with a clear question and optional short options. Do not invent the user's answer.",
+  ]
     .filter((part) => typeof part === "string" && part.trim().length > 0)
     .join("\n\n");
 }
@@ -1205,6 +1224,12 @@ function isWsClientMessage(value: unknown): value is WsClientMessage {
       typeof message.sessionId === "string" &&
       typeof message.content === "string" &&
       thinkingOk
+    );
+  }
+  if (message.type === "user_answer") {
+    return (
+      typeof message.requestId === "string" &&
+      typeof message.answer === "string"
     );
   }
   if (message.type === "permission_response") {

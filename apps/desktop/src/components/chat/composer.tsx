@@ -1,13 +1,34 @@
 import { ImagePlus, Paperclip } from "lucide-react";
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { Glass } from "open-glass-ui";
 import { Button } from "@/components/ui/button";
+import { listSessionFiles } from "@/lib/api";
 import {
   fileToAttachment,
   validateComposerImages,
   type ComposerImage,
 } from "@/lib/composer-images";
-import { canShowCompact, countUserTurns } from "@/lib/compact-context";
+import {
+  canRunCompact,
+  canShowCompact,
+  compactHint,
+  countUserTurns,
+} from "@/lib/compact-context";
+import { shouldSendOnEnter } from "@/lib/composer-enter";
+import {
+  COMPOSER_HELP_TEXT,
+  applyMention,
+  exactSlashCommand,
+  filterCommands,
+  findAtMention,
+  findSlashQuery,
+} from "@/lib/composer-suggest";
 import { canShowContinue } from "@/lib/continue-run";
 import { useSessionStore } from "@/stores/session-store";
 
@@ -33,6 +54,7 @@ function toWorkspaceRelative(
 
 export function Composer() {
   const selectedSessionId = useSessionStore((s) => s.selectedSessionId);
+  const baseUrl = useSessionStore((s) => s.baseUrl);
   const status = useSessionStore((s) => s.run.status);
   const runId = useSessionStore((s) => s.run.runId);
   const sendMessage = useSessionStore((s) => s.sendMessage);
@@ -53,8 +75,14 @@ export function Composer() {
     (s) => s.confirmInterruptContinue,
   );
   const [value, setValue] = useState("");
+  const [cursor, setCursor] = useState(0);
   const [images, setImages] = useState<ComposerImage[]>([]);
+  const [files, setFiles] = useState<Array<{ path: string; kind: "file" }>>([]);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [helpVisible, setHelpVisible] = useState(false);
+  const [filesLoading, setFilesLoading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const running = status === "running";
   const userTurnCount = countUserTurns(items);
   const canContinue =
@@ -64,14 +92,52 @@ export function Composer() {
       status,
       latestRunStatus: sessionRuns[0]?.status,
     });
-  const canCompact = canShowCompact({
+  const compactLocked =
+    compactLockedTurns !== null && userTurnCount <= compactLockedTurns;
+  const compactInput = {
     selectedSessionId,
     status,
     userTurnCount,
     compacting,
-    compactLocked:
-      compactLockedTurns !== null && userTurnCount <= compactLockedTurns,
-  });
+    compactLocked,
+  };
+  const canCompact = canShowCompact(compactInput);
+  const compactReady = canRunCompact(compactInput);
+  const compactDisabledHint = compactHint(compactInput);
+  const mention = findAtMention(value, cursor);
+  const slashQuery = mention ? null : findSlashQuery(value);
+  const commands = slashQuery !== null ? filterCommands(slashQuery) : [];
+  const mentionOpen = Boolean(mention);
+  const slashOpen = slashQuery !== null && commands.length > 0;
+  const suggestOpen = mentionOpen || slashOpen;
+  const suggestCount = mentionOpen ? files.length : commands.length;
+
+  useEffect(() => {
+    if (!mention || !selectedSessionId || !baseUrl) {
+      setFiles([]);
+      setFilesLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setFilesLoading(true);
+    void listSessionFiles(baseUrl, selectedSessionId, mention.query)
+      .then((listed) => {
+        if (!cancelled) {
+          setFiles(listed.files);
+          setActiveIndex(0);
+          setFilesLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFiles([]);
+          setFilesLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [baseUrl, mention?.query, mention?.start, selectedSessionId]);
 
   function payloadImages() {
     return images.map(({ mimeType, data }) => ({ mimeType, data }));
@@ -79,6 +145,10 @@ export function Composer() {
 
   function canSend() {
     return Boolean(selectedSessionId) && (value.trim().length > 0 || images.length > 0);
+  }
+
+  function syncCursor(target: HTMLTextAreaElement) {
+    setCursor(target.selectionStart ?? target.value.length);
   }
 
   async function onPickFiles(fileList: FileList | null) {
@@ -106,11 +176,75 @@ export function Composer() {
 
   function clearComposer() {
     setValue("");
+    setCursor(0);
     setImages([]);
+    setFiles([]);
+    setHelpVisible(false);
+  }
+
+  function insertMention(path: string) {
+    if (!mention) {
+      return;
+    }
+    const next = applyMention(value, mention.start, cursor, path);
+    setValue(next);
+    setCursor(mention.start + path.length + 1);
+    setFiles([]);
+    queueMicrotask(() => {
+      const node = textareaRef.current;
+      if (!node) {
+        return;
+      }
+      const pos = mention.start + path.length + 1;
+      node.focus();
+      node.setSelectionRange(pos, pos);
+    });
+  }
+
+  async function runSlashCommand(id: "compact" | "help") {
+    if (id === "help") {
+      setHelpVisible(true);
+      setValue("");
+      setCursor(0);
+      return;
+    }
+    if (!compactReady) {
+      useSessionStore.setState({
+        error: compactDisabledHint ?? "当前还不能压缩上下文",
+      });
+      return;
+    }
+    const ok = await compactCurrentSession();
+    if (ok) {
+      clearComposer();
+    }
+  }
+
+  function chooseActiveSuggestion() {
+    if (mentionOpen) {
+      const file = files[activeIndex];
+      if (file) {
+        insertMention(file.path);
+      }
+      return;
+    }
+    const command = commands[activeIndex];
+    if (command) {
+      void runSlashCommand(command.id);
+    }
   }
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
+    const slash = exactSlashCommand(value);
+    if (slash) {
+      void runSlashCommand(slash);
+      return;
+    }
+    if (suggestOpen && suggestCount > 0) {
+      chooseActiveSuggestion();
+      return;
+    }
     if (!canSend()) {
       return;
     }
@@ -137,10 +271,38 @@ export function Composer() {
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      event.currentTarget.form?.requestSubmit();
+    if (suggestOpen) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setActiveIndex((current) =>
+          suggestCount === 0 ? 0 : (current + 1) % suggestCount,
+        );
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setActiveIndex((current) =>
+          suggestCount === 0 ? 0 : (current - 1 + suggestCount) % suggestCount,
+        );
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setFiles([]);
+        setValue((current) => current);
+        return;
+      }
+      if (shouldSendOnEnter(event) && suggestCount > 0) {
+        event.preventDefault();
+        chooseActiveSuggestion();
+        return;
+      }
     }
+    if (!shouldSendOnEnter(event)) {
+      return;
+    }
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
   }
 
   return (
@@ -190,17 +352,30 @@ export function Composer() {
             </Button>
           ) : null}
           {canCompact ? (
-            <Button
-              type="button"
-              variant="secondary"
-              data-compact-context
-              onClick={() => {
-                void compactCurrentSession();
-              }}
-            >
-              压缩上下文
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                data-compact-context
+                disabled={!compactReady}
+                onClick={() => {
+                  void compactCurrentSession();
+                }}
+              >
+                压缩上下文
+              </Button>
+              {compactDisabledHint ? (
+                <span data-compact-hint className="text-xs text-muted-foreground">
+                  {compactDisabledHint}
+                </span>
+              ) : null}
+            </>
           ) : null}
+        </div>
+      ) : null}
+      {helpVisible ? (
+        <div data-composer-help className="text-xs text-muted-foreground">
+          {COMPOSER_HELP_TEXT}
         </div>
       ) : null}
       {images.length > 0 ? (
@@ -223,15 +398,71 @@ export function Composer() {
         </div>
       ) : null}
       <div className="composer-shell">
+        {suggestOpen ? (
+          <div data-composer-suggest className="composer-suggest" role="listbox">
+            {mentionOpen
+              ? files.map((file, index) => (
+                  <button
+                    key={file.path}
+                    type="button"
+                    role="option"
+                    data-composer-suggest-item={file.path}
+                    className={
+                      index === activeIndex
+                        ? "composer-suggest-item is-active"
+                        : "composer-suggest-item"
+                    }
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                      insertMention(file.path);
+                    }}
+                  >
+                    {file.path}
+                  </button>
+                ))
+              : commands.map((command, index) => (
+                  <button
+                    key={command.id}
+                    type="button"
+                    role="option"
+                    data-composer-suggest-item={command.label}
+                    className={
+                      index === activeIndex
+                        ? "composer-suggest-item is-active"
+                        : "composer-suggest-item"
+                    }
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                      void runSlashCommand(command.id);
+                    }}
+                  >
+                    <span>{command.label}</span>
+                    <span className="composer-suggest-hint">{command.hint}</span>
+                  </button>
+                ))}
+            {mentionOpen && files.length === 0 ? (
+              <div className="composer-suggest-empty">
+                {filesLoading ? "正在查找工作区文件…" : "没有匹配的工作区文件"}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         <textarea
+          ref={textareaRef}
           data-composer-input
           className="composer-input"
           rows={2}
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => {
+            setValue(e.target.value);
+            syncCursor(e.target);
+            setHelpVisible(false);
+          }}
+          onClick={(e) => syncCursor(e.currentTarget)}
+          onKeyUp={(e) => syncCursor(e.currentTarget)}
           onKeyDown={onKeyDown}
           disabled={!selectedSessionId}
-          placeholder={selectedSessionId ? "发给 Agent… Enter 发送，Shift+Enter 换行" : "先新建或选择会话"}
+          placeholder={selectedSessionId ? "发给 Agent… Enter 发送，Shift+Enter 换行，@ 引用文件，/ 命令" : "先新建或选择会话"}
         />
         <div className="composer-toolbar">
           <input

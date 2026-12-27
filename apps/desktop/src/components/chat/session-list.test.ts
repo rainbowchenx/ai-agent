@@ -19,5 +19,10 @@ describe("session list mutation markup", () => {
     expect(source).toContain("data-session-delete");
     expect(source).toContain("data-session-rename-input");
     expect(source).toContain("data-session-delete-confirm");
+    expect(source).toContain("data-session-running");
+    expect(source).toContain("data-session-pin");
+    expect(source).toContain("data-session-export");
+    expect(source).toContain("data-session-archive");
+    expect(source).toContain("data-session-show-archived");
   });
 });

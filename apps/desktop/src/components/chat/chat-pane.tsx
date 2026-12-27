@@ -5,8 +5,10 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useSessionStore } from "@/stores/session-store";
 import { UsageMeter } from "./usage-meter";
+import { shouldShowRunActivity } from "@/lib/run-activity";
 import { Composer } from "./composer";
 import { MessageBubble } from "./message-bubble";
+import { RunActivity } from "./run-activity";
 import { ReportCard } from "./report-card";
 import { ResultPane } from "./result-pane";
 import { ToolCard } from "./tool-card";
@@ -23,6 +25,7 @@ export function ChatPane() {
   const tracePanelOpen = useSessionStore((s) => s.tracePanelOpen);
   const setTracePanelOpen = useSessionStore((s) => s.setTracePanelOpen);
   const respondPermission = useSessionStore((s) => s.respondPermission);
+  const answerAskUser = useSessionStore((s) => s.answerAskUser);
   const report = useSessionStore((s) => s.report);
   const openEvidencePreview = useSessionStore((s) => s.openEvidencePreview);
   const mainView = useSessionStore((s) => s.mainView);
@@ -115,6 +118,7 @@ export function ChatPane() {
                     key={item.id}
                     item={item}
                     onRespondPermission={respondPermission}
+                    onAnswerAskUser={answerAskUser}
                   />
                 ),
               )
@@ -127,6 +131,7 @@ export function ChatPane() {
                 }}
               />
             ) : null}
+            {shouldShowRunActivity(status, items) ? <RunActivity /> : null}
             <div ref={bottomRef} />
           </div>
         )}
