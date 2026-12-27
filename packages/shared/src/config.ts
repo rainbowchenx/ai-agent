@@ -1,7 +1,12 @@
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
-const builtinToolNameSchema = z.enum(["http_fetch", "read_file"]);
+const builtinToolNameSchema = z.enum([
+  "http_fetch",
+  "read_file",
+  "list_dir",
+  "search_text",
+]);
 
 const openaiCompatibleProviderSchema = z.object({
   type: z.literal("openai_compatible"),
@@ -188,7 +193,7 @@ export function defaultAppConfig(): AppConfig {
         model: "openai/gpt-4.1",
         systemPrompt: "You are a helpful assistant.",
         tools: {
-          builtin: ["http_fetch", "read_file"],
+          builtin: ["http_fetch", "read_file", "list_dir", "search_text"],
           mcpServers: [],
           sidecars: [],
         },

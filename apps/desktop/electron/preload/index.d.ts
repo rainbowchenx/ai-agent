@@ -9,6 +9,8 @@ export type AgentDesktopApi = {
     instanceId: string;
   }>;
   pickWorkspaceDirectory: () => Promise<string | null>;
+  pickWorkspaceFiles: () => Promise<string[]>;
+  saveReportFile: (defaultName: string, content: string) => Promise<boolean>;
   getWindowMaterial: () => Promise<WindowMaterial>;
   setNativeTheme: (mode: NativeThemeMode) => Promise<void>;
 };

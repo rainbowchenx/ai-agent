@@ -1,20 +1,32 @@
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import {
+  appendReportHistory,
   appendThinkingHistory,
   appendTurnHistory,
   appendUsageHistory,
   createSession,
   expandToolCard,
   getServerBaseUrl,
+  ensureBuiltinTools,
+  getServerConfig,
+  getWorkspaceDefaultPath,
   launchWorkbench,
   openWorkbench,
+  putServerConfig,
+  removeCompareFixtures,
   restoreDefaultPermissions,
   chooseGlassOption,
   reselectSession,
   sendMessage,
   setPermissionMode,
+  stubOpenFiles,
+  stubSaveDialog,
   waitForRunStatus,
   waitForToolCard,
+  writeCompareFixtures,
 } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
@@ -339,6 +351,9 @@ test("workbench exposes thinking level and accepts a steer while running", async
   await expect(window.locator("[data-chat-list]")).toContainText(
     "Instead reply with exactly: E2E_STEER_DONE",
   );
+  await expect(window.locator("[data-interjection-status]")).toContainText(
+    "插话已接受",
+  );
   await setPermissionMode(window, "default");
 });
 
@@ -372,6 +387,171 @@ test("deletes a session after confirm", async () => {
   await expect(
     window.locator(`[data-session-item][data-session-id="${sessionId}"]`),
   ).toHaveCount(0);
+});
+
+test("shows list_dir and search_text tool cards", async () => {
+  await setPermissionMode(window, "default");
+  const original = await ensureBuiltinTools(window, [
+    "read_file",
+    "list_dir",
+    "search_text",
+  ]);
+  try {
+    await createSession(window, `e2e-list-${Date.now()}`);
+    await sendMessage(
+      window,
+      "Use only the builtin list_dir tool with path \".\". Then reply with exactly: E2E_LIST_OK",
+    );
+    await waitForToolCard(window, "list_dir");
+    await waitForRunStatus(window, "completed");
+
+    await createSession(window, `e2e-search-${Date.now()}`);
+    await sendMessage(
+      window,
+      "Use only the builtin search_text tool to search for agent2026. Then reply with exactly: E2E_SEARCH_OK",
+    );
+    await waitForToolCard(window, "search_text");
+    await waitForRunStatus(window, "completed");
+  } finally {
+    await putServerConfig(window, original);
+  }
+});
+
+test("picks workspace files into the composer", async () => {
+  const workspaceRoot = await getWorkspaceDefaultPath(window);
+  const fixtures = writeCompareFixtures(workspaceRoot);
+  try {
+    await createSession(window, `e2e-pick-${Date.now()}`);
+    await stubOpenFiles(app, [fixtures.oldAbs, fixtures.newAbs]);
+    await window.locator("[data-composer-pick-files]").click();
+    await expect(window.locator("[data-composer-input]")).toHaveValue(
+      `${fixtures.oldPath} ${fixtures.newPath}`,
+    );
+  } finally {
+    removeCompareFixtures(workspaceRoot);
+  }
+});
+
+test("opens a stored report, preview, and same version after reload", async () => {
+  const workspaceRoot = await getWorkspaceDefaultPath(window);
+  const fixtures = writeCompareFixtures(workspaceRoot);
+  try {
+    const sessionId = await createSession(window, `e2e-report-${Date.now()}`);
+    const refs = appendReportHistory(sessionId, fixtures);
+    await reselectSession(window, sessionId);
+
+    await expect(window.locator("[data-chat-pane]")).toHaveAttribute(
+      "data-workbench-view",
+      "result",
+    );
+    await expect(window.locator("[data-result-pane]")).toBeVisible();
+    await expect(window.locator("[data-diff-report]")).toContainText("找出权限变化");
+    const versionText = await window
+      .locator("[data-diff-report]")
+      .locator("text=版本")
+      .innerText();
+    expect(versionText).toMatch(/版本 rep_/);
+
+    await window.locator(`[data-evidence-cite="${refs.oldSourceId}"]`).click();
+    await expect(window.locator("[data-evidence-sidebar]")).toBeVisible();
+    await expect(window.locator("[data-evidence-preview]")).toContainText(
+      "旧权限：默认放行",
+    );
+    await expect(window.locator("[data-evidence-stale]")).toHaveCount(0);
+    await window.locator("[data-evidence-sidebar]").getByRole("button", { name: "关闭" }).click();
+    await expect(window.locator("[data-evidence-sidebar]")).toHaveCount(0);
+
+    await window.locator("[data-view-chat]").click();
+    await expect(window.locator("[data-chat-pane]")).toHaveAttribute(
+      "data-workbench-view",
+      "chat",
+    );
+    await expect(window.locator("[data-composer-input]")).toBeEnabled();
+    await window.locator("[data-composer-input]").fill("keep typing");
+    await window.locator("[data-view-result]").click();
+    await expect(window.locator("[data-result-pane]")).toBeVisible();
+
+    await window.locator("[data-report-preview]").click();
+    await expect(window.locator("[data-report-markdown]")).toContainText("比对报告");
+    await expect(window.locator("[data-report-markdown]")).not.toContainText("<script>");
+
+    await window.locator("[data-report-copy]").click();
+    await expect(window.locator("[data-result-pane]")).toContainText("已复制报告");
+
+    const exportPath = join(tmpdir(), `e2e-report-${Date.now()}.md`);
+    await stubSaveDialog(app, exportPath, "allow");
+    await window.locator("[data-report-export]").click();
+    await expect(window.locator("[data-result-pane]")).toContainText("已导出报告");
+    const exported = readFileSync(exportPath, "utf8");
+    expect(exported).toContain("找出权限变化");
+    expect(exported).toContain(fixtures.oldPath);
+    expect(exported).not.toMatch(/[A-Za-z]:\\/);
+
+    writeFileSync(exportPath, "old-export", "utf8");
+    await stubSaveDialog(app, exportPath, "deny");
+    await window.locator("[data-report-export]").click();
+    expect(readFileSync(exportPath, "utf8")).toBe("old-export");
+
+    await stubSaveDialog(app, exportPath, "allow");
+    await window.locator("[data-report-export]").click();
+    await expect(window.locator("[data-result-pane]")).toContainText("已导出报告");
+    expect(readFileSync(exportPath, "utf8")).toContain("找出权限变化");
+
+    const otherId = await createSession(window, `e2e-report-other-${Date.now()}`);
+    await reselectSession(window, sessionId);
+    await expect(window.locator("[data-diff-report]")).toContainText(versionText);
+    expect(otherId).not.toBe(sessionId);
+    expect(existsSync(exportPath)).toBe(true);
+  } finally {
+    removeCompareFixtures(workspaceRoot);
+  }
+});
+
+test("marks a changed evidence citation as stale", async () => {
+  const workspaceRoot = await getWorkspaceDefaultPath(window);
+  const fixtures = writeCompareFixtures(workspaceRoot);
+  try {
+    const sessionId = await createSession(window, `e2e-stale-${Date.now()}`);
+    const refs = appendReportHistory(sessionId, { ...fixtures, stale: true });
+    await reselectSession(window, sessionId);
+    await window.locator(`[data-evidence-cite="${refs.oldSourceId}"]`).click();
+    await expect(window.locator("[data-evidence-stale]")).toContainText("引用已过期");
+    await expect(window.locator("[data-evidence-preview]")).toContainText(
+      "旧权限：默认放行",
+    );
+  } finally {
+    removeCompareFixtures(workspaceRoot);
+  }
+});
+
+test("blocks compare runs when required tools are missing", async () => {
+  const original = await getServerConfig(window);
+  try {
+    const agents = original.agents as {
+      default: { tools: { builtin: string[] } };
+    };
+    await putServerConfig(window, {
+      ...original,
+      agents: {
+        ...agents,
+        default: {
+          ...agents.default,
+          tools: {
+            ...agents.default.tools,
+            builtin: ["http_fetch"],
+          },
+        },
+      },
+    });
+    await createSession(window, `e2e-missing-tools-${Date.now()}`);
+    await sendMessage(window, "比较 old.md 和 new.md 的差异");
+    await expect(window.locator('[data-message-kind="error"]')).toContainText(
+      "比对缺少工具",
+    );
+    await waitForRunStatus(window, "error");
+  } finally {
+    await putServerConfig(window, original);
+  }
 });
 
 test("memory page is reachable", async () => {

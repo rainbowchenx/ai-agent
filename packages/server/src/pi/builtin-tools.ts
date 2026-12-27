@@ -1,12 +1,20 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
-import { isSensitiveFileName } from "../workspace/workspace-trust.js";
+import {
+  formatEvidenceResult,
+  listWorkspaceDir,
+  readWorkspaceText,
+  searchWorkspaceText,
+} from "../workspace/workspace-files.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_CHARS = 50_000;
 
-export type BuiltinToolName = "read_file" | "http_fetch";
+export type BuiltinToolName =
+  | "read_file"
+  | "http_fetch"
+  | "list_dir"
+  | "search_text";
 
 const READ_FILE_PARAMETERS = {
   type: "object",
@@ -15,8 +23,42 @@ const READ_FILE_PARAMETERS = {
       type: "string",
       description: "Relative path to the file within the workspace.",
     },
+    startLine: {
+      type: "number",
+      description: "Optional 1-based start line.",
+    },
+    endLine: {
+      type: "number",
+      description: "Optional 1-based end line.",
+    },
   },
   required: ["path"],
+} as const;
+
+const LIST_DIR_PARAMETERS = {
+  type: "object",
+  properties: {
+    path: {
+      type: "string",
+      description: "Relative directory path. Defaults to the workspace root.",
+    },
+    offset: { type: "number", description: "Pagination offset." },
+    limit: { type: "number", description: "Maximum entries to return." },
+  },
+} as const;
+
+const SEARCH_TEXT_PARAMETERS = {
+  type: "object",
+  properties: {
+    query: { type: "string", description: "Case-insensitive text to find." },
+    path: {
+      type: "string",
+      description: "Relative file or directory to search. Defaults to workspace root.",
+    },
+    offset: { type: "number", description: "Pagination offset." },
+    limit: { type: "number", description: "Maximum hits to return." },
+  },
+  required: ["query"],
 } as const;
 
 const HTTP_FETCH_PARAMETERS = {
@@ -138,28 +180,86 @@ function createReadFileTool(workspaceRoot: string): AgentTool {
   return {
     name: "read_file",
     label: "Read File",
-    description: "Read a UTF-8 text file relative to the workspace root.",
+    description:
+      "Read a UTF-8 text file relative to the workspace root. Optional startLine and endLine select a 1-based range. Results include an EVIDENCE line.",
     parameters: READ_FILE_PARAMETERS,
-    execute: async (_toolCallId, params) => {
-      const relativePath = String((params as { path?: string }).path ?? "");
-      const filePath = resolveWorkspacePath(workspaceRoot, relativePath);
-      if (isSensitiveFileName(path.basename(filePath))) {
-        throw new Error("read_file: sensitive file rejected");
+    execute: async (_toolCallId, params, signal) => {
+      const args = params as {
+        path?: string;
+        startLine?: number;
+        endLine?: number;
+      };
+      const read = await readWorkspaceText(workspaceRoot, {
+        path: String(args.path ?? ""),
+        startLine: args.startLine,
+        endLine: args.endLine,
+        signal,
+      });
+      if (read.encoding) {
+        throw new Error(`read_file: ${read.encoding}`);
       }
-      const realRoot = await realpath(workspaceRoot);
-      const realFile = await realpath(filePath);
-      const rootWithSep = realRoot.endsWith(path.sep)
-        ? realRoot
-        : realRoot + path.sep;
-      if (realFile !== realRoot && !realFile.startsWith(rootWithSep)) {
-        throw new Error(
-          "read_file: path traversal rejected — resolved path is outside workspace",
-        );
-      }
-      const content = await readFile(realFile, "utf8");
+      const text = formatEvidenceResult(read.evidence, read.excerpt);
       return {
-        content: [{ type: "text", text: content }],
-        details: undefined,
+        content: [{ type: "text", text }],
+        details: read.evidence,
+      };
+    },
+  };
+}
+
+function createListDirTool(workspaceRoot: string): AgentTool {
+  return {
+    name: "list_dir",
+    label: "List Directory",
+    description:
+      "List files and directories inside the workspace. Ignored or sensitive names are omitted.",
+    parameters: LIST_DIR_PARAMETERS,
+    execute: async (_toolCallId, params, signal) => {
+      const args = params as { path?: string; offset?: number; limit?: number };
+      const listed = await listWorkspaceDir(workspaceRoot, {
+        path: args.path,
+        offset: args.offset,
+        limit: args.limit,
+        signal,
+      });
+      return {
+        content: [{ type: "text", text: JSON.stringify(listed, null, 2) }],
+        details: listed,
+      };
+    },
+  };
+}
+
+function createSearchTextTool(workspaceRoot: string): AgentTool {
+  return {
+    name: "search_text",
+    label: "Search Text",
+    description:
+      "Search UTF-8 text and Markdown files in the workspace. Each hit includes an EVIDENCE line.",
+    parameters: SEARCH_TEXT_PARAMETERS,
+    execute: async (_toolCallId, params, signal) => {
+      const args = params as {
+        query?: string;
+        path?: string;
+        offset?: number;
+        limit?: number;
+      };
+      const found = await searchWorkspaceText(workspaceRoot, {
+        query: String(args.query ?? ""),
+        path: args.path,
+        offset: args.offset,
+        limit: args.limit,
+        signal,
+      });
+      const body = found.hits
+        .map((hit) => formatEvidenceResult(hit.evidence, `${hit.path}:${hit.line}: ${hit.excerpt}`))
+        .join("\n");
+      const suffix = found.complete
+        ? ""
+        : `\n[search truncated; nextOffset=${found.nextOffset}]`;
+      return {
+        content: [{ type: "text", text: `${body}${suffix}` }],
+        details: found,
       };
     },
   };
@@ -252,10 +352,12 @@ const TOOL_FACTORIES: Record<
   (workspaceRoot: string) => AgentTool
 > = {
   read_file: createReadFileTool,
+  list_dir: createListDirTool,
+  search_text: createSearchTextTool,
   http_fetch: (_workspaceRoot) => createHttpFetchTool(),
 };
 
-/** Built-in Pi tools scoped to `workspaceRoot` (read_file) and global fetch limits (http_fetch). */
+/** Built-in Pi tools scoped to `workspaceRoot` and global fetch limits. */
 export function createBuiltinAgentTools(
   workspaceRoot: string,
   enabled: BuiltinToolName[],

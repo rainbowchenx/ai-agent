@@ -1,5 +1,5 @@
 import type { ChatItem } from "@/lib/apply-run-event";
-import type { MessageUsage } from "@agent2026/shared";
+import { stripDiffReportFence, type MessageUsage } from "@agent2026/shared";
 import { cn } from "@/lib/utils";
 import { PermissionCard } from "./permission-card";
 
@@ -94,7 +94,9 @@ export function MessageBubble({
           : null}
         {item.kind === "assistant" && item.streaming && !item.content
           ? "…"
-          : item.content}
+          : item.kind === "assistant"
+            ? stripDiffReportFence(item.content)
+            : item.content}
         {item.kind === "assistant" && item.streaming && item.content ? (
           <span className="ml-0.5 inline-block animate-pulse">▍</span>
         ) : null}

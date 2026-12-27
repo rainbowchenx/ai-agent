@@ -166,6 +166,8 @@ export function SettingsPage() {
   const [systemPrompt, setSystemPrompt] = useState("");
   const [httpFetch, setHttpFetch] = useState(true);
   const [readFile, setReadFile] = useState(true);
+  const [listDir, setListDir] = useState(true);
+  const [searchText, setSearchText] = useState(true);
   const [maxTurns, setMaxTurns] = useState(10);
   const [maxToolCalls, setMaxToolCalls] = useState("");
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>("off");
@@ -199,6 +201,8 @@ export function SettingsPage() {
     setSystemPrompt(config.agents.default.systemPrompt);
     setHttpFetch(config.agents.default.tools.builtin.includes("http_fetch"));
     setReadFile(config.agents.default.tools.builtin.includes("read_file"));
+    setListDir(config.agents.default.tools.builtin.includes("list_dir"));
+    setSearchText(config.agents.default.tools.builtin.includes("search_text"));
     setMaxTurns(config.agents.default.maxTurns ?? 10);
     setMaxToolCalls(
       config.agents.default.maxToolCalls == null
@@ -591,6 +595,44 @@ export function SettingsPage() {
                         <span className="slider" />
                       </label>
                     </div>
+                    <div className="switch-row">
+                      <div className="switch-label">
+                        <span className="switch-title">list_dir</span>
+                        <span className="switch-desc">
+                          允许 Agent 列出工作区目录
+                        </span>
+                      </div>
+                      <label className="switch" aria-label="启用 list_dir">
+                        <input
+                          type="checkbox"
+                          checked={listDir}
+                          onChange={(e) => {
+                            setListDir(e.target.checked);
+                            clearHints();
+                          }}
+                        />
+                        <span className="slider" />
+                      </label>
+                    </div>
+                    <div className="switch-row">
+                      <div className="switch-label">
+                        <span className="switch-title">search_text</span>
+                        <span className="switch-desc">
+                          允许 Agent 搜索工作区文本
+                        </span>
+                      </div>
+                      <label className="switch" aria-label="启用 search_text">
+                        <input
+                          type="checkbox"
+                          checked={searchText}
+                          onChange={(e) => {
+                            setSearchText(e.target.checked);
+                            clearHints();
+                          }}
+                        />
+                        <span className="slider" />
+                      </label>
+                    </div>
                   </div>
 
                   <div className="field-row">
@@ -656,12 +698,20 @@ export function SettingsPage() {
                           return;
                         }
                         setAppearanceHint(null);
-                        const builtin: Array<"http_fetch" | "read_file"> = [];
+                        const builtin: Array<
+                          "http_fetch" | "read_file" | "list_dir" | "search_text"
+                        > = [];
                         if (httpFetch) {
                           builtin.push("http_fetch");
                         }
                         if (readFile) {
                           builtin.push("read_file");
+                        }
+                        if (listDir) {
+                          builtin.push("list_dir");
+                        }
+                        if (searchText) {
+                          builtin.push("search_text");
                         }
                         const parsedCalls = maxToolCalls.trim()
                           ? Number(maxToolCalls)

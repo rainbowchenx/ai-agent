@@ -4,6 +4,8 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { useSessionStore } from "@/stores/session-store";
 import { Composer } from "./composer";
 import { MessageBubble } from "./message-bubble";
+import { ReportCard } from "./report-card";
+import { ResultPane } from "./result-pane";
 import { ToolCard } from "./tool-card";
 
 export function ChatPane() {
@@ -14,56 +16,98 @@ export function ChatPane() {
   const tracePanelOpen = useSessionStore((s) => s.tracePanelOpen);
   const setTracePanelOpen = useSessionStore((s) => s.setTracePanelOpen);
   const respondPermission = useSessionStore((s) => s.respondPermission);
+  const report = useSessionStore((s) => s.report);
+  const openEvidencePreview = useSessionStore((s) => s.openEvidencePreview);
+  const mainView = useSessionStore((s) => s.mainView);
+  const setMainView = useSessionStore((s) => s.setMainView);
+  const interjectionStatus = useSessionStore((s) => s.interjectionStatus);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [items, status]);
+  }, [items, status, mainView]);
 
   return (
-    <section className="panel" data-chat-pane>
+    <section className="panel" data-chat-pane data-workbench-view={mainView}>
       <div className="panel-header session-header">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <h2 className="panel-title session-title">对话</h2>
+          <h2 className="panel-title session-title">
+            {mainView === "result" ? "结果" : "对话"}
+          </h2>
           <span className="session-header-meta font-mono">
             {selectedSessionId ?? "未选择会话"} · {status}
             {taskOutcome && taskOutcome !== "achieved" ? ` · ${taskOutcome}` : ""}
           </span>
+          {interjectionStatus ? (
+            <span data-interjection-status className="text-xs text-muted-foreground">
+              {interjectionStatus}
+            </span>
+          ) : null}
         </div>
-        <button
-          type="button"
-          className={`trace-toggle${tracePanelOpen ? " active" : ""}`}
-          data-trace-toggle
-          aria-pressed={tracePanelOpen}
-          onClick={() => setTracePanelOpen(!tracePanelOpen)}
-        >
-          <GitBranch width={16} height={16} aria-hidden />
-          调用轨迹
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className={`btn btn-secondary btn-sm${mainView === "chat" ? " active" : ""}`}
+            data-view-chat
+            onClick={() => setMainView("chat")}
+          >
+            对话
+          </button>
+          <button
+            type="button"
+            className={`btn btn-secondary btn-sm${mainView === "result" ? " active" : ""}`}
+            data-view-result
+            onClick={() => setMainView("result")}
+          >
+            结果
+          </button>
+          <button
+            type="button"
+            className={`trace-toggle${tracePanelOpen ? " active" : ""}`}
+            data-trace-toggle
+            aria-pressed={tracePanelOpen}
+            onClick={() => setTracePanelOpen(!tracePanelOpen)}
+          >
+            <GitBranch width={16} height={16} aria-hidden />
+            调用轨迹
+          </button>
+        </div>
       </div>
       <ScrollArea className="flex-1">
-        <div data-chat-list className="space-y-2 p-3">
-          {items.length === 0 ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">
-              {selectedSessionId
-                ? "发送一条消息开始对话。"
-                : "从左侧新建或选择会话。"}
-            </p>
-          ) : (
-            items.map((item) =>
-              item.kind === "tool" ? (
-                <ToolCard key={item.id} item={item} />
-              ) : (
-                <MessageBubble
-                  key={item.id}
-                  item={item}
-                  onRespondPermission={respondPermission}
-                />
-              ),
-            )
-          )}
-          <div ref={bottomRef} />
-        </div>
+        {mainView === "result" ? (
+          <ResultPane />
+        ) : (
+          <div data-chat-list className="space-y-2 p-3">
+            {items.length === 0 ? (
+              <p className="py-10 text-center text-sm text-muted-foreground">
+                {selectedSessionId
+                  ? "发送一条消息开始对话。"
+                  : "从左侧新建或选择会话。"}
+              </p>
+            ) : (
+              items.map((item) =>
+                item.kind === "tool" ? (
+                  <ToolCard key={item.id} item={item} />
+                ) : (
+                  <MessageBubble
+                    key={item.id}
+                    item={item}
+                    onRespondPermission={respondPermission}
+                  />
+                ),
+              )
+            )}
+            {report ? (
+              <ReportCard
+                report={report}
+                onOpen={(sourceId) => {
+                  void openEvidencePreview(sourceId);
+                }}
+              />
+            ) : null}
+            <div ref={bottomRef} />
+          </div>
+        )}
       </ScrollArea>
       <Composer />
     </section>

@@ -79,6 +79,26 @@ describe("createBeforeToolCall", () => {
     });
   });
 
+  it("auto-allows list_dir in default mode", async () => {
+    const events: RunEvent[] = [];
+    const beforeToolCall = createBeforeToolCall({
+      policy: { mode: "default", allowlist: [] },
+      broker: new PermissionBroker(),
+      sessionId: "session-1",
+      runId: "run-1",
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+
+    await expect(
+      beforeToolCall(toolContext("list_dir", { path: "." })),
+    ).resolves.toBeUndefined();
+    expect(events.some((event) => event.type === "permission_request")).toBe(
+      false,
+    );
+  });
+
   it("asks before http_fetch in default mode", async () => {
     const broker = new PermissionBroker();
     const events: RunEvent[] = [];

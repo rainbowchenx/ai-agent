@@ -9,6 +9,7 @@ import {
   resolveThinkingLevel,
 } from "@/lib/thinking-level";
 import { ChatPane } from "./chat-pane";
+import { EvidenceSidebar } from "./evidence-sidebar";
 import { RunDetails } from "./run-details";
 import { SessionList } from "./session-list";
 
@@ -38,6 +39,9 @@ export function Workbench() {
     Boolean(selectedSessionId) && selectedSession?.workspaceBound === false;
   const config = useSessionStore((s) => s.config);
   const tracePanelOpen = useSessionStore((s) => s.tracePanelOpen);
+  const preview = useSessionStore((s) => s.preview);
+  const closeEvidencePreview = useSessionStore((s) => s.closeEvidencePreview);
+  const sidebarOpen = Boolean(preview) || tracePanelOpen;
   const setDefaultModel = useSessionStore((s) => s.setDefaultModel);
   const thinkingLevel = useSessionStore((s) => s.thinkingLevel);
   const setThinkingLevel = useSessionStore((s) => s.setThinkingLevel);
@@ -123,12 +127,16 @@ export function Workbench() {
         </p>
       ) : null}
       <div
-        className={`workbench-grid${tracePanelOpen ? " trace-visible" : " trace-collapsed"}`}
+        className={`workbench-grid${sidebarOpen ? " trace-visible" : " trace-collapsed"}`}
         data-trace-visible={tracePanelOpen}
       >
         <SessionList />
         <ChatPane />
-        {tracePanelOpen ? <RunDetails /> : null}
+        {preview ? (
+          <EvidenceSidebar preview={preview} onClose={closeEvidencePreview} />
+        ) : tracePanelOpen ? (
+          <RunDetails />
+        ) : null}
       </div>
     </div>
   );

@@ -25,6 +25,7 @@ vi.mock("@/lib/api", () => ({
   getServerAuth: (...args: unknown[]) => getServerAuth(...args),
   setApiAuthToken: (...args: unknown[]) => setApiAuthToken(...args),
   getSession: (...args: unknown[]) => getSession(...args),
+  fetchSessionPreview: vi.fn(),
   listSessionRuns: (...args: unknown[]) => listSessionRuns(...args),
   listSessions: (...args: unknown[]) => listSessions(...args),
   patchSession: (...args: unknown[]) => patchSession(...args),
@@ -132,6 +133,11 @@ describe("session store", () => {
       run: emptyProjection(),
       ready: false,
       error: null,
+      report: null,
+      evidence: [],
+      preview: null,
+      mainView: "chat",
+      interjectionStatus: null,
     });
   });
 
@@ -195,6 +201,7 @@ describe("session store", () => {
       streaming: true,
     });
     expect(useSessionStore.getState().error).toMatch(/当前没有可插话的运行/);
+    expect(useSessionStore.getState().interjectionStatus).toBe("插话未接受");
   });
 
   it("rolls back an optimistic follow-up bubble when the server rejects it", async () => {
@@ -269,6 +276,7 @@ describe("session store", () => {
       .run.items.filter((item) => item.kind === "user")
       .map((item) => (item.kind === "user" ? item.content : ""));
     expect(users).toEqual(["accepted later"]);
+    expect(useSessionStore.getState().interjectionStatus).toBe("插话未接受");
   });
 
   it("rolls back the first of two pending interjections when that send is rejected", async () => {

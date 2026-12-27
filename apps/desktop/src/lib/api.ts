@@ -14,6 +14,7 @@ import type {
   ListSessionRunsResponse,
   ListSessionsResponse,
   WorkspaceView,
+  SessionPreviewResponse,
   MemoryDeleteResult,
   MemoryItemView,
   MemorySearchView,
@@ -396,6 +397,20 @@ export async function unbindWorkspace(baseUrl: string): Promise<void> {
   if (!res.ok) {
     throw new Error(`unbind workspace ${res.status}`);
   }
+}
+
+export async function fetchSessionPreview(
+  baseUrl: string,
+  sessionId: string,
+  sourceId: string,
+): Promise<SessionPreviewResponse> {
+  const res = await apiFetch(
+    `${baseUrl}/sessions/${encodeURIComponent(sessionId)}/preview?sourceId=${encodeURIComponent(sourceId)}`,
+  );
+  if (!res.ok) {
+    throw new Error(`preview ${res.status}`);
+  }
+  return (await res.json()) as SessionPreviewResponse;
 }
 
 export async function bindSessionWorkspace(

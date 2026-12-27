@@ -7,6 +7,11 @@ import type {
   StopRunResponse,
   WsClientMessage,
 } from "@agent2026/shared";
+import {
+  looksLikeCompareRequest,
+  missingCompareTools,
+} from "@agent2026/shared";
+
 import { assembleRuntime } from "../assemble/runtime.js";
 import type { MemoryConsolidator } from "../memory/consolidator.js";
 import type { MemoryRecaller } from "../memory/recaller.js";
@@ -433,6 +438,7 @@ async function startRun(
       if (images.length > 0 && !model.input.includes("image")) {
         throw new Error("当前模型不支持图片输入");
       }
+      assertCompareTools(request.content, deps.getConfig());
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       send(socket, { type: "error", runId, message });
@@ -690,6 +696,15 @@ async function startContinue(
     }
 
     const rows = await deps.sessionStore.getMessageRows(request.sessionId);
+    try {
+      assertCompareTools(
+        lastUserContent(rows.map((row) => row.message)),
+        deps.getConfig(),
+      );
+    } catch (err) {
+      reject(err instanceof Error ? err.message : String(err));
+      return;
+    }
     const trimmed = trimContinueTail(
       rows.map((row) => row.message),
       continueFrom,
@@ -871,6 +886,29 @@ async function startContinue(
   }
 }
 
+function assertCompareTools(content: string, config: AppConfig): void {
+  if (!looksLikeCompareRequest(content)) {
+    return;
+  }
+  const missing = missingCompareTools(config.agents.default.tools.builtin);
+  if (missing.length > 0) {
+    throw new Error(`比对缺少工具：${missing.join("、")}`);
+  }
+}
+
+function lastUserContent(messages: AgentMessage[]): string {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role !== "user") {
+      continue;
+    }
+    return typeof message.content === "string"
+      ? message.content
+      : contentText(message.content);
+  }
+  return "";
+}
+
 function errorRunEnd(runId: string): Extract<RunEvent, { type: "run_end" }> {
   return {
     type: "run_end",
@@ -1011,6 +1049,7 @@ async function handleQueuedMessage(
         if (images.length > 0 && !agent.state.model.input.includes("image")) {
           throw new Error("当前模型不支持图片输入");
         }
+        assertCompareTools(request.content, deps.getConfig());
 
         if (!deps.hub.canAcceptInterjection(request.runId, request.sessionId)) {
           reject("当前没有可插话的运行");

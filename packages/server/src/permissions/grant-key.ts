@@ -7,8 +7,12 @@ export function permissionGrantKey(input: {
     input.arguments && typeof input.arguments === "object"
       ? (input.arguments as Record<string, unknown>)
       : {};
-  if (input.toolName === "read_file") {
-    return `read_file:${input.workspaceRoot ?? ""}`;
+  if (
+    input.toolName === "read_file" ||
+    input.toolName === "list_dir" ||
+    input.toolName === "search_text"
+  ) {
+    return `${input.toolName}:${input.workspaceRoot ?? ""}`;
   }
   if (input.toolName === "http_fetch") {
     const rawUrl = typeof args.url === "string" ? args.url : "";

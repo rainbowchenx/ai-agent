@@ -48,7 +48,7 @@ export type ProviderSaveInput = {
 
 export type AgentSaveInput = {
   systemPrompt: string;
-  builtin: Array<"http_fetch" | "read_file">;
+  builtin: Array<"http_fetch" | "read_file" | "list_dir" | "search_text">;
   maxTurns?: number;
   maxToolCalls?: number | null;
   thinkingLevel?: ThinkingLevel;

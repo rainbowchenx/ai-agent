@@ -56,10 +56,13 @@ describe("assembleRuntime", () => {
 
     expect(runtime.modelRef).toBe("openai/gpt-4.1");
     expect(runtime.models).toBe(models);
-    expect(runtime.systemPrompt).toBe("You are a helpful assistant.");
+    expect(runtime.systemPrompt).toContain("You are a helpful assistant.");
+    expect(runtime.systemPrompt).toContain("diff-report");
     expect(runtime.tools.map((tool) => tool.name)).toEqual([
       "http_fetch",
       "read_file",
+      "list_dir",
+      "search_text",
     ]);
     expect(runtime.permissions).toEqual({ mode: "default", allowlist: [] });
   });
@@ -101,6 +104,8 @@ describe("assembleRuntime", () => {
     expect(runtime.tools.map((tool) => tool.name)).toEqual([
       "http_fetch",
       "read_file",
+      "list_dir",
+      "search_text",
       "svc__x",
     ]);
   });
@@ -155,6 +160,8 @@ describe("assembleRuntime", () => {
     expect(runtime.tools.map((tool) => tool.name)).toEqual([
       "http_fetch",
       "read_file",
+      "list_dir",
+      "search_text",
     ]);
   });
 
@@ -195,6 +202,8 @@ describe("assembleRuntime", () => {
     expect(runtime.tools.map((tool) => tool.name)).toEqual([
       "http_fetch",
       "read_file",
+      "list_dir",
+      "search_text",
     ]);
   });
 
@@ -234,6 +243,8 @@ describe("assembleRuntime", () => {
     expect(runtime.tools.map((tool) => tool.name)).toEqual([
       "http_fetch",
       "read_file",
+      "list_dir",
+      "search_text",
     ]);
   });
 
@@ -280,7 +291,25 @@ describe("assembleRuntime", () => {
     expect(runtime.tools.map((tool) => tool.name)).toEqual([
       "http_fetch",
       "read_file",
+      "list_dir",
+      "search_text",
       "svc__x",
+    ]);
+  });
+
+  it("keeps local compare tools when no MCP is mounted", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent2026-runtime-"));
+    const { models } = createFauxAppModels();
+    const runtime = assembleRuntime({
+      config: defaultAppConfig(),
+      workspaceRoot: dir,
+      models,
+    });
+    expect(runtime.tools.map((tool) => tool.name)).toEqual([
+      "http_fetch",
+      "read_file",
+      "list_dir",
+      "search_text",
     ]);
   });
 });

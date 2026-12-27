@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { release } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from "electron";
@@ -134,6 +134,66 @@ app.whenReady().then(async () => {
       return null;
     }
     return result.filePaths[0] ?? null;
+  });
+
+  ipcMain.handle("workspace:pickFiles", async (event) => {
+    assertTrustedSender(event);
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const options = {
+      properties: ["openFile", "multiSelections"] as Array<
+        "openFile" | "multiSelections"
+      >,
+      filters: [{ name: "Text", extensions: ["txt", "md", "markdown"] }],
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled) {
+      return [];
+    }
+    return result.filePaths;
+  });
+
+  ipcMain.handle("report:save", async (event, defaultName: unknown, content: unknown) => {
+    assertTrustedSender(event);
+    if (typeof defaultName !== "string" || typeof content !== "string") {
+      throw new Error("invalid report export");
+    }
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const result = win
+      ? await dialog.showSaveDialog(win, {
+          defaultPath: defaultName,
+          filters: [{ name: "Markdown", extensions: ["md"] }],
+        })
+      : await dialog.showSaveDialog({
+          defaultPath: defaultName,
+          filters: [{ name: "Markdown", extensions: ["md"] }],
+        });
+    if (result.canceled || !result.filePath) {
+      return false;
+    }
+    if (existsSync(result.filePath)) {
+      const confirm = win
+        ? await dialog.showMessageBox(win, {
+            type: "warning",
+            buttons: ["取消", "覆盖"],
+            defaultId: 0,
+            cancelId: 0,
+            message: "目标文件已存在，确认覆盖？",
+          })
+        : await dialog.showMessageBox({
+            type: "warning",
+            buttons: ["取消", "覆盖"],
+            defaultId: 0,
+            cancelId: 0,
+            message: "目标文件已存在，确认覆盖？",
+          });
+      if (confirm.response !== 1) {
+        return false;
+      }
+    }
+    writeFileSync(result.filePath, content, "utf8");
+    return true;
   });
 
   ipcMain.handle("window:getMaterial", (event) => {

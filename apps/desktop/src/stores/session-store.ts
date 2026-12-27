@@ -3,6 +3,9 @@ import type {
   GetRunTraceResponse,
   ImageAttachment,
   ListSessionRunsResponse,
+  DiffReportView,
+  EvidenceRef,
+  SessionPreviewResponse,
   SessionSummary,
   ThinkingLevel,
 } from "@agent2026/shared";
@@ -16,6 +19,7 @@ import {
   fetchHealth,
   getRunTrace,
   getServerAuth,
+  fetchSessionPreview,
   getSession,
   listSessionRuns,
   listSessions,
@@ -89,6 +93,14 @@ type SessionStore = {
   selectTraceRun: (runId: string | null) => Promise<void>;
   injectDemoTool: () => void;
   bindSelectedWorkspace: () => Promise<boolean>;
+  report: DiffReportView | null;
+  evidence: EvidenceRef[];
+  preview: SessionPreviewResponse | null;
+  openEvidencePreview: (sourceId: string) => Promise<void>;
+  closeEvidencePreview: () => void;
+  mainView: "chat" | "result";
+  setMainView: (view: "chat" | "result") => void;
+  interjectionStatus: string | null;
 };
 
 let socket: RunSocket | null = null;
@@ -143,7 +155,12 @@ async function reloadSessionHistoryAfterRun(
         status: current.run.status,
         traceNodes: current.run.traceNodes,
         runUsage: current.run.runUsage,
+        taskOutcome: current.run.taskOutcome,
+        taskDetail: current.run.taskDetail,
       },
+      report: session.report ?? null,
+      evidence: session.evidence ?? [],
+      mainView: session.report ? "result" : current.mainView,
     });
   } catch {
     // Keep the live projection if history reload fails.
@@ -226,6 +243,11 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   compactLockedTurns: null,
   ready: false,
   error: null,
+  report: null,
+  evidence: [],
+  preview: null,
+  mainView: "chat",
+  interjectionStatus: null,
 
   init: async () => {
     try {
@@ -246,6 +268,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             (run.runId === null || event.runId === run.runId)
           ) {
             pendingInterjections.shift();
+            set({ interjectionStatus: "插话已接受" });
             return;
           }
           if (
@@ -263,6 +286,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                 pending?.restoreStreaming ?? false,
               ),
               error: event.message,
+              interjectionStatus: "插话未接受",
             });
             return;
           }
@@ -283,7 +307,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       );
       socket.connect();
       try {
-        const health = await fetchHealth(baseUrl);
+        const health = await fetchHealth(auth.baseUrl);
         set({ health: health.ok ? `ok (${health.version})` : "unhealthy" });
       } catch (err) {
         set({
@@ -552,6 +576,11 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         sessionRuns: [],
         compactLockedTurns: null,
         compacting: false,
+        report: session.report ?? null,
+        evidence: session.evidence ?? [],
+        preview: null,
+        mainView: session.report ? "result" : "chat",
+        interjectionStatus: null,
         ...clearHistoricalTraceState(),
         error: null,
       });
@@ -803,6 +832,33 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       });
       return false;
     }
+  },
+
+  openEvidencePreview: async (sourceId) => {
+    const { baseUrl, selectedSessionId } = get();
+    if (!baseUrl || !selectedSessionId) {
+      return;
+    }
+    try {
+      const preview = await fetchSessionPreview(
+        baseUrl,
+        selectedSessionId,
+        sourceId,
+      );
+      set({ preview, error: null });
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  },
+
+  closeEvidencePreview: () => {
+    set({ preview: null });
+  },
+
+  setMainView: (view) => {
+    set({ mainView: view });
   },
 
   injectDemoTool: () => {

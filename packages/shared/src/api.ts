@@ -95,6 +95,18 @@ export type GetSessionResponse = {
   workspaceRoot?: string;
   workspaceBound?: boolean;
   messages: MessageDto[];
+  evidence?: import("./evidence.js").EvidenceRef[];
+  report?: import("./evidence.js").DiffReportView;
+};
+
+export type SessionPreviewResponse = {
+  sourceId: string;
+  path: string;
+  startLine: number;
+  endLine: number;
+  excerpt: string;
+  stale: boolean;
+  version: string;
 };
 
 export type PatchSessionRequest = {

@@ -21,6 +21,23 @@ export {
   type SystemPathsResponse,
 } from "./credentials.js";
 export {
+  parseDiffReport,
+  parseEvidenceLines,
+  stripDiffReportFence,
+  type DiffReportCoverage,
+  type DiffReportItem,
+  type DiffReportView,
+  type EvidenceRef,
+} from "./evidence.js";
+export {
+  looksLikeCompareRequest,
+  missingCompareTools,
+  renderSafeMarkdown,
+  reportToMarkdown,
+  reportVersion,
+  sanitizeExportText,
+} from "./report-markdown.js";
+export {
   type RunEndDetail,
   type RunEndReason,
   type RunEvent,
@@ -81,6 +98,7 @@ export {
   type SessionSummary,
   type WorkspaceView,
   type BindSessionWorkspaceRequest,
+  type SessionPreviewResponse,
   type SteerWsRequest,
   type StopRunResponse,
   type ThinkingLevel,
