@@ -3,16 +3,31 @@ import { User } from "lucide-react";
 import { useState } from "react";
 import { useSessionStore } from "@/stores/session-store";
 import { useUiStore } from "@/stores/ui-store";
+import { Glass } from "open-glass-ui";
 import { GlassSelect } from "@/components/ui/select";
-import {
-  THINKING_LEVEL_OPTIONS,
-  resolveThinkingLevel,
-} from "@/lib/thinking-level";
+import { ThinkingLevelSlider } from "@/components/ui/thinking-level-slider";
+import { UsageMeter } from "./usage-meter";
 import { ChatPane } from "./chat-pane";
 import { FirstUsePanel } from "./first-use-panel";
 import { EvidenceSidebar } from "./evidence-sidebar";
 import { RunDetails } from "./run-details";
 import { SessionList } from "./session-list";
+
+function runStatusLabel(status: string): string {
+  if (status === "running") {
+    return "运行中";
+  }
+  if (status === "completed") {
+    return "已完成";
+  }
+  if (status === "stopped") {
+    return "已停止";
+  }
+  if (status === "error") {
+    return "出错";
+  }
+  return "空闲";
+}
 
 function collectModelOptions(
   config: AppConfig | null,
@@ -46,6 +61,11 @@ export function Workbench() {
   const setDefaultModel = useSessionStore((s) => s.setDefaultModel);
   const thinkingLevel = useSessionStore((s) => s.thinkingLevel);
   const setThinkingLevel = useSessionStore((s) => s.setThinkingLevel);
+  const status = useSessionStore((s) => s.run.status);
+  const runUsage = useSessionStore((s) => s.run.runUsage);
+  const toolCalls = useSessionStore(
+    (s) => s.run.items.filter((item) => item.kind === "tool").length,
+  );
   const currentModel = config?.agents.default.model ?? "deepseek/deepseek-chat";
   const setView = useUiStore((s) => s.setView);
   const [switching, setSwitching] = useState(false);
@@ -65,7 +85,7 @@ export function Workbench() {
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-workbench>
-      <header className="topbar">
+      <Glass as="div" className="topbar" material="regular">
         <span className="topbar-title">Agent 工作台</span>
         <GlassSelect
           className="model-switcher-trigger font-mono text-xs"
@@ -78,15 +98,6 @@ export function Workbench() {
             void onModelChange(next);
           }}
         />
-        <div data-thinking-level>
-          <GlassSelect
-            className="thinking-level-trigger text-xs"
-            value={thinkingLevel}
-            aria-label="思考强度"
-            options={THINKING_LEVEL_OPTIONS}
-            onValueChange={(next) => setThinkingLevel(resolveThinkingLevel(next))}
-          />
-        </div>
         <button
           type="button"
           className="btn btn-secondary btn-sm"
@@ -98,7 +109,28 @@ export function Workbench() {
         <button type="button" className="avatar" aria-label="用户菜单">
           <User />
         </button>
-      </header>
+      </Glass>
+      <section className="metric-strip" aria-label="运行概览">
+        <article className="metric-card">
+          <span className="metric-label">状态</span>
+          <strong className="metric-value">{runStatusLabel(status)}</strong>
+        </article>
+        <article className="metric-card">
+          <span className="metric-label">工具调用</span>
+          <strong className="metric-value">{toolCalls}</strong>
+        </article>
+        <article className="metric-card metric-card-usage">
+          <span className="metric-label">Token</span>
+          <strong className="metric-value">{runUsage?.totalTokens ?? 0}</strong>
+          <UsageMeter usage={runUsage} compact />
+        </article>
+        <article className="metric-card metric-card-think" data-thinking-level="">
+          <ThinkingLevelSlider
+            value={thinkingLevel}
+            onValueChange={setThinkingLevel}
+          />
+        </article>
+      </section>
       <FirstUsePanel />
       {needsWorkspace ? (
         <p className="border-b px-7 py-2 text-sm" data-workspace-required>

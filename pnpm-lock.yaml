@@ -38,6 +38,9 @@ importers:
       lucide-react:
         specifier: ^1.41.0
         version: 1.41.0(react@19.2.8)
+      open-glass-ui:
+        specifier: ^0.5.1
+        version: 0.5.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       tailwind-merge:
         specifier: ^3.6.0
         version: 3.6.0
@@ -2220,6 +2223,13 @@ packages:
 
   once@1.4.0:
     resolution: {integrity: sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==}
+
+  open-glass-ui@0.5.1:
+    resolution: {integrity: sha512-cnM/uT6vzioF14S2niPqiQVLvjpchoHksUBQPdGbMoUkYpSJStFLkoM2Rqm37HT+IofICBtWSntITOPXlFhJlQ==}
+    engines: {node: '>=18.18'}
+    peerDependencies:
+      react: '>=18'
+      react-dom: '>=18'
 
   openai@7.59.0:
     resolution: {integrity: sha512-wPYKJkLPFEdNJ2tThSg4jE1Ptsv4X3u8g8LIvu0Qz/UIhsKeCzl73rl48PtQsDVrJL/ku0liXOsbyd2TsRsPJw==}
@@ -4875,6 +4885,11 @@ snapshots:
   once@1.4.0:
     dependencies:
       wrappy: 1.0.2
+
+  open-glass-ui@0.5.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8):
+    dependencies:
+      react: 19.2.8
+      react-dom: 19.2.8(react@19.2.8)
 
   openai@7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.21.3)(zod@4.5.4):
     optionalDependencies:

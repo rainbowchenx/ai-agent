@@ -1,10 +1,12 @@
-import { cn } from "@/lib/utils";
+import { Switch } from "open-glass-ui";
 
 type ToggleProps = {
   checked: boolean;
   onCheckedChange: (next: boolean) => void;
   id?: string;
   disabled?: boolean;
+  compact?: boolean;
+  "aria-label"?: string;
   "data-testid"?: string;
 };
 
@@ -13,29 +15,20 @@ export function Toggle({
   onCheckedChange,
   id,
   disabled,
+  compact = false,
+  "aria-label": ariaLabel,
   "data-testid": testId,
 }: ToggleProps) {
   return (
-    <button
-      type="button"
+    <Switch
       id={id}
-      role="switch"
-      aria-checked={checked}
+      className={`glass-toggle${compact ? " glass-toggle-compact" : ""}`}
+      label={ariaLabel ?? "开关"}
+      checked={checked}
       disabled={disabled}
+      aria-label={ariaLabel}
       data-testid={testId}
-      onClick={() => onCheckedChange(!checked)}
-      className={cn(
-        "glass-toggle relative h-6 w-10 shrink-0 rounded-full transition-colors",
-        checked ? "bg-[var(--primary)]" : "bg-[color-mix(in_srgb,var(--muted-foreground)_38%,transparent)]",
-        disabled && "cursor-not-allowed opacity-50",
-      )}
-    >
-      <span
-        className={cn(
-          "absolute top-[3px] size-[18px] rounded-[9px] bg-white shadow transition-transform",
-          checked ? "left-[19px]" : "left-[3px]",
-        )}
-      />
-    </button>
+      onCheckedChange={onCheckedChange}
+    />
   );
 }

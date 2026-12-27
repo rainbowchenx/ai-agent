@@ -6,6 +6,7 @@ import type {
   OpenVikingStatus,
 } from "@agent2026/shared";
 import { ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
+import { Toggle } from "@/components/ui/toggle";
 import { useSettingsStore } from "@/stores/settings-store";
 
 const OPENVIKING_RUNTIME_README_URL =
@@ -212,17 +213,14 @@ export function MemorySettingsPanel({
             开启后可蒸馏、召回和浏览长期记忆。
           </span>
         </div>
-        <label className="switch" aria-label="启用 OpenViking">
-          <input
-            type="checkbox"
-            checked={enabled}
-            disabled={saving || !baseUrl}
-            onChange={(event) => {
-              void setOpenVikingEnabled(baseUrl, event.target.checked);
-            }}
-          />
-          <span className="slider" />
-        </label>
+        <Toggle
+          checked={enabled}
+          disabled={saving || !baseUrl}
+          aria-label="启用 OpenViking"
+          onCheckedChange={(next) => {
+            void setOpenVikingEnabled(baseUrl, next);
+          }}
+        />
       </div>
 
       <div className="switch-row">
@@ -242,17 +240,14 @@ export function MemorySettingsPanel({
             <span className="switch-desc memory-distill-last">{lastDistill}</span>
           ) : null}
         </div>
-        <label className="switch" aria-label="run 结束后自动提炼">
-          <input
-            type="checkbox"
-            checked={autoDistill}
-            disabled={saving || !baseUrl}
-            onChange={(event) => {
-              void setAutoDistill(baseUrl, event.target.checked);
-            }}
-          />
-          <span className="slider" />
-        </label>
+        <Toggle
+          checked={autoDistill}
+          disabled={saving || !baseUrl}
+          aria-label="run 结束后自动提炼"
+          onCheckedChange={(next) => {
+            void setAutoDistill(baseUrl, next);
+          }}
+        />
       </div>
 
       <div className="switch-row">
@@ -269,17 +264,14 @@ export function MemorySettingsPanel({
             <span className="switch-status">当前已生效</span>
           )}
         </div>
-        <label className="switch" aria-label="自动召回长期记忆">
-          <input
-            type="checkbox"
-            checked={autoRecall}
-            disabled={saving || !baseUrl}
-            onChange={(event) => {
-              void setAutoRecall(baseUrl, event.target.checked);
-            }}
-          />
-          <span className="slider" />
-        </label>
+        <Toggle
+          checked={autoRecall}
+          disabled={saving || !baseUrl}
+          aria-label="自动召回长期记忆"
+          onCheckedChange={(next) => {
+            void setAutoRecall(baseUrl, next);
+          }}
+        />
       </div>
 
       <div className="memory-embedding-block">

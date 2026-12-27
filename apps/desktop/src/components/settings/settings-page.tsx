@@ -30,11 +30,15 @@ import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useUiStore } from "@/stores/ui-store";
 import { fetchPrivacy } from "@/lib/api";
+import { Glass } from "open-glass-ui";
 import { GlassSelect } from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
+import { ThinkingLevelSlider } from "@/components/ui/thinking-level-slider";
+import { Toggle } from "@/components/ui/toggle";
 import {
-  THINKING_LEVEL_OPTIONS,
-  resolveThinkingLevel,
-} from "@/lib/thinking-level";
+  DEFAULT_MAX_TOOL_CALLS,
+  maxToolCallsSliderMax,
+} from "@/lib/max-tool-calls";
 import { McpSettingsPanel } from "./mcp-settings-panel";
 import { MemorySettingsPanel } from "./memory-settings-panel";
 import { WorkspaceSettingsPanel } from "./workspace-settings-panel";
@@ -178,7 +182,10 @@ export function SettingsPage() {
   const [listDir, setListDir] = useState(true);
   const [searchText, setSearchText] = useState(true);
   const [maxTurns, setMaxTurns] = useState(10);
-  const [maxToolCalls, setMaxToolCalls] = useState("");
+  const [maxToolCallsUnlimited, setMaxToolCallsUnlimited] = useState(true);
+  const [maxToolCallsValue, setMaxToolCallsValue] = useState(
+    DEFAULT_MAX_TOOL_CALLS,
+  );
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>("off");
 
   // Permissions form
@@ -216,10 +223,9 @@ export function SettingsPage() {
     setListDir(config.agents.default.tools.builtin.includes("list_dir"));
     setSearchText(config.agents.default.tools.builtin.includes("search_text"));
     setMaxTurns(config.agents.default.maxTurns ?? 10);
-    setMaxToolCalls(
-      config.agents.default.maxToolCalls == null
-        ? ""
-        : String(config.agents.default.maxToolCalls),
+    setMaxToolCallsUnlimited(config.agents.default.maxToolCalls == null);
+    setMaxToolCallsValue(
+      config.agents.default.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS,
     );
     setThinkingLevel(config.agents.default.thinkingLevel ?? "off");
 
@@ -279,16 +285,16 @@ export function SettingsPage() {
 
   return (
     <div data-settings-page className="flex h-full min-h-0 flex-col">
-      <header className="topbar">
+      <Glass as="div" className="topbar" material="regular">
         <span className="topbar-title">设置</span>
         <button type="button" className="avatar" aria-label="用户菜单">
           <User />
         </button>
-      </header>
+      </Glass>
 
       <div className="content">
         <div className="settings-shell">
-          <nav className="settings-sidebar" aria-label="设置分类">
+          <Glass as="nav" className="settings-sidebar" material="regular" aria-label="设置分类">
             {SECTIONS.map((section) => {
               const Icon = section.icon;
               return (
@@ -304,7 +310,7 @@ export function SettingsPage() {
                 </button>
               );
             })}
-          </nav>
+          </Glass>
 
           <div className="settings-content">
             {loading && !config ? (
@@ -576,17 +582,14 @@ export function SettingsPage() {
                           允许 Agent 发起 HTTP 请求获取网络内容
                         </span>
                       </div>
-                      <label className="switch" aria-label="启用 http_fetch">
-                        <input
-                          type="checkbox"
-                          checked={httpFetch}
-                          onChange={(e) => {
-                            setHttpFetch(e.target.checked);
-                            clearHints();
-                          }}
-                        />
-                        <span className="slider" />
-                      </label>
+                      <Toggle
+                        checked={httpFetch}
+                        aria-label="启用 http_fetch"
+                        onCheckedChange={(next) => {
+                          setHttpFetch(next);
+                          clearHints();
+                        }}
+                      />
                     </div>
                     <div className="switch-row">
                       <div className="switch-label">
@@ -595,17 +598,14 @@ export function SettingsPage() {
                           允许 Agent 读取本地文件内容
                         </span>
                       </div>
-                      <label className="switch" aria-label="启用 read_file">
-                        <input
-                          type="checkbox"
-                          checked={readFile}
-                          onChange={(e) => {
-                            setReadFile(e.target.checked);
-                            clearHints();
-                          }}
-                        />
-                        <span className="slider" />
-                      </label>
+                      <Toggle
+                        checked={readFile}
+                        aria-label="启用 read_file"
+                        onCheckedChange={(next) => {
+                          setReadFile(next);
+                          clearHints();
+                        }}
+                      />
                     </div>
                     <div className="switch-row">
                       <div className="switch-label">
@@ -614,17 +614,14 @@ export function SettingsPage() {
                           允许 Agent 列出工作区目录
                         </span>
                       </div>
-                      <label className="switch" aria-label="启用 list_dir">
-                        <input
-                          type="checkbox"
-                          checked={listDir}
-                          onChange={(e) => {
-                            setListDir(e.target.checked);
-                            clearHints();
-                          }}
-                        />
-                        <span className="slider" />
-                      </label>
+                      <Toggle
+                        checked={listDir}
+                        aria-label="启用 list_dir"
+                        onCheckedChange={(next) => {
+                          setListDir(next);
+                          clearHints();
+                        }}
+                      />
                     </div>
                     <div className="switch-row">
                       <div className="switch-label">
@@ -633,67 +630,82 @@ export function SettingsPage() {
                           允许 Agent 搜索工作区文本
                         </span>
                       </div>
-                      <label className="switch" aria-label="启用 search_text">
-                        <input
-                          type="checkbox"
-                          checked={searchText}
-                          onChange={(e) => {
-                            setSearchText(e.target.checked);
-                            clearHints();
-                          }}
-                        />
-                        <span className="slider" />
-                      </label>
-                    </div>
-                  </div>
-
-                  <div className="field-row">
-                    <div className="field-group input-short">
-                      <label className="field-label" htmlFor="max-turns">
-                        最大轮次
-                      </label>
-                      <input
-                        className="text-input"
-                        id="max-turns"
-                        type="number"
-                        value={maxTurns}
-                        min={1}
-                        max={50}
-                        onChange={(e) => {
-                          setMaxTurns(Number(e.target.value) || 1);
-                          clearHints();
-                        }}
-                      />
-                    </div>
-                    <div className="field-group input-short">
-                      <label className="field-label" htmlFor="max-tool-calls">
-                        最大工具调用次数
-                      </label>
-                      <input
-                        className="text-input"
-                        id="max-tool-calls"
-                        type="number"
-                        placeholder="不限制"
-                        value={maxToolCalls}
-                        onChange={(e) => {
-                          setMaxToolCalls(e.target.value);
+                      <Toggle
+                        checked={searchText}
+                        aria-label="启用 search_text"
+                        onCheckedChange={(next) => {
+                          setSearchText(next);
                           clearHints();
                         }}
                       />
                     </div>
                   </div>
 
-                  <div className="field-group input-medium">
-                    <label className="field-label" htmlFor="thinking-level">
-                      默认思考强度
-                    </label>
-                    <GlassSelect
-                      className="select"
+                  <div className="field-group">
+                    <Slider
+                      id="max-turns"
+                      min={1}
+                      max={50}
+                      value={maxTurns}
+                      label="最大轮次"
+                      aria-label="最大轮次"
+                      aria-valuetext={`${maxTurns} 轮`}
+                      onValueChange={(next) => {
+                        setMaxTurns(next);
+                        clearHints();
+                      }}
+                    />
+                  </div>
+
+                  <div className="switch-row">
+                    <div className="switch-label">
+                      <span className="switch-title">不限制工具调用次数</span>
+                      <span className="switch-desc">
+                        打开后不再限制单次运行的工具调用次数
+                      </span>
+                    </div>
+                    <Toggle
+                      checked={maxToolCallsUnlimited}
+                      aria-label="不限制工具调用次数"
+                      onCheckedChange={(next) => {
+                        setMaxToolCallsUnlimited(next);
+                        clearHints();
+                      }}
+                    />
+                  </div>
+
+                  <div className="field-group">
+                    <Slider
+                      id="max-tool-calls"
+                      min={1}
+                      max={maxToolCallsSliderMax(
+                        maxToolCallsUnlimited ? null : maxToolCallsValue,
+                      )}
+                      value={maxToolCallsValue}
+                      disabled={maxToolCallsUnlimited}
+                      label="最大工具调用次数"
+                      aria-label="最大工具调用次数"
+                      aria-valuetext={
+                        maxToolCallsUnlimited
+                          ? "不限制"
+                          : `${maxToolCallsValue} 次`
+                      }
+                      onValueChange={(next) => {
+                        setMaxToolCallsValue(next);
+                        clearHints();
+                      }}
+                    />
+                    {maxToolCallsUnlimited ? (
+                      <p className="helper-text">当前不限制工具次数</p>
+                    ) : null}
+                  </div>
+
+                  <div className="field-group">
+                    <ThinkingLevelSlider
                       id="thinking-level"
                       value={thinkingLevel}
-                      options={THINKING_LEVEL_OPTIONS}
                       onValueChange={(next) => {
-                        setThinkingLevel(resolveThinkingLevel(next));
+                        setThinkingLevel(next);
                         clearHints();
                       }}
                     />
@@ -725,17 +737,13 @@ export function SettingsPage() {
                         if (searchText) {
                           builtin.push("search_text");
                         }
-                        const parsedCalls = maxToolCalls.trim()
-                          ? Number(maxToolCalls)
-                          : null;
                         void saveAgent(baseUrl, {
                           systemPrompt,
                           builtin,
                           maxTurns,
-                          maxToolCalls:
-                            parsedCalls != null && Number.isFinite(parsedCalls)
-                              ? parsedCalls
-                              : null,
+                          maxToolCalls: maxToolCallsUnlimited
+                            ? null
+                            : maxToolCallsValue,
                           thinkingLevel,
                         });
                       }}
@@ -888,27 +896,7 @@ export function SettingsPage() {
                       ))}
                     </div>
                   </div>
-                  <div className="field-group input-short">
-                    <label className="field-label" htmlFor="font">
-                      字体
-                    </label>
-                    <GlassSelect
-                      className="select"
-                      id="font"
-                      defaultValue="system"
-                      disabled
-                      options={[{ value: "system", label: "系统默认" }]}
-                    />
-                  </div>
-                  <div className="action-row">
-                    <button
-                      className="btn btn-primary"
-                      type="button"
-                      onClick={() => setAppearanceHint("主题已应用")}
-                    >
-                      保存
-                    </button>
-                  </div>
+                  <p className="helper-text">字体：即将开放</p>
                 </div>
               </div>
             </section>
@@ -960,16 +948,7 @@ export function SettingsPage() {
                   <p className="section-subtitle">面向调试与实验性能力的开关。</p>
                 </div>
                 <div className="section-body">
-                  <div className="switch-row">
-                    <div className="switch-label">
-                      <span className="switch-title">开发者模式</span>
-                      <span className="switch-desc">受限制 · 后续开放</span>
-                    </div>
-                    <label className="switch" aria-label="开发者模式">
-                      <input type="checkbox" disabled />
-                      <span className="slider" />
-                    </label>
-                  </div>
+                  <p className="helper-text">开发者模式即将开放</p>
                   <div className="advanced-box">
                     <span className="helper-text">
                       A2A、Hooks 与更多高级选项将在此分区补充。

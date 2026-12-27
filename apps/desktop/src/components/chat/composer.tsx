@@ -1,6 +1,7 @@
+import { ImagePlus, Paperclip } from "lucide-react";
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Glass } from "open-glass-ui";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   fileToAttachment,
   validateComposerImages,
@@ -135,7 +136,7 @@ export function Composer() {
     clearComposer();
   }
 
-  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       event.currentTarget.form?.requestSubmit();
@@ -143,10 +144,11 @@ export function Composer() {
   }
 
   return (
+    <Glass as="div" className="composer-dock" material="regular">
     <form
       data-composer
       onSubmit={onSubmit}
-      className="flex min-w-0 flex-col gap-2 p-3"
+      className="composer-form"
     >
       {interrupt ? (
         <div
@@ -220,104 +222,114 @@ export function Composer() {
           ))}
         </div>
       ) : null}
-      <div className="flex min-w-0 items-center gap-2">
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/jpeg,image/png,image/webp,image/gif"
-          multiple
-          hidden
-          onChange={(event) => {
-            void onPickFiles(event.target.files);
-            event.target.value = "";
-          }}
-        />
-        <Button
-          type="button"
-          variant="secondary"
-          data-composer-attach
-          disabled={!selectedSessionId}
-          onClick={() => fileRef.current?.click()}
-        >
-          附图
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          data-composer-pick-files
-          disabled={!selectedSessionId}
-          onClick={() => {
-            void (async () => {
-              try {
-                const picked = await window.agentDesktop.pickWorkspaceFiles();
-                if (picked.length === 0) {
-                  return;
-                }
-                if (!selectedWorkspace) {
-                  useSessionStore.setState({ error: "请先选择并确认工作区" });
-                  return;
-                }
-                const relatives = picked.map((filePath) =>
-                  toWorkspaceRelative(filePath, selectedWorkspace),
-                );
-                if (relatives.some((item) => item === null)) {
-                  useSessionStore.setState({
-                    error: "只能选择当前工作区内的文本文件",
-                  });
-                  return;
-                }
-                const insertion = relatives.filter(Boolean).join(" ");
-                setValue((current) =>
-                  current.trim() ? `${current.trim()} ${insertion}` : insertion,
-                );
-                useSessionStore.setState({ error: null });
-              } catch (err) {
-                useSessionStore.setState({
-                  error: err instanceof Error ? err.message : String(err),
-                });
-              }
-            })();
-          }}
-        >
-          选文件
-        </Button>
-        <Input
+      <div className="composer-shell">
+        <textarea
           data-composer-input
-          className="min-w-0 flex-1"
+          className="composer-input"
+          rows={2}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={onKeyDown}
           disabled={!selectedSessionId}
-          placeholder={selectedSessionId ? "发给 Agent…" : "先新建或选择会话"}
+          placeholder={selectedSessionId ? "发给 Agent… Enter 发送，Shift+Enter 换行" : "先新建或选择会话"}
         />
-        <Button
-          type="submit"
-          data-composer-send
-          disabled={!canSend() || (running && !runId)}
-        >
-          {running ? "插话" : "发送"}
-        </Button>
-        {running ? (
+        <div className="composer-toolbar">
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            multiple
+            hidden
+            onChange={(event) => {
+              void onPickFiles(event.target.files);
+              event.target.value = "";
+            }}
+          />
           <Button
             type="button"
-            data-composer-follow-up
-            disabled={!canSend() || !runId}
-            onClick={onFollowUp}
+            variant="secondary"
+            size="icon"
+            data-composer-attach
+            aria-label="附图"
+            disabled={!selectedSessionId}
+            onClick={() => fileRef.current?.click()}
           >
-            结束后发送
+            <ImagePlus aria-hidden />
           </Button>
-        ) : null}
-        <Button
-          type="button"
-          variant="destructive"
-          data-stop-run
-          data-run-id={runId ?? ""}
-          disabled={!running || !runId}
-          onClick={() => void stopCurrentRun()}
-        >
-          停止
-        </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="icon"
+            data-composer-pick-files
+            aria-label="选文件"
+            disabled={!selectedSessionId}
+            onClick={() => {
+              void (async () => {
+                try {
+                  const picked = await window.agentDesktop.pickWorkspaceFiles();
+                  if (picked.length === 0) {
+                    return;
+                  }
+                  if (!selectedWorkspace) {
+                    useSessionStore.setState({ error: "请先选择并确认工作区" });
+                    return;
+                  }
+                  const relatives = picked.map((filePath) =>
+                    toWorkspaceRelative(filePath, selectedWorkspace),
+                  );
+                  if (relatives.some((item) => item === null)) {
+                    useSessionStore.setState({
+                      error: "只能选择当前工作区内的文本文件",
+                    });
+                    return;
+                  }
+                  const insertion = relatives.filter(Boolean).join(" ");
+                  setValue((current) =>
+                    current.trim() ? `${current.trim()} ${insertion}` : insertion,
+                  );
+                  useSessionStore.setState({ error: null });
+                } catch (err) {
+                  useSessionStore.setState({
+                    error: err instanceof Error ? err.message : String(err),
+                  });
+                }
+              })();
+            }}
+          >
+            <Paperclip aria-hidden />
+          </Button>
+          <div className="composer-toolbar-spacer" />
+          {running ? (
+            <Button
+              type="button"
+              data-composer-follow-up
+              disabled={!canSend() || !runId}
+              onClick={onFollowUp}
+            >
+              结束后发送
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="destructive"
+            className={running ? undefined : "composer-stop-idle"}
+            data-stop-run
+            data-run-id={runId ?? ""}
+            disabled={!running || !runId}
+            onClick={() => void stopCurrentRun()}
+          >
+            停止
+          </Button>
+          <Button
+            type="submit"
+            data-composer-send
+            disabled={!canSend() || (running && !runId)}
+          >
+            {running ? "插话" : "发送"}
+          </Button>
+        </div>
       </div>
     </form>
+    </Glass>
   );
 }

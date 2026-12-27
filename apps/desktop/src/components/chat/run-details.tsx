@@ -1,10 +1,12 @@
 import type { GetRunTraceResponse, MessageUsage } from "@agent2026/shared";
+import { Glass } from "open-glass-ui";
 import { Button } from "@/components/ui/button";
 import { GlassSelect } from "@/components/ui/select";
 import { resolveTraceView } from "@/lib/trace-view";
 import { useSessionStore } from "@/stores/session-store";
 import { Activity, GitBranch, X } from "lucide-react";
 import { TraceTimeline } from "./trace-timeline";
+import { UsageMeter } from "./usage-meter";
 
 function sumSpanUsage(
   spans: GetRunTraceResponse["spans"] | undefined,
@@ -127,10 +129,12 @@ export function RunDetails() {
   };
 
   return (
-    <aside
+    <Glass
+      as="aside"
       className={`panel trace-sidebar${hasData ? " has-data" : ""}`}
-      data-run-details
-      data-trace-panel
+      material="regular"
+      data-run-details=""
+      data-trace-panel=""
       aria-label="调用轨迹"
     >
       <div className="trace-title-bar">
@@ -160,6 +164,11 @@ export function RunDetails() {
           <span data-run-usage>{formatRunUsage(runUsage)}</span>
         ) : null}
       </div>
+      {runUsage ? (
+        <div className="trace-usage-card">
+          <UsageMeter usage={runUsage} />
+        </div>
+      ) : null}
 
       {sessionRunsError ? (
         <div className="trace-error" data-trace-runs-error>
@@ -240,6 +249,6 @@ export function RunDetails() {
       {hasData ? (
         <TraceTimeline nodes={view.nodes} isLive={showLiveIndicator} />
       ) : null}
-    </aside>
+    </Glass>
   );
 }
