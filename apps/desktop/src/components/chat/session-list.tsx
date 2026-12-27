@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Glass } from "open-glass-ui";
 import { useSessionStore } from "@/stores/session-store";
 
 export function SessionList() {
@@ -56,7 +57,7 @@ export function SessionList() {
   };
 
   return (
-    <aside className="panel" data-session-list>
+    <Glass as="aside" className="panel" material="regular" data-session-list="">
       <div className="panel-header">
         <h2 className="panel-title">会话</h2>
         <Dialog open={open} onOpenChange={setOpen}>
@@ -100,7 +101,7 @@ export function SessionList() {
         <ul className="p-2">
           {sessions.length === 0 ? (
             <li className="px-2 py-6 text-center text-xs text-muted-foreground">
-              暂无会话
+              新建会话就能开始
             </li>
           ) : (
             sessions.map((session) => {
@@ -245,6 +246,6 @@ export function SessionList() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </aside>
+    </Glass>
   );
 }

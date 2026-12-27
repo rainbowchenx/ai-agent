@@ -2,6 +2,7 @@ import type { ChatItem } from "@/lib/apply-run-event";
 import { stripDiffReportFence, type MessageUsage } from "@agent2026/shared";
 import { cn } from "@/lib/utils";
 import { PermissionCard } from "./permission-card";
+import { UsageMeter } from "./usage-meter";
 
 function formatUsage(usage: MessageUsage): string {
   const cost =
@@ -103,6 +104,7 @@ export function MessageBubble({
         {item.kind === "assistant" && item.usage ? (
           <div data-message-usage className="message-usage">
             {formatUsage(item.usage)}
+            <UsageMeter usage={item.usage} compact />
           </div>
         ) : null}
       </div>

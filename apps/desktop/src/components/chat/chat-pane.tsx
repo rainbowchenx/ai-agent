@@ -1,7 +1,10 @@
 import { useEffect, useRef } from "react";
 import { GitBranch } from "lucide-react";
+import { Glass } from "open-glass-ui";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useSessionStore } from "@/stores/session-store";
+import { UsageMeter } from "./usage-meter";
 import { Composer } from "./composer";
 import { MessageBubble } from "./message-bubble";
 import { ReportCard } from "./report-card";
@@ -32,7 +35,13 @@ export function ChatPane() {
   }, [items, status, mainView]);
 
   return (
-    <section className="panel" data-chat-pane data-workbench-view={mainView}>
+    <Glass
+      as="section"
+      className="panel"
+      material="regular"
+      data-chat-pane=""
+      data-workbench-view={mainView}
+    >
       <div className="panel-header session-header">
         <div className="flex min-w-0 flex-col gap-0.5">
           <h2 className="panel-title session-title">
@@ -49,6 +58,7 @@ export function ChatPane() {
               ? ` · ${Math.max(1, Math.round(elapsedMs / 1000))}s`
               : ""}
           </span>
+          {runUsage ? <UsageMeter usage={runUsage} compact /> : null}
           {interjectionStatus ? (
             <span data-interjection-status className="text-xs text-muted-foreground">
               {interjectionStatus}
@@ -56,22 +66,23 @@ export function ChatPane() {
           ) : null}
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className={`btn btn-secondary btn-sm${mainView === "chat" ? " active" : ""}`}
-            data-view-chat
-            onClick={() => setMainView("chat")}
-          >
-            对话
-          </button>
-          <button
-            type="button"
-            className={`btn btn-secondary btn-sm${mainView === "result" ? " active" : ""}`}
-            data-view-result
-            onClick={() => setMainView("result")}
-          >
-            结果
-          </button>
+          <SegmentedControl
+            value={mainView}
+            ariaLabel="对话视图"
+            onValueChange={setMainView}
+            options={[
+              {
+                value: "chat",
+                label: "对话",
+                buttonProps: { "data-view-chat": "" },
+              },
+              {
+                value: "result",
+                label: "结果",
+                buttonProps: { "data-view-result": "" },
+              },
+            ]}
+          />
           <button
             type="button"
             className={`trace-toggle${tracePanelOpen ? " active" : ""}`}
@@ -93,7 +104,7 @@ export function ChatPane() {
               <p className="py-10 text-center text-sm text-muted-foreground">
                 {selectedSessionId
                   ? "发送一条消息开始对话。"
-                  : "从左侧新建或选择会话。"}
+                  : "先新建或选择会话。"}
               </p>
             ) : (
               items.map((item) =>
@@ -121,6 +132,6 @@ export function ChatPane() {
         )}
       </ScrollArea>
       <Composer />
-    </section>
+    </Glass>
   );
 }

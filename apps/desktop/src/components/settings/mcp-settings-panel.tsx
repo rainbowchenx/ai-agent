@@ -12,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { GlassSelect } from "@/components/ui/select";
+import { Toggle } from "@/components/ui/toggle";
 import { useSettingsStore } from "@/stores/settings-store";
 
 type McpFormState = {
@@ -350,17 +351,15 @@ export function McpSettingsPanel({
                   <div className="mcp-tool-count mcp-tool-count-spacer" aria-hidden />
                 )}
                 <div className="mcp-server-actions">
-                  <label className="switch" aria-label={`启用 ${name}`}>
-                    <input
-                      type="checkbox"
-                      checked={serverConfig.enabled}
-                      disabled={saving}
-                      onChange={(event) => {
-                        void setMcpEnabled(baseUrl, name, event.target.checked);
-                      }}
-                    />
-                    <span className="slider" />
-                  </label>
+                  <Toggle
+                    compact
+                    checked={serverConfig.enabled}
+                    disabled={saving}
+                    aria-label={`启用 ${name}`}
+                    onCheckedChange={(next) => {
+                      void setMcpEnabled(baseUrl, name, next);
+                    }}
+                  />
                   <button
                     type="button"
                     className="mcp-icon-btn"
@@ -584,16 +583,13 @@ export function McpSettingsPanel({
               <span className="switch-title">启用</span>
               <span className="switch-desc">关闭则断开且不进 ToolPort</span>
             </div>
-            <label className="switch" aria-label="启用 MCP">
-              <input
-                type="checkbox"
-                checked={form.enabled}
-                onChange={(event) =>
-                  setForm((prev) => ({ ...prev, enabled: event.target.checked }))
-                }
-              />
-              <span className="slider" />
-            </label>
+            <Toggle
+              checked={form.enabled}
+              aria-label="启用 MCP"
+              onCheckedChange={(next) =>
+                setForm((prev) => ({ ...prev, enabled: next }))
+              }
+            />
           </div>
           <div className="switch-row">
             <div className="switch-label">
@@ -602,16 +598,13 @@ export function McpSettingsPanel({
                 写入 agents.default.tools.mcpServers
               </span>
             </div>
-            <label className="switch" aria-label="挂载到 Agent">
-              <input
-                type="checkbox"
-                checked={form.mount}
-                onChange={(event) =>
-                  setForm((prev) => ({ ...prev, mount: event.target.checked }))
-                }
-              />
-              <span className="slider" />
-            </label>
+            <Toggle
+              checked={form.mount}
+              aria-label="挂载到 Agent"
+              onCheckedChange={(next) =>
+                setForm((prev) => ({ ...prev, mount: next }))
+              }
+            />
           </div>
 
           <div className="action-row">

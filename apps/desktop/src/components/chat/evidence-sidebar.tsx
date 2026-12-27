@@ -1,4 +1,5 @@
 import type { SessionPreviewResponse } from "@agent2026/shared";
+import { Glass } from "open-glass-ui";
 
 export function EvidenceSidebar({
   preview,
@@ -8,9 +9,11 @@ export function EvidenceSidebar({
   onClose: () => void;
 }) {
   return (
-    <aside
+    <Glass
+      as="aside"
       className="panel trace-sidebar"
-      data-evidence-sidebar
+      material="regular"
+      data-evidence-sidebar=""
       aria-label="原文预览"
     >
       <div className="panel-header">
@@ -36,6 +39,6 @@ export function EvidenceSidebar({
       >
         {preview.excerpt}
       </pre>
-    </aside>
+    </Glass>
   );
 }

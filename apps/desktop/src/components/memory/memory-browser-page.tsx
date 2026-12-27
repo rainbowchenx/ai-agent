@@ -10,6 +10,7 @@ import {
   fetchMemoryTree,
   searchMemory,
 } from "@/lib/api";
+import { Glass } from "open-glass-ui";
 import { useSessionStore } from "@/stores/session-store";
 import { useUiStore } from "@/stores/ui-store";
 
@@ -263,8 +264,8 @@ export function MemoryBrowserPage() {
   if (ovUnavailable) {
     return (
       <div className="memory-browser">
-        <div className="memory-browser-empty">
-          <h1>记忆系统</h1>
+        <Glass as="div" className="memory-browser-empty" material="frosted">
+          <h1>记忆系统暂不可用</h1>
           <p>OpenViking 未就绪</p>
           {ovReason ? <p className="memory-browser-muted">{ovReason}</p> : null}
           <button
@@ -274,7 +275,7 @@ export function MemoryBrowserPage() {
           >
             打开设置 → 长期记忆
           </button>
-        </div>
+        </Glass>
       </div>
     );
   }
@@ -284,7 +285,7 @@ export function MemoryBrowserPage() {
 
   return (
     <div className="memory-browser">
-      <header className="memory-browser-toolbar">
+      <Glass as="div" className="memory-browser-toolbar" material="regular">
         <h1 className="memory-browser-title">记忆系统</h1>
         <form className="memory-browser-search" onSubmit={onSearchSubmit}>
           <input
@@ -309,10 +310,10 @@ export function MemoryBrowserPage() {
             {headerStatus}
           </span>
         ) : null}
-      </header>
+      </Glass>
 
       <div className="memory-browser-split">
-        <nav className="memory-browser-tree" aria-label="记忆目录树">
+        <Glass as="nav" className="memory-browser-tree" material="regular" aria-label="记忆目录树">
           {!isMemoryTreeRoot(treeUri) ? (
             <button
               type="button"
@@ -359,13 +360,16 @@ export function MemoryBrowserPage() {
               ))}
             </ul>
           )}
-        </nav>
+        </Glass>
 
         <main className="memory-browser-main">
           {rightError ? (
             <p className="memory-browser-error" role="alert">
               {rightError}
             </p>
+          ) : null}
+          {selectedItem == null && rightMode !== "search" ? (
+            <p className="memory-browser-muted">先从左侧选一条记忆。</p>
           ) : null}
 
           {rightMode === "dir" ? (

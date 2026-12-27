@@ -1,6 +1,12 @@
 import { create } from "zustand";
 
-export type AppView = "workbench" | "settings" | "memory";
+export type AppView =
+  | "workbench"
+  | "settings"
+  | "memory"
+  | "tools"
+  | "history"
+  | "help";
 export type ThemeMode = "light" | "dark" | "system";
 export type WindowMaterial = "mica" | "vibrancy" | "none";
 

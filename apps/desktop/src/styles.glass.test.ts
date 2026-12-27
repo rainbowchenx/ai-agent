@@ -50,7 +50,8 @@ describe("apple glass styles", () => {
 
   it("paints an ambient field and floating glass panes", () => {
     expect(css).toContain("background-image: var(--ambient-field)");
-    expect(css).toContain("background-image: var(--glass-sheen)");
+    expect(css).toContain("var(--glass-sheen)");
+    expect(css).toContain("var(--glass-lens)");
     expect(css).toContain("padding: 10px");
     expect(css).toContain("border-radius: var(--glass-radius)");
   });
@@ -65,7 +66,29 @@ describe("apple glass styles", () => {
     expect(css).toContain("backdrop-filter: none");
   });
 
-  it("keeps an unprefixed backdrop-filter for Chromium", () => {
-    expect(css).toContain("backdrop-filter: saturate(180%) blur(28px)");
+  it("defines liquid glass tokens for navigation and controls", () => {
+    expect(css).toContain("--glass-blur: 36px");
+    expect(css).toContain("--glass-saturate: 190%");
+    expect(css).toContain("--glass-lens:");
+  });
+
+  it("keeps an unprefixed tokenized backdrop-filter for Chromium", () => {
+    expect(css).toContain(
+      "backdrop-filter: saturate(var(--glass-saturate)) blur(var(--glass-blur))",
+    );
+    expect(css).not.toContain("backdrop-filter: saturate(180%) blur(28px)");
+  });
+
+  it("keeps content surfaces on the solid content material", () => {
+    expect(css).toContain("[data-composer-input]");
+    expect(css).toMatch(
+      /\[data-composer-input\][\s\S]*background: var\(--content-bg\)/,
+    );
+    expect(css).toMatch(
+      /\[data-message-kind="assistant"\] > div[\s\S]*background: var\(--content-bg\)/,
+    );
+    expect(css).toMatch(
+      /\.section-card,[\s\S]*background-color: var\(--content-bg\)/,
+    );
   });
 });

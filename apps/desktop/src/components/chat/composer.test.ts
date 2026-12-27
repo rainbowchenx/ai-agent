@@ -37,4 +37,12 @@ describe("composer runId window", () => {
       /sendFollowUp\(value, payloadImages\(\)\);\s*clearComposer\(\);/,
     );
   });
+
+  it("keeps attach and pick-file selectors on labeled icon buttons", () => {
+    expect(source).toContain("data-composer-attach");
+    expect(source).toContain("data-composer-pick-files");
+    expect(source).toContain("data-stop-run");
+    expect(source).toContain('aria-label="附图"');
+    expect(source).toContain('aria-label="选文件"');
+  });
 });
