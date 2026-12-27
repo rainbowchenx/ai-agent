@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { Pencil, Trash2 } from "lucide-react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,8 +19,41 @@ export function SessionList() {
   const selectedSessionId = useSessionStore((s) => s.selectedSessionId);
   const selectSession = useSessionStore((s) => s.selectSession);
   const createAndSelect = useSessionStore((s) => s.createAndSelect);
+  const renameSession = useSessionStore((s) => s.renameSession);
+  const deleteSession = useSessionStore((s) => s.deleteSession);
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const skipBlurSave = useRef(false);
+
+  const pendingDelete = sessions.find((session) => session.id === pendingDeleteId);
+
+  const startRename = (sessionId: string, currentTitle?: string) => {
+    skipBlurSave.current = false;
+    setEditingId(sessionId);
+    setDraftTitle(currentTitle ?? "");
+  };
+
+  const cancelRename = () => {
+    skipBlurSave.current = true;
+    setEditingId(null);
+    setDraftTitle("");
+  };
+
+  const saveRename = async (sessionId: string) => {
+    if (skipBlurSave.current) {
+      skipBlurSave.current = false;
+      return;
+    }
+    const ok = await renameSession(sessionId, draftTitle);
+    if (!ok) {
+      return;
+    }
+    setEditingId(null);
+    setDraftTitle("");
+  };
 
   return (
     <aside className="panel" data-session-list>
@@ -69,32 +103,148 @@ export function SessionList() {
               暂无会话
             </li>
           ) : (
-            sessions.map((session) => (
-              <li key={session.id}>
-                <button
-                  type="button"
-                  data-session-item
-                  data-session-id={session.id}
-                  onClick={() => void selectSession(session.id)}
-                  className={`session-item mb-1 w-full rounded-md px-2 py-2 text-left text-sm ${
-                    selectedSessionId === session.id ? "active" : ""
-                  }`}
-                >
-                  <div className="truncate">
-                    {session.title || "未命名会话"}
-                  </div>
+            sessions.map((session) => {
+              const selected = selectedSessionId === session.id;
+              const editing = editingId === session.id;
+              return (
+                <li key={session.id}>
                   <div
-                    className="session-item-id truncate font-mono"
-                    title={session.id}
+                    className={`session-row mb-1 ${selected ? "active" : ""}`}
                   >
-                    {session.id.slice(0, 8)}
+                    {editing ? (
+                      <div className="session-item min-w-0 flex-1 rounded-md px-2 py-2 text-left text-sm">
+                        <Input
+                          value={draftTitle}
+                          onChange={(e) => setDraftTitle(e.target.value)}
+                          data-session-rename-input
+                          autoFocus
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              skipBlurSave.current = true;
+                              void renameSession(session.id, draftTitle).then(
+                                (ok) => {
+                                  if (!ok) {
+                                    skipBlurSave.current = false;
+                                    return;
+                                  }
+                                  setEditingId(null);
+                                  setDraftTitle("");
+                                },
+                              );
+                            }
+                            if (event.key === "Escape") {
+                              event.preventDefault();
+                              cancelRename();
+                            }
+                          }}
+                          onBlur={() => {
+                            void saveRename(session.id);
+                          }}
+                        />
+                        <div
+                          className="session-item-id truncate font-mono"
+                          title={session.id}
+                        >
+                          {session.id.slice(0, 8)}
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        data-session-item
+                        data-session-id={session.id}
+                        onClick={() => void selectSession(session.id)}
+                        className={`session-item min-w-0 flex-1 rounded-md px-2 py-2 text-left text-sm ${
+                          selected ? "active" : ""
+                        }`}
+                      >
+                        <div className="truncate">
+                          {session.title || "未命名会话"}
+                        </div>
+                        <div
+                          className="session-item-id truncate font-mono"
+                          title={session.id}
+                        >
+                          {session.id.slice(0, 8)}
+                        </div>
+                      </button>
+                    )}
+                    <div className="session-row-actions">
+                      <button
+                        type="button"
+                        className="session-row-action"
+                        data-session-rename
+                        aria-label="重命名"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          startRename(session.id, session.title);
+                        }}
+                      >
+                        <Pencil />
+                      </button>
+                      <button
+                        type="button"
+                        className="session-row-action"
+                        data-session-delete
+                        aria-label="删除"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setPendingDeleteId(session.id);
+                        }}
+                      >
+                        <Trash2 />
+                      </button>
+                    </div>
                   </div>
-                </button>
-              </li>
-            ))
+                </li>
+              );
+            })
           )}
         </ul>
       </ScrollArea>
+      <Dialog
+        open={pendingDeleteId !== null}
+        onOpenChange={(next) => {
+          if (!next) {
+            setPendingDeleteId(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>删除会话</DialogTitle>
+            <DialogDescription>
+              确定删除「{pendingDelete?.title || "未命名会话"}」？删除后不能恢复。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setPendingDeleteId(null)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              data-session-delete-confirm
+              onClick={() => {
+                const id = pendingDeleteId;
+                if (!id) {
+                  return;
+                }
+                void deleteSession(id).then((ok) => {
+                  if (ok || useSessionStore.getState().error) {
+                    setPendingDeleteId(null);
+                  }
+                });
+              }}
+            >
+              删除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </aside>
   );
 }

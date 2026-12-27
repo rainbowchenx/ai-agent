@@ -495,6 +495,9 @@ export async function createApp(
   });
   registerSessionsRoutes(app, {
     sessionStore,
+    hub,
+    tracePort,
+    memoryRecaller,
     migrationFailed: sessionMigrationFailed,
   });
   registerRunRoutes(app, {

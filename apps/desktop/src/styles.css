@@ -727,6 +727,55 @@ body {
   box-shadow: inset 0 1px 0 var(--glass-highlight);
 }
 
+.session-row {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  border-radius: 6px;
+}
+
+.session-row.active,
+.session-row:hover {
+  background: var(--menu-item-hover);
+}
+
+.session-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+  opacity: 0;
+}
+
+.session-row:hover .session-row-actions,
+.session-row.active .session-row-actions,
+.session-row:focus-within .session-row-actions {
+  opacity: 1;
+}
+
+.session-row-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.session-row-action:hover {
+  background: var(--menu-item-active);
+  color: var(--foreground);
+}
+
+.session-row-action svg {
+  width: 14px;
+  height: 14px;
+}
+
 .session-item-id,
 .session-header-meta {
   font-size: 12px;
