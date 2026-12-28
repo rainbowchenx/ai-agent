@@ -1,5 +1,6 @@
 import { Archive, Download, Pencil, Pin, Trash2 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -33,7 +34,33 @@ export function SessionList() {
   const [draftTitle, setDraftTitle] = useState("");
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [menu, setMenu] = useState<{
+    sessionId: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const skipBlurSave = useRef(false);
+
+  useEffect(() => {
+    if (!menu) {
+      return;
+    }
+    const close = () => setMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        close();
+      }
+    };
+    const timer = window.setTimeout(() => {
+      window.addEventListener("click", close);
+    }, 0);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
 
   const visibleSessions = useMemo(
     () =>
@@ -143,6 +170,15 @@ export function SessionList() {
                     }`}
                     data-session-running={running ? "" : undefined}
                     data-session-pinned={session.pinned ? "" : undefined}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      void selectSession(session.id);
+                      setMenu({
+                        sessionId: session.id,
+                        x: event.clientX,
+                        y: event.clientY,
+                      });
+                    }}
                   >
                     {editing ? (
                       <div className="session-item min-w-0 flex-1 rounded-md px-2 py-2 text-left text-sm">
@@ -175,12 +211,6 @@ export function SessionList() {
                             void saveRename(session.id);
                           }}
                         />
-                        <div
-                          className="session-item-id truncate font-mono"
-                          title={session.id}
-                        >
-                          {session.id.slice(0, 8)}
-                        </div>
                       </div>
                     ) : (
                       <button
@@ -195,12 +225,6 @@ export function SessionList() {
                         <div className="truncate">
                           {session.pinned ? "置顶 · " : ""}
                           {session.title || "未命名会话"}
-                        </div>
-                        <div
-                          className="session-item-id truncate font-mono"
-                          title={session.id}
-                        >
-                          {session.id.slice(0, 8)}
                         </div>
                         {running ? (
                           <div className="session-running-label">
@@ -321,6 +345,75 @@ export function SessionList() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {menu ? createPortal(
+        <div
+          className="session-menu"
+          data-session-menu
+          style={{ left: menu.x, top: menu.y }}
+          role="menu"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setEditingId(menu.sessionId);
+              const current = sessions.find((item) => item.id === menu.sessionId);
+              setDraftTitle(current?.title ?? "");
+              setMenu(null);
+            }}
+          >
+            重命名
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const current = sessions.find((item) => item.id === menu.sessionId);
+              void pinSession(menu.sessionId, !current?.pinned);
+              setMenu(null);
+            }}
+          >
+            {sessions.find((item) => item.id === menu.sessionId)?.pinned
+              ? "取消置顶"
+              : "置顶"}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void exportSession(menu.sessionId);
+              setMenu(null);
+            }}
+          >
+            导出
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const current = sessions.find((item) => item.id === menu.sessionId);
+              void archiveSession(menu.sessionId, !current?.archived);
+              setMenu(null);
+            }}
+          >
+            {sessions.find((item) => item.id === menu.sessionId)?.archived
+              ? "取消归档"
+              : "归档"}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-session-delete
+            onClick={() => {
+              setPendingDeleteId(menu.sessionId);
+              setMenu(null);
+            }}
+          >
+            删除
+          </button>
+        </div>,
+        document.body,
+      ) : null}
     </Glass>
   );
 }

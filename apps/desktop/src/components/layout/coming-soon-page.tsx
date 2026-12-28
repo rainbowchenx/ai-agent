@@ -1,4 +1,3 @@
-import { Glass } from "open-glass-ui";
 import { useUiStore } from "@/stores/ui-store";
 
 export function ComingSoonPage({ title }: { title: string }) {
@@ -6,7 +5,7 @@ export function ComingSoonPage({ title }: { title: string }) {
 
   return (
     <div className="coming-soon-page" data-coming-soon>
-      <Glass as="div" className="coming-soon-card" material="regular">
+      <div className="coming-soon-card">
         <h1>{title}</h1>
         <p>即将开放</p>
         <button
@@ -16,7 +15,7 @@ export function ComingSoonPage({ title }: { title: string }) {
         >
           回到工作台
         </button>
-      </Glass>
+      </div>
     </div>
   );
 }

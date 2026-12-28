@@ -264,7 +264,7 @@ export function MemoryBrowserPage() {
   if (ovUnavailable) {
     return (
       <div className="memory-browser">
-        <Glass as="div" className="memory-browser-empty" material="frosted">
+        <div className="memory-browser-empty">
           <h1>记忆系统暂不可用</h1>
           <p>OpenViking 未就绪</p>
           {ovReason ? <p className="memory-browser-muted">{ovReason}</p> : null}
@@ -275,7 +275,7 @@ export function MemoryBrowserPage() {
           >
             打开设置 → 长期记忆
           </button>
-        </Glass>
+        </div>
       </div>
     );
   }

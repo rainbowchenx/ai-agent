@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
 import { GitBranch } from "lucide-react";
-import { Glass } from "open-glass-ui";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useSessionStore } from "@/stores/session-store";
+import { runStatusLabel } from "@/lib/run-status";
 import { UsageMeter } from "./usage-meter";
 import { shouldShowRunActivity } from "@/lib/run-activity";
 import { Composer } from "./composer";
@@ -16,6 +16,10 @@ import { ToolCard } from "./tool-card";
 export function ChatPane() {
   const items = useSessionStore((s) => s.run.items);
   const selectedSessionId = useSessionStore((s) => s.selectedSessionId);
+  const sessions = useSessionStore((s) => s.sessions);
+  const selectedTitle =
+    sessions.find((session) => session.id === selectedSessionId)?.title ||
+    (selectedSessionId ? "未命名会话" : "未选择会话");
   const status = useSessionStore((s) => s.run.status);
   const taskOutcome = useSessionStore((s) => s.run.taskOutcome);
   const runUsage = useSessionStore((s) => s.run.runUsage);
@@ -38,11 +42,10 @@ export function ChatPane() {
   }, [items, status, mainView]);
 
   return (
-    <Glass
-      as="section"
+    <section
       className="panel"
-      material="regular"
       data-chat-pane=""
+      data-active-session={selectedSessionId ?? undefined}
       data-workbench-view={mainView}
     >
       <div className="panel-header session-header">
@@ -51,7 +54,8 @@ export function ChatPane() {
             {mainView === "result" ? "结果" : "对话"}
           </h2>
           <span className="session-header-meta font-mono">
-            {selectedSessionId ?? "未选择会话"} · {status}
+            {selectedTitle} · {runStatusLabel(status)}
+            <span className="sr-only"> · {status}</span>
             {taskOutcome && taskOutcome !== "achieved" ? ` · ${taskOutcome}` : ""}
           </span>
           <span className="session-header-meta font-mono" data-run-budget>
@@ -137,6 +141,6 @@ export function ChatPane() {
         )}
       </ScrollArea>
       <Composer />
-    </Glass>
+    </section>
   );
 }
