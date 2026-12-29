@@ -5,6 +5,10 @@ import { useUiStore } from "@/stores/ui-store";
 import { Glass } from "open-glass-ui";
 import { GlassSelect } from "@/components/ui/select";
 import { ThinkingLevelSlider } from "@/components/ui/thinking-level-slider";
+import {
+  findModelCapability,
+  formatContextWindow,
+} from "@/lib/model-capability";
 import { ChatPane } from "./chat-pane";
 import { FirstUsePanel } from "./first-use-panel";
 import { EvidenceSidebar } from "./evidence-sidebar";
@@ -43,7 +47,9 @@ export function Workbench() {
   const setDefaultModel = useSessionStore((s) => s.setDefaultModel);
   const thinkingLevel = useSessionStore((s) => s.thinkingLevel);
   const setThinkingLevel = useSessionStore((s) => s.setThinkingLevel);
+  const modelCapabilities = useSessionStore((s) => s.modelCapabilities);
   const currentModel = config?.agents.default.model ?? "deepseek/deepseek-chat";
+  const capability = findModelCapability(modelCapabilities, currentModel);
   const setView = useUiStore((s) => s.setView);
   const [switching, setSwitching] = useState(false);
   const modelOptions = collectModelOptions(config, currentModel);
@@ -75,6 +81,14 @@ export function Workbench() {
             void onModelChange(next);
           }}
         />
+        {capability ? (
+          <span
+            className="font-mono text-xs text-muted-foreground"
+            data-context-window={capability.contextWindow}
+          >
+            上下文 {formatContextWindow(capability.contextWindow)}
+          </span>
+        ) : null}
         <button
           type="button"
           className="btn btn-secondary btn-sm"
@@ -88,6 +102,8 @@ export function Workbench() {
         <ThinkingLevelSlider
           value={thinkingLevel}
           onValueChange={setThinkingLevel}
+          supportedLevels={capability?.thinkingLevels}
+          disabled={capability ? !capability.reasoning : false}
         />
       </div>
       <FirstUsePanel />

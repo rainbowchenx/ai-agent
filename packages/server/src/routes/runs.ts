@@ -24,6 +24,7 @@ import {
   type PiSessionRecord,
 } from "../pi/jsonl-session-store.js";
 import { completeText, parseModelRef } from "../pi/complete-text.js";
+import { modelSupportsThinkingLevel } from "../pi/model-capabilities.js";
 import {
   assertRunnablePayload,
   toPiUserMessage,
@@ -988,7 +989,7 @@ async function resolveBoundRuntime(
     throw new Error(`Unknown model: ${runtime.modelRef}`);
   }
   const thinkingLevel = options.thinkingLevel ?? runtime.thinkingLevel;
-  if (thinkingLevel !== "off" && model.reasoning !== true) {
+  if (!modelSupportsThinkingLevel(model, thinkingLevel)) {
     throw new Error("当前模型不支持该思考强度");
   }
   if ((options.images?.length ?? 0) > 0 && !model.input.includes("image")) {

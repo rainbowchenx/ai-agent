@@ -92,10 +92,12 @@ describe("applyRunEvent", () => {
       toolCallId: "c1",
       name: "read_file",
       result: "ok",
+      durationMs: 42,
     });
     expect(state.items[0]).toMatchObject({
       status: "done",
       result: "ok",
+      durationMs: 42,
     });
   });
 
@@ -311,7 +313,13 @@ describe("messagesToChatItems", () => {
         ]),
         createdAt: "t",
       },
-      { id: "m3", role: "tool", content: "file body", createdAt: "t" },
+      {
+        id: "m3",
+        role: "tool",
+        content: "file body",
+        createdAt: "t",
+        durationMs: 18,
+      },
       { id: "m4", role: "assistant", content: "done", createdAt: "t" },
     ];
     expect(messagesToChatItems(messages)).toEqual([
@@ -324,6 +332,7 @@ describe("messagesToChatItems", () => {
         arguments: { path: "a.txt" },
         result: "file body",
         status: "done",
+        durationMs: 18,
       },
       { kind: "assistant", id: "m4", content: "done", streaming: false },
     ]);

@@ -48,6 +48,30 @@ describe("mapAgentEvent", () => {
     });
   });
 
+  it("maps tool_execution_end durationMs onto tool_end", () => {
+    const event: AgentEvent = {
+      type: "tool_execution_end",
+      toolCallId: "call-1",
+      toolName: "read_file",
+      result: {
+        content: [{ type: "text", text: "file contents" }],
+        details: undefined,
+      },
+      isError: false,
+      durationMs: 42,
+    };
+
+    expect(mapAgentEvent(event, ids)).toEqual({
+      type: "tool_end",
+      runId: "run-1",
+      toolCallId: "call-1",
+      name: "read_file",
+      result: "file contents",
+      isError: false,
+      durationMs: 42,
+    });
+  });
+
   it("does not emit tool_start on tool_execution_start", () => {
     const event: AgentEvent = {
       type: "tool_execution_start",

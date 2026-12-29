@@ -174,6 +174,7 @@ function credentialsToMap(items: CredentialInfo[]): Record<string, CredentialInf
 
 function syncSessionConfig(config: AppConfig): void {
   useSessionStore.setState({ config });
+  void useSessionStore.getState().loadModels();
 }
 
 function ensureConfig(config: AppConfig | null): AppConfig {

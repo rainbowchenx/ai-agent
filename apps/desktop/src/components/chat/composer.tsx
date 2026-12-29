@@ -31,6 +31,10 @@ import {
   findSlashQuery,
 } from "@/lib/composer-suggest";
 import { canShowContinue } from "@/lib/continue-run";
+import {
+  findModelCapability,
+  modelSupportsImages,
+} from "@/lib/model-capability";
 import { useSessionStore } from "@/stores/session-store";
 
 function toWorkspaceRelative(
@@ -72,6 +76,11 @@ export function Composer() {
   const sessionRuns = useSessionStore((s) => s.sessionRuns);
   const stopCurrentRun = useSessionStore((s) => s.stopCurrentRun);
   const interrupt = useSessionStore((s) => s.interrupt);
+  const modelCapabilities = useSessionStore((s) => s.modelCapabilities);
+  const currentModel = useSessionStore((s) => s.config?.agents.default.model);
+  const supportsImages = modelSupportsImages(
+    findModelCapability(modelCapabilities, currentModel),
+  );
   const confirmInterruptContinue = useSessionStore(
     (s) => s.confirmInterruptContinue,
   );
@@ -484,7 +493,7 @@ export function Composer() {
             size="icon"
             data-composer-attach
             aria-label="附图"
-            disabled={!selectedSessionId}
+            disabled={!selectedSessionId || !supportsImages}
             onClick={() => fileRef.current?.click()}
           >
             <ImagePlus aria-hidden />

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ChatItem } from "@/lib/apply-run-event";
+import { formatToolDuration } from "@/lib/tool-duration";
 import { cn } from "@/lib/utils";
 
 export function ToolCard({
@@ -34,6 +35,11 @@ export function ToolCard({
         <span className="font-mono text-xs">
           {item.name}
           <span className="ml-2 text-muted-foreground">{item.status}</span>
+          {item.status === "done" && typeof item.durationMs === "number" ? (
+            <span className="ml-2 text-muted-foreground" data-tool-duration>
+              {formatToolDuration(item.durationMs)}
+            </span>
+          ) : null}
         </span>
         <span className="text-xs text-muted-foreground">{open ? "收起" : "展开"}</span>
       </button>

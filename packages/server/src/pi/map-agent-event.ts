@@ -71,6 +71,9 @@ export function mapAgentEvent(
         name: event.toolName,
         result: toolResultText(event.result),
         isError: event.isError,
+        ...(typeof event.durationMs === "number"
+          ? { durationMs: event.durationMs }
+          : {}),
       };
     case "agent_end":
       return undefined;

@@ -161,6 +161,30 @@ describe("projectPiMessageRow", () => {
     });
   });
 
+  it("projects tool result duration and call identity", () => {
+    expect(
+      projectPiMessageRow({
+        id: "t1",
+        createdAt: "2026-12-27T00:00:00.000Z",
+        message: {
+          role: "toolResult",
+          toolCallId: "call_1",
+          toolName: "read_file",
+          content: [{ type: "text", text: "file body" }],
+          isError: false,
+          timestamp: 1,
+          durationMs: 18,
+        },
+      }),
+    ).toMatchObject({
+      role: "tool",
+      content: "file body",
+      toolCallId: "call_1",
+      toolName: "read_file",
+      durationMs: 18,
+    });
+  });
+
   it("does not put thinking into distill text", () => {
     expect(
       projectPiMessageForDistill({

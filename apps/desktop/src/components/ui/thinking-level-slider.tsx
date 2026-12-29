@@ -1,6 +1,7 @@
 import type { ThinkingLevel } from "@agent2026/shared";
 import { Slider } from "@/components/ui/slider";
 import {
+  clampThinkingLevel,
   thinkingLevelFromIndex,
   thinkingLevelIndex,
   thinkingLevelLabel,
@@ -11,6 +12,8 @@ type ThinkingLevelSliderProps = {
   value: ThinkingLevel;
   onValueChange: (value: ThinkingLevel) => void;
   compact?: boolean;
+  supportedLevels?: readonly ThinkingLevel[];
+  disabled?: boolean;
 };
 
 export function ThinkingLevelSlider({
@@ -18,8 +21,14 @@ export function ThinkingLevelSlider({
   value,
   onValueChange,
   compact = false,
+  supportedLevels,
+  disabled = false,
 }: ThinkingLevelSliderProps) {
   const label = thinkingLevelLabel(value);
+  const locked =
+    disabled ||
+    (supportedLevels !== undefined &&
+      supportedLevels.every((level) => level === "off"));
   return (
     <div className={`thinking-level-slider${compact ? " compact" : ""}`}>
       <Slider
@@ -31,7 +40,12 @@ export function ThinkingLevelSlider({
         label="思考强度"
         aria-label="思考强度"
         aria-valuetext={label}
-        onValueChange={(index) => onValueChange(thinkingLevelFromIndex(index))}
+        disabled={locked}
+        onValueChange={(index) =>
+          onValueChange(
+            clampThinkingLevel(thinkingLevelFromIndex(index), supportedLevels),
+          )
+        }
       />
     </div>
   );

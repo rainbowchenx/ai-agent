@@ -17,6 +17,7 @@ import type {
   ListCredentialsResponse,
   ListMcpStatusResponse,
   ListSessionFilesResponse,
+  ListModelsResponse,
   ListSessionRunsResponse,
   ListSessionsResponse,
   WorkspaceView,
@@ -76,6 +77,14 @@ export async function fetchSystem(
     throw new Error(`system ${res.status}`);
   }
   return (await res.json()) as SystemPathsResponse;
+}
+
+export async function fetchModels(baseUrl: string): Promise<ListModelsResponse> {
+  const res = await apiFetch(`${baseUrl}/models`);
+  if (!res.ok) {
+    throw new Error(`get models ${res.status}`);
+  }
+  return (await res.json()) as ListModelsResponse;
 }
 
 export async function fetchConfig(baseUrl: string): Promise<AppConfig> {

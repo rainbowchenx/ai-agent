@@ -66,6 +66,7 @@ test("launches desktop, starts the local server, and opens settings", async () =
   expect(await health.json()).toMatchObject({ ok: true });
 
   await expect(window.getByRole("heading", { name: "会话" })).toBeVisible();
+  await expect(window.locator("[data-context-window]")).toBeVisible();
   await expect
     .poll(async () => {
       const auth = await window.evaluate(() => window.agentDesktop.getServerAuth());
@@ -142,6 +143,7 @@ test("shows a read_file tool card", async () => {
   );
   const card = await waitForToolCard(window, "read_file");
   await waitForRunStatus(window, "completed");
+  await expect(card.locator("[data-tool-duration]")).toBeVisible();
   await expandToolCard(card);
   await expect(card).toContainText(/agent2026/i);
   await expect(card).not.toContainText(/ENOENT|no such file/i);

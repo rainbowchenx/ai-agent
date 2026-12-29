@@ -154,6 +154,15 @@ export function projectPiMessageRow(row: PiStoredMessageRow): MessageDto | undef
     row.message.role === "assistant"
       ? projectUsage(row.message.usage)
       : undefined;
+  const toolCallId =
+    row.message.role === "toolResult" ? row.message.toolCallId : undefined;
+  const toolName =
+    row.message.role === "toolResult" ? row.message.toolName : undefined;
+  const durationMs =
+    row.message.role === "toolResult" &&
+    typeof row.message.durationMs === "number"
+      ? row.message.durationMs
+      : undefined;
   return {
     id: row.id,
     role,
@@ -163,6 +172,9 @@ export function projectPiMessageRow(row: PiStoredMessageRow): MessageDto | undef
     ...(thinking ? { thinking } : {}),
     ...(toolCalls.length > 0 ? { toolCalls } : {}),
     ...(usage ? { usage } : {}),
+    ...(toolCallId ? { toolCallId } : {}),
+    ...(toolName ? { toolName } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
   };
 }
 

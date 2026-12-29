@@ -29,6 +29,7 @@ export type ChatItem =
       progress?: string;
       isError?: boolean;
       status: "running" | "done";
+      durationMs?: number;
     }
   | { kind: "error"; id: string; message: string; nextStep?: string }
   | { kind: "compact"; id: string; message: string }
@@ -282,6 +283,9 @@ export function applyRunEvent(
           result: event.result,
           isError: event.isError,
           status: "done",
+          ...(typeof event.durationMs === "number"
+            ? { durationMs: event.durationMs }
+            : {}),
         };
       } else {
         next.items.push({
@@ -292,6 +296,9 @@ export function applyRunEvent(
           result: event.result,
           isError: event.isError,
           status: "done",
+          ...(typeof event.durationMs === "number"
+            ? { durationMs: event.durationMs }
+            : {}),
         });
       }
       return next;
@@ -542,15 +549,25 @@ export function messagesToChatItems(messages: MessageDto[]): ChatItem[] {
           )
         : -1;
       if (index >= 0 && items[index]?.kind === "tool") {
-        items[index] = { ...items[index], result: message.content, status: "done" };
+        items[index] = {
+          ...items[index],
+          result: message.content,
+          status: "done",
+          ...(typeof message.durationMs === "number"
+            ? { durationMs: message.durationMs }
+            : {}),
+        };
       } else {
         items.push({
           kind: "tool",
           id: message.id,
-          toolCallId: message.id,
-          name: "tool",
+          toolCallId: message.toolCallId || message.id,
+          name: message.toolName || "tool",
           result: message.content,
           status: "done",
+          ...(typeof message.durationMs === "number"
+            ? { durationMs: message.durationMs }
+            : {}),
         });
       }
     }

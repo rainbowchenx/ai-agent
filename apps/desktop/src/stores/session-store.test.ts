@@ -3,6 +3,7 @@ import type { AppConfig, RunEvent } from "@agent2026/shared";
 import { emptyProjection } from "@/lib/apply-run-event";
 
 const fetchConfig = vi.fn();
+const fetchModels = vi.fn();
 const fetchHealth = vi.fn();
 const getServerBaseUrl = vi.fn();
 const getServerAuth = vi.fn();
@@ -19,6 +20,7 @@ vi.mock("@/lib/api", () => ({
   createSession: vi.fn(),
   deleteSession: (...args: unknown[]) => deleteSessionApi(...args),
   fetchConfig: (...args: unknown[]) => fetchConfig(...args),
+  fetchModels: (...args: unknown[]) => fetchModels(...args),
   fetchHealth: (...args: unknown[]) => fetchHealth(...args),
   getRunTrace: vi.fn(),
   getServerBaseUrl: (...args: unknown[]) => getServerBaseUrl(...args),
@@ -98,6 +100,7 @@ function sampleConfig(thinkingLevel: AppConfig["agents"]["default"]["thinkingLev
 describe("session store", () => {
   beforeEach(() => {
     fetchConfig.mockReset();
+    fetchModels.mockReset();
     fetchHealth.mockReset();
     getServerBaseUrl.mockReset();
     getServerAuth.mockReset();
@@ -125,6 +128,25 @@ describe("session store", () => {
     listSessions.mockResolvedValue([]);
     listSessionRuns.mockResolvedValue({ runs: [] });
     fetchConfig.mockResolvedValue(sampleConfig("low"));
+    fetchModels.mockResolvedValue({
+      models: [
+        {
+          ref: "openai/gpt-4.1",
+          reasoning: true,
+          input: ["text", "image"],
+          thinkingLevels: [
+            "off",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+          ],
+          contextWindow: 128000,
+        },
+      ],
+    });
   });
 
   afterEach(async () => {
@@ -133,6 +155,7 @@ describe("session store", () => {
       baseUrl: "",
       config: null,
       thinkingLevel: "off",
+      modelCapabilities: [],
       selectedSessionId: null,
       sessions: [],
       run: emptyProjection(),
@@ -164,6 +187,58 @@ describe("session store", () => {
     expect(useSessionStore.getState().config?.agents.default.thinkingLevel).toBe(
       "medium",
     );
+  });
+
+  it("clamps the workbench thinking level to the current model capability", async () => {
+    const { useSessionStore } = await import("./session-store.js");
+    fetchModels.mockResolvedValue({
+      models: [
+        {
+          ref: "openai/gpt-4.1",
+          reasoning: false,
+          input: ["text"],
+          thinkingLevels: ["off"],
+          contextWindow: 80,
+        },
+      ],
+    });
+    useSessionStore.setState({
+      baseUrl: "http://127.0.0.1:9800",
+      config: null,
+      thinkingLevel: "off",
+    });
+
+    await useSessionStore.getState().loadConfig();
+    expect(useSessionStore.getState().thinkingLevel).toBe("off");
+    expect(useSessionStore.getState().modelCapabilities[0]?.contextWindow).toBe(
+      80,
+    );
+  });
+
+  it("blocks sending images when the current model cannot see them", async () => {
+    const { useSessionStore } = await import("./session-store.js");
+    await useSessionStore.getState().init();
+    useSessionStore.setState({
+      selectedSessionId: "s1",
+      modelCapabilities: [
+        {
+          ref: "openai/gpt-4.1",
+          reasoning: true,
+          input: ["text"],
+          thinkingLevels: ["off", "low"],
+          contextWindow: 128000,
+        },
+      ],
+      config: sampleConfig("off"),
+    });
+
+    expect(
+      useSessionStore.getState().sendMessage("看图", [
+        { mimeType: "image/png", data: "abc" },
+      ]),
+    ).toBe(false);
+    expect(sendRun).not.toHaveBeenCalled();
+    expect(useSessionStore.getState().error).toBe("当前模型不支持图片输入");
   });
 
   it("rolls back an optimistic steer bubble when the server rejects the interjection", async () => {
