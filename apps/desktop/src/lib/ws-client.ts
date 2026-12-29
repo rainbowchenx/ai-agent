@@ -3,6 +3,7 @@ import type {
   FollowUpWsRequest,
   ImageAttachment,
   PermissionWsResponse,
+  QueueWithdrawWsRequest,
   RunEvent,
   RunWsRequest,
   SteerWsRequest,
@@ -20,6 +21,9 @@ const RUN_EVENT_TYPES = new Set<RunEvent["type"]>([
   "context_compacted",
   "interjection_accepted",
   "interjection_rejected",
+  "queue_updated",
+  "queue_item_applied",
+  "queue_withdrawn",
   "tool_start",
   "tool_end",
   "permission_request",
@@ -83,6 +87,20 @@ export function createContinueMessage(
     sessionId,
     requestId: crypto.randomUUID(),
     ...(thinkingLevel ? { thinkingLevel } : {}),
+  };
+}
+
+export function createQueueWithdrawMessage(
+  sessionId: string,
+  runId: string,
+  itemId: string,
+): QueueWithdrawWsRequest {
+  return {
+    type: "queue_withdraw",
+    sessionId,
+    runId,
+    itemId,
+    requestId: crypto.randomUUID(),
   };
 }
 
@@ -190,6 +208,10 @@ export class RunSocket {
     images?: ImageAttachment[],
   ): void {
     this.sendJson(createFollowUpMessage(sessionId, runId, content, images));
+  }
+
+  sendQueueWithdraw(sessionId: string, runId: string, itemId: string): void {
+    this.sendJson(createQueueWithdrawMessage(sessionId, runId, itemId));
   }
 
   sendPermissionResponse(

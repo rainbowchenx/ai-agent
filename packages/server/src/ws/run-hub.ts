@@ -1,8 +1,10 @@
 import type { Agent } from "@earendil-works/pi-agent-core";
+import type { RunQueue } from "../pi/run-queue.js";
 
 type LiveRun = {
   sessionId: string;
   agent?: Agent;
+  queue?: RunQueue;
   acceptingQueue: boolean;
   interjectionInflight: number;
   interjectionIdleResolvers: Array<() => void>;
@@ -151,6 +153,13 @@ export class RunHub {
     const live = this.liveRuns.get(runId);
     if (live) {
       live.agent = agent;
+    }
+  }
+
+  attachQueue(runId: string, queue: RunQueue): void {
+    const live = this.liveRuns.get(runId);
+    if (live) {
+      live.queue = queue;
     }
   }
 

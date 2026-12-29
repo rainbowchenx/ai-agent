@@ -8,6 +8,7 @@ import {
 } from "react";
 import { Glass } from "open-glass-ui";
 import { Button } from "@/components/ui/button";
+import { QueueStrip } from "./queue-strip";
 import { listSessionFiles } from "@/lib/api";
 import {
   fileToAttachment,
@@ -447,6 +448,7 @@ export function Composer() {
             ) : null}
           </div>
         ) : null}
+        <QueueStrip />
         <textarea
           ref={textareaRef}
           data-composer-input

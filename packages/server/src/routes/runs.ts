@@ -29,6 +29,11 @@ import {
   toPiUserMessage,
 } from "../pi/image-attachment.js";
 import { projectPiMessageForDistill } from "../pi/project-message.js";
+import {
+  createRunQueue,
+  observeAgentQueues,
+  rebuildAgentQueue,
+} from "../pi/run-queue.js";
 import { runPiSession } from "../pi/run-session.js";
 import { shouldDistillRun } from "../pi/task-outcome.js";
 import {
@@ -195,6 +200,15 @@ async function handleClientMessage(
     }
     await rememberConstraint(deps, parsed.sessionId, parsed.content);
     await handleQueuedMessage(socket, parsed, deps);
+    deps.requestLedger?.finish(parsed.requestId, "completed");
+    return;
+  }
+
+  if (parsed.type === "queue_withdraw") {
+    if (rejectDuplicate(socket, parsed.requestId, parsed.sessionId, deps)) {
+      return;
+    }
+    await handleQueueWithdraw(socket, parsed, deps);
     deps.requestLedger?.finish(parsed.requestId, "completed");
     return;
   }
@@ -579,7 +593,7 @@ async function startRun(
         thinkingLevel,
         signal: controller.signal,
         onAgent: (agent) => {
-          deps.hub.attachAgent(runId, agent);
+          attachLiveQueue(deps, socket, runId, agent);
         },
         isInterjectionIdle: () => deps.hub.isInterjectionIdle(runId),
         waitInterjectionsIdle: () => deps.hub.waitInterjectionsIdle(runId),
@@ -845,7 +859,7 @@ async function startContinue(
           replaceAgentMessages(agent, messages);
         },
         onAgent: (agent) => {
-          deps.hub.attachAgent(runId, agent);
+          attachLiveQueue(deps, socket, runId, agent);
         },
         isInterjectionIdle: () => deps.hub.isInterjectionIdle(runId),
         waitInterjectionsIdle: () => deps.hub.waitInterjectionsIdle(runId),
@@ -1250,6 +1264,13 @@ function isWsClientMessage(value: unknown): value is WsClientMessage {
       typeof message.content === "string"
     );
   }
+  if (message.type === "queue_withdraw") {
+    return (
+      typeof message.sessionId === "string" &&
+      typeof message.runId === "string" &&
+      typeof message.itemId === "string"
+    );
+  }
   if (message.type === "continue") {
     const thinkingOk =
       message.thinkingLevel === undefined ||
@@ -1331,6 +1352,14 @@ async function handleQueuedMessage(
           reject("当前没有可插话的运行");
           return;
         }
+        const queue = deps.hub.getLiveRun(request.runId)?.queue;
+        const item = queue?.enqueue({
+          kind: request.type === "steer" ? "steer" : "follow_up",
+          message,
+          messageLineId,
+          content: request.content,
+          ...(images.length > 0 ? { images } : {}),
+        });
         if (request.type === "steer") {
           stillAgent.steer(message);
         } else {
@@ -1339,12 +1368,110 @@ async function handleQueuedMessage(
         send(socket, {
           type: "interjection_accepted",
           runId: request.runId,
+          ...(item ? { itemId: item.id, kind: item.kind } : {}),
         });
+        if (queue) {
+          send(socket, {
+            type: "queue_updated",
+            runId: request.runId,
+            items: queue.pendingItems(),
+          });
+        }
       } catch (err) {
         reject(err instanceof Error ? err.message : String(err));
       }
     });
   } catch (err) {
     reject(err instanceof Error ? err.message : String(err));
+  }
+}
+
+function attachLiveQueue(
+  deps: RunRouteDeps,
+  socket: WsSocket,
+  runId: string,
+  agent: Agent,
+): void {
+  deps.hub.attachAgent(runId, agent);
+  const queue = createRunQueue();
+  deps.hub.attachQueue(runId, queue);
+  observeAgentQueues(agent, queue);
+  queue.onApplied((item) => {
+    send(socket, { type: "queue_item_applied", runId, item });
+    send(socket, {
+      type: "queue_updated",
+      runId,
+      items: queue.pendingItems(),
+    });
+  });
+}
+
+async function handleQueueWithdraw(
+  socket: WsSocket,
+  request: Extract<WsClientMessage, { type: "queue_withdraw" }>,
+  deps: RunRouteDeps,
+): Promise<void> {
+  const fail = (message: string): void => {
+    send(socket, {
+      type: "error",
+      runId: request.runId,
+      message,
+    });
+  };
+
+  if (!deps.hub.canAcceptInterjection(request.runId, request.sessionId)) {
+    fail("当前没有可撤回的排队消息");
+    return;
+  }
+
+  const live = deps.hub.getLiveRun(request.runId);
+  const agent = live?.agent;
+  const queue = live?.queue;
+  if (!live || !agent || !queue) {
+    fail("当前没有可撤回的排队消息");
+    return;
+  }
+
+  try {
+    await deps.hub.withInterjection(request.runId, async () => {
+      if (!deps.hub.canAcceptInterjection(request.runId, request.sessionId)) {
+        fail("当前没有可撤回的排队消息");
+        return;
+      }
+      const stillLive = deps.hub.getLiveRun(request.runId);
+      if (stillLive?.agent !== agent || stillLive.queue !== queue) {
+        fail("当前没有可撤回的排队消息");
+        return;
+      }
+      const entry = queue.withdraw(request.itemId);
+      if (!entry) {
+        fail("该条已生效或已不在队列中");
+        return;
+      }
+      rebuildAgentQueue(agent, entry.kind, queue.pendingMessages(entry.kind));
+      try {
+        await deps.sessionStore.removeMessageById(
+          request.sessionId,
+          entry.messageLineId,
+        );
+      } catch (err) {
+        queue.restore(entry);
+        rebuildAgentQueue(agent, entry.kind, queue.pendingMessages(entry.kind));
+        fail(err instanceof Error ? err.message : String(err));
+        return;
+      }
+      send(socket, {
+        type: "queue_withdrawn",
+        runId: request.runId,
+        itemId: request.itemId,
+      });
+      send(socket, {
+        type: "queue_updated",
+        runId: request.runId,
+        items: queue.pendingItems(),
+      });
+    });
+  } catch (err) {
+    fail(err instanceof Error ? err.message : String(err));
   }
 }

@@ -36,6 +36,7 @@ vi.mock("@/lib/api", () => ({
 let socketOnEvent: ((event: RunEvent) => void) | undefined;
 const sendSteer = vi.fn();
 const sendFollowUp = vi.fn();
+const sendQueueWithdraw = vi.fn();
 const sendRun = vi.fn();
 const sendContinue = vi.fn();
 
@@ -57,6 +58,9 @@ vi.mock("@/lib/ws-client", () => ({
     }
     sendFollowUp(...args: unknown[]): void {
       sendFollowUp(...args);
+    }
+    sendQueueWithdraw(...args: unknown[]): void {
+      sendQueueWithdraw(...args);
     }
     sendContinue(...args: unknown[]): void {
       sendContinue(...args);
@@ -107,6 +111,7 @@ describe("session store", () => {
     compactSessionApi.mockReset();
     sendSteer.mockReset();
     sendFollowUp.mockReset();
+    sendQueueWithdraw.mockReset();
     sendRun.mockReset();
     sendContinue.mockReset();
     socketOnEvent = undefined;
@@ -184,8 +189,11 @@ describe("session store", () => {
 
     expect(useSessionStore.getState().sendMessage("change direction")).toBe(true);
     expect(
-      useSessionStore.getState().run.items.some((item) => item.kind === "user"),
+      useSessionStore.getState().run.queue.some((item) => item.content === "change direction"),
     ).toBe(true);
+    expect(
+      useSessionStore.getState().run.items.some((item) => item.kind === "user"),
+    ).toBe(false);
 
     socketOnEvent?.({
       type: "interjection_rejected",
@@ -195,6 +203,7 @@ describe("session store", () => {
 
     const run = useSessionStore.getState().run;
     expect(run.status).toBe("running");
+    expect(run.queue).toEqual([]);
     expect(run.items.some((item) => item.kind === "user")).toBe(false);
     expect(run.items.find((item) => item.kind === "assistant")).toMatchObject({
       content: "working",
@@ -235,6 +244,7 @@ describe("session store", () => {
     expect(
       useSessionStore.getState().run.items.some((item) => item.kind === "user"),
     ).toBe(false);
+    expect(useSessionStore.getState().run.queue).toEqual([]);
     expect(useSessionStore.getState().run.status).toBe("running");
   });
 
@@ -271,11 +281,12 @@ describe("session store", () => {
       message: "当前没有可插话的运行",
     });
 
-    const users = useSessionStore
-      .getState()
-      .run.items.filter((item) => item.kind === "user")
-      .map((item) => (item.kind === "user" ? item.content : ""));
-    expect(users).toEqual(["accepted later"]);
+    expect(useSessionStore.getState().run.queue.map((item) => item.content)).toEqual([
+      "accepted later",
+    ]);
+    expect(
+      useSessionStore.getState().run.items.some((item) => item.kind === "user"),
+    ).toBe(false);
     expect(useSessionStore.getState().interjectionStatus).toBe("插话未接受");
   });
 
@@ -308,11 +319,12 @@ describe("session store", () => {
       message: "当前没有可插话的运行",
     });
 
-    const users = useSessionStore
-      .getState()
-      .run.items.filter((item) => item.kind === "user")
-      .map((item) => (item.kind === "user" ? item.content : ""));
-    expect(users).toEqual(["second queued"]);
+    expect(useSessionStore.getState().run.queue.map((item) => item.content)).toEqual([
+      "second queued",
+    ]);
+    expect(
+      useSessionStore.getState().run.items.some((item) => item.kind === "user"),
+    ).toBe(false);
   });
 
   it("does not revive a finished assistant caret when an interjection is rejected", async () => {
@@ -402,9 +414,7 @@ describe("session store", () => {
       .poll(() =>
         useSessionStore
           .getState()
-          .run.items.some(
-            (item) => item.kind === "user" && item.content === "too late",
-          ),
+          .run.queue.some((item) => item.content === "too late"),
       )
       .toBe(false);
   });
@@ -440,9 +450,7 @@ describe("session store", () => {
     expect(
       useSessionStore
         .getState()
-        .run.items.some(
-          (item) => item.kind === "user" && item.content === "keep me",
-        ),
+        .run.queue.some((item) => item.content === "keep me"),
     ).toBe(true);
   });
 

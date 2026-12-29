@@ -2,6 +2,7 @@ import type {
   ImageAttachment,
   MessageDto,
   MessageUsage,
+  QueueItem,
   RunEndDetail,
   RunEvent,
   TaskOutcome,
@@ -55,6 +56,7 @@ export type RunStatus = "idle" | "running" | "completed" | "stopped" | "error";
 
 export type RunProjection = {
   items: ChatItem[];
+  queue: QueueItem[];
   runId: string | null;
   sessionId: string | null;
   traceId: string | null;
@@ -70,12 +72,17 @@ export type RunProjection = {
 export function emptyProjection(): RunProjection {
   return {
     items: [],
+    queue: [],
     runId: null,
     sessionId: null,
     traceId: null,
     status: "idle",
     traceNodes: [],
   };
+}
+
+export function isPendingQueueId(id: string): boolean {
+  return id.startsWith("pending:");
 }
 
 function addUsage(current: MessageUsage | undefined, next: MessageUsage): MessageUsage {
@@ -151,6 +158,7 @@ export function applyRunEvent(
       next.sessionId = event.sessionId;
       next.traceId = event.traceId;
       next.status = "running";
+      next.queue = [];
       next.runUsage = undefined;
       next.taskOutcome = undefined;
       next.taskDetail = undefined;
@@ -188,6 +196,27 @@ export function applyRunEvent(
       return next;
     case "interjection_accepted":
     case "interjection_rejected":
+      return next;
+    case "queue_updated": {
+      const pending = next.queue.filter(
+        (item) =>
+          isPendingQueueId(item.id) &&
+          !event.items.some((confirmed) => confirmed.id === item.id),
+      );
+      next.queue = [...event.items, ...pending];
+      return next;
+    }
+    case "queue_item_applied":
+      next.queue = next.queue.filter((item) => item.id !== event.item.id);
+      next.items.push({
+        kind: "user",
+        id: event.item.id,
+        content: event.item.content,
+        ...(event.item.images ? { images: event.item.images } : {}),
+      });
+      return next;
+    case "queue_withdrawn":
+      next.queue = next.queue.filter((item) => item.id !== event.itemId);
       return next;
     case "thinking_delta": {
       const streamingIndex = findStreamingAssistantIndex(next.items);
@@ -307,6 +336,7 @@ export function applyRunEvent(
     case "run_end":
       finalizeStreaming(next.items);
       next.status = event.reason;
+      next.queue = [];
       next.taskOutcome = event.taskOutcome;
       next.taskDetail = event.detail;
       if (!next.runId) {
@@ -355,9 +385,58 @@ export function markRunDisconnected(state: RunProjection): RunProjection {
   expirePendingAskUser(items);
   finalizeStreaming(items);
   if (state.status !== "running") {
-    return { ...state, items };
+    return { ...state, items, queue: [] };
   }
-  return { ...state, items, status: "stopped" };
+  return { ...state, items, queue: [], status: "stopped" };
+}
+
+export function appendQueueItem(
+  state: RunProjection,
+  item: QueueItem,
+): RunProjection {
+  const items = state.items.slice();
+  finalizeStreaming(items);
+  return {
+    ...state,
+    items,
+    queue: [...state.queue, item],
+  };
+}
+
+export function confirmQueueItem(
+  state: RunProjection,
+  localId: string,
+  itemId: string,
+  kind: QueueItem["kind"],
+): RunProjection {
+  return {
+    ...state,
+    queue: state.queue.map((item) =>
+      item.id === localId ? { ...item, id: itemId, kind } : item,
+    ),
+  };
+}
+
+export function rollbackOptimisticQueueItem(
+  state: RunProjection,
+  id: string,
+  restoreStreaming = false,
+): RunProjection {
+  const items = state.items.slice();
+  if (state.status === "running" && restoreStreaming) {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i];
+      if (item?.kind === "assistant") {
+        items[i] = { ...item, streaming: true };
+        break;
+      }
+    }
+  }
+  return {
+    ...state,
+    items,
+    queue: state.queue.filter((item) => item.id !== id),
+  };
 }
 
 export function appendUserMessage(

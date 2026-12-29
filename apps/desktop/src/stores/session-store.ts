@@ -31,14 +31,17 @@ import {
 import { resolveThinkingLevel } from "@/lib/thinking-level";
 import { isLiveTraceSelection } from "@/lib/trace-view";
 import {
+  appendQueueItem,
   appendUserMessage,
   applyRunEvent,
+  confirmQueueItem,
   emptyProjection,
+  isPendingQueueId,
   markRunDisconnected,
   projectionFromMessages,
   resolveAskUserLocally,
   resolvePermissionLocally,
-  rollbackOptimisticUserMessage,
+  rollbackOptimisticQueueItem,
   shouldApplyRunEvent,
   type RunProjection,
 } from "@/lib/apply-run-event";
@@ -83,6 +86,7 @@ type SessionStore = {
   setThinkingLevel: (level: ThinkingLevel) => void;
   sendMessage: (content: string, images?: ImageAttachment[]) => boolean;
   sendFollowUp: (content: string, images?: ImageAttachment[]) => boolean;
+  withdrawQueued: (itemId: string) => boolean;
   sendContinue: () => boolean;
   compactCurrentSession: () => Promise<boolean>;
   compacting: boolean;
@@ -277,8 +281,14 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             run.sessionId === selectedSessionId &&
             (run.runId === null || event.runId === run.runId)
           ) {
-            pendingInterjections.shift();
-            set({ interjectionStatus: "插话已接受" });
+            const pending = pendingInterjections.shift();
+            set({
+              run:
+                pending && event.itemId && event.kind
+                  ? confirmQueueItem(run, pending.id, event.itemId, event.kind)
+                  : run,
+              interjectionStatus: "插话已接受",
+            });
             return;
           }
           if (
@@ -290,7 +300,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
           ) {
             const pending = pendingInterjections.shift();
             set({
-              run: rollbackOptimisticUserMessage(
+              run: rollbackOptimisticQueueItem(
                 run,
                 pending?.id ?? "",
                 pending?.restoreStreaming ?? false,
@@ -700,13 +710,18 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       if (!previousRun.runId) {
         return false;
       }
-      const userId = crypto.randomUUID();
+      const userId = `pending:${crypto.randomUUID()}`;
       pendingInterjections.push({
         id: userId,
         restoreStreaming: lastAssistantWasStreaming(previousRun),
       });
       set((state) => ({
-        run: appendUserMessage(state.run, trimmed, userId, images),
+        run: appendQueueItem(state.run, {
+          id: userId,
+          kind: "steer",
+          content: trimmed,
+          ...(images && images.length > 0 ? { images } : {}),
+        }),
         error: null,
       }));
       try {
@@ -845,13 +860,18 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     ) {
       return false;
     }
-    const userId = crypto.randomUUID();
+    const userId = `pending:${crypto.randomUUID()}`;
     pendingInterjections.push({
       id: userId,
       restoreStreaming: lastAssistantWasStreaming(previousRun),
     });
     set((state) => ({
-      run: appendUserMessage(state.run, trimmed, userId, images),
+      run: appendQueueItem(state.run, {
+        id: userId,
+        kind: "follow_up",
+        content: trimmed,
+        ...(images && images.length > 0 ? { images } : {}),
+      }),
       error: null,
     }));
     try {
@@ -864,6 +884,30 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       });
     }
     return true;
+  },
+
+  withdrawQueued: (itemId) => {
+    const { selectedSessionId, run } = get();
+    if (
+      !selectedSessionId ||
+      !socket ||
+      run.status !== "running" ||
+      !run.runId ||
+      isPendingQueueId(itemId) ||
+      !run.queue.some((item) => item.id === itemId)
+    ) {
+      return false;
+    }
+    try {
+      socket.sendQueueWithdraw(selectedSessionId, run.runId, itemId);
+      set({ error: null });
+      return true;
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
   },
 
   stopCurrentRun: async () => {
