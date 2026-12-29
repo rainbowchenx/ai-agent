@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  clampThinkingLevel,
   thinkingLevelFromIndex,
   thinkingLevelIndex,
   thinkingLevelLabel,
@@ -17,5 +18,12 @@ describe("thinking level slider mapping", () => {
   it("returns the Chinese label for the current level", () => {
     expect(thinkingLevelLabel("medium")).toBe("中");
     expect(thinkingLevelLabel("off")).toBe("关闭");
+  });
+
+  it("clamps unsupported thinking levels to the nearest supported level", () => {
+    expect(clampThinkingLevel("low", ["off"])).toBe("off");
+    expect(clampThinkingLevel("medium", ["off", "low", "high"])).toBe("high");
+    expect(clampThinkingLevel("max", ["off", "high"])).toBe("high");
+    expect(clampThinkingLevel("low", ["off", "low", "high"])).toBe("low");
   });
 });

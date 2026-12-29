@@ -89,6 +89,23 @@ export type MessageDto = {
   images?: ImageAttachment[];
   toolCalls?: MessageToolCall[];
   usage?: MessageUsage;
+  toolCallId?: string;
+  toolName?: string;
+  durationMs?: number;
+};
+
+export type ModelInputModality = "text" | "image";
+
+export type ModelCapability = {
+  ref: string;
+  reasoning: boolean;
+  input: ModelInputModality[];
+  thinkingLevels: ThinkingLevel[];
+  contextWindow: number;
+};
+
+export type ListModelsResponse = {
+  models: ModelCapability[];
 };
 
 export type GetSessionResponse = {

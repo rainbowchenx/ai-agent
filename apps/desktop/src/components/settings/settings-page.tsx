@@ -33,6 +33,10 @@ import { Glass } from "open-glass-ui";
 import { GlassSelect } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { ThinkingLevelSlider } from "@/components/ui/thinking-level-slider";
+import {
+  findModelCapability,
+} from "@/lib/model-capability";
+import { clampThinkingLevel } from "@/lib/thinking-level";
 import { Toggle } from "@/components/ui/toggle";
 import {
   DEFAULT_MAX_TOOL_CALLS,
@@ -186,6 +190,11 @@ export function SettingsPage() {
     DEFAULT_MAX_TOOL_CALLS,
   );
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>("off");
+  const modelCapabilities = useSessionStore((s) => s.modelCapabilities);
+  const capability = findModelCapability(
+    modelCapabilities,
+    config?.agents.default.model,
+  );
 
   // Permissions form
   const [permMode, setPermMode] = useState<"default" | "ask_all" | "allowlist">(
@@ -226,11 +235,16 @@ export function SettingsPage() {
     setMaxToolCallsValue(
       config.agents.default.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS,
     );
-    setThinkingLevel(config.agents.default.thinkingLevel ?? "off");
+    setThinkingLevel(
+      clampThinkingLevel(
+        config.agents.default.thinkingLevel ?? "off",
+        capability?.thinkingLevels,
+      ),
+    );
 
     setPermMode(config.permissions.mode);
     setAllowlistText(config.permissions.allowlist.join("\n"));
-  }, [config]);
+  }, [config, capability]);
 
   const scrollTo = (id: SectionId) => {
     setActive(id);
@@ -700,6 +714,8 @@ export function SettingsPage() {
                     <ThinkingLevelSlider
                       id="thinking-level"
                       value={thinkingLevel}
+                      supportedLevels={capability?.thinkingLevels}
+                      disabled={capability ? !capability.reasoning : false}
                       onValueChange={(next) => {
                         setThinkingLevel(next);
                         clearHints();
@@ -740,7 +756,10 @@ export function SettingsPage() {
                           maxToolCalls: maxToolCallsUnlimited
                             ? null
                             : maxToolCallsValue,
-                          thinkingLevel,
+                          thinkingLevel: clampThinkingLevel(
+                            thinkingLevel,
+                            capability?.thinkingLevels,
+                          ),
                         });
                       }}
                     >

@@ -16,6 +16,7 @@ import type { PermissionBroker } from "../permissions/permission-broker.js";
 import { createAskUserTool } from "./ask-user-tool.js";
 import { parseModelRef } from "./complete-text.js";
 import { mapAgentEvent } from "./map-agent-event.js";
+import { modelSupportsThinkingLevel } from "./model-capabilities.js";
 import { createBeforeToolCall } from "./permission-hook.js";
 import {
   classifyTaskOutcome,
@@ -158,7 +159,7 @@ export async function runPiSession(
   try {
     const model = resolveModel(input);
     const thinkingLevel = input.thinkingLevel ?? "off";
-    if (thinkingLevel !== "off" && model.reasoning !== true) {
+    if (!modelSupportsThinkingLevel(model, thinkingLevel)) {
       throw new Error("当前模型不支持该思考强度");
     }
     if ((input.images?.length ?? 0) > 0 && !model.input.includes("image")) {

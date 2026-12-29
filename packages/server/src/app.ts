@@ -70,6 +70,7 @@ import {
   isAllowedCorsOrigin,
 } from "./auth/instance-auth.js";
 import { registerConfigRoutes } from "./routes/config.js";
+import { registerModelsRoutes } from "./routes/models.js";
 import { registerCredentialRoutes } from "./routes/credentials.js";
 import { registerHealthRoutes } from "./routes/health.js";
 import { registerMcpRoutes } from "./routes/mcp.js";
@@ -500,6 +501,10 @@ export async function createApp(
     version,
     configPath: configService.path,
     credentialsPath: piAuthPath,
+  });
+  registerModelsRoutes(app, {
+    getConfig: () => configService.get(),
+    models: runtimeModels,
   });
   registerConfigRoutes(app, {
     getConfig: () => configService.get(),

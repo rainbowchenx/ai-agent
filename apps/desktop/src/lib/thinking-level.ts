@@ -42,3 +42,29 @@ export function thinkingLevelLabel(level: ThinkingLevel): string {
     "关闭"
   );
 }
+
+export function clampThinkingLevel(
+  level: ThinkingLevel,
+  supported: readonly ThinkingLevel[] | undefined,
+): ThinkingLevel {
+  if (!supported || supported.length === 0) {
+    return level;
+  }
+  if (supported.includes(level)) {
+    return level;
+  }
+  const requestedIndex = thinkingLevelIndex(level);
+  for (let index = requestedIndex; index < THINKING_LEVEL_OPTIONS.length; index += 1) {
+    const candidate = THINKING_LEVEL_OPTIONS[index]?.value;
+    if (candidate && supported.includes(candidate)) {
+      return candidate;
+    }
+  }
+  for (let index = requestedIndex - 1; index >= 0; index -= 1) {
+    const candidate = THINKING_LEVEL_OPTIONS[index]?.value;
+    if (candidate && supported.includes(candidate)) {
+      return candidate;
+    }
+  }
+  return supported[0] ?? "off";
+}

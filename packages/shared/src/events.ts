@@ -43,6 +43,7 @@ export type RunEvent =
       name: string;
       result: string;
       isError?: boolean;
+      durationMs?: number;
     }
   | {
       type: "permission_request";

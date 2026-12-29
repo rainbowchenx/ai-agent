@@ -377,6 +377,10 @@ describe("WebSocket run + stop", () => {
 
     expect(events.some((e) => e.type === "tool_start")).toBe(true);
     expect(events.some((e) => e.type === "tool_end")).toBe(true);
+    const toolEnd = events.find((e) => e.type === "tool_end");
+    expect(toolEnd?.type === "tool_end" && typeof toolEnd.durationMs).toBe(
+      "number",
+    );
     expect(events.at(-1)).toMatchObject({ type: "run_end", reason: "completed" });
 
     const session = await app.inject({
@@ -395,6 +399,8 @@ describe("WebSocket run + stop", () => {
       { id: "call_read_1", name: "read_file", arguments: { path: "note.txt" } },
     ]);
     expect(body.messages[2]?.content).toContain("file-body");
+    expect(body.messages[2]?.durationMs).toEqual(expect.any(Number));
+    expect(body.messages[2]?.toolCallId).toBe("call_read_1");
     expect(body.messages[3]?.content).toBe("done reading");
 
     const runs = await app.inject({
@@ -1788,6 +1794,40 @@ describe("WebSocket run + stop", () => {
     expect(events.some((event) => event.type === "error" && event.message === "invalid message")).toBe(
       true,
     );
+  });
+
+  it("rejects a thinking level the current model does not support", async () => {
+    const app = await appWithFaux(
+      ({ faux }) => {
+        faux.setResponses([fauxAssistantMessage("ok")]);
+      },
+      { reasoning: true },
+    );
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "thinking-level" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const pending = collectUntilEnd(ws);
+    ws.send(
+      JSON.stringify({
+        type: "run",
+        sessionId,
+        content: "hi",
+        thinkingLevel: "max",
+      }),
+    );
+    const events = await pending;
+    ws.terminate();
+    expect(events.some((event) => event.type === "run_start")).toBe(false);
+    expect(
+      events.some(
+        (event) =>
+          event.type === "error" && /不支持该思考强度/.test(event.message),
+      ),
+    ).toBe(true);
   });
 
   it("keeps an unconsumed follow-up user message after stop", async () => {

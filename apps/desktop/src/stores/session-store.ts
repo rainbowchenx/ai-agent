@@ -2,6 +2,7 @@ import type {
   AppConfig,
   GetRunTraceResponse,
   ImageAttachment,
+  ModelCapability,
   ListSessionRunsResponse,
   DiffReportView,
   EvidenceRef,
@@ -17,6 +18,7 @@ import {
   deleteSession as deleteSessionRequest,
   fetchConfig,
   fetchHealth,
+  fetchModels,
   getRunTrace,
   getServerAuth,
   fetchSessionPreview,
@@ -28,7 +30,14 @@ import {
   setApiAuthToken,
   stopRun,
 } from "@/lib/api";
-import { resolveThinkingLevel } from "@/lib/thinking-level";
+import {
+  clampThinkingLevel,
+  resolveThinkingLevel,
+} from "@/lib/thinking-level";
+import {
+  findModelCapability,
+  modelSupportsImages,
+} from "@/lib/model-capability";
 import { isLiveTraceSelection } from "@/lib/trace-view";
 import {
   appendQueueItem,
@@ -56,6 +65,7 @@ type SessionStore = {
   sessions: SessionSummary[];
   selectedSessionId: string | null;
   thinkingLevel: ThinkingLevel;
+  modelCapabilities: ModelCapability[];
   run: RunProjection;
   tracePanelOpen: boolean;
   selectedTraceRunId: string | null;
@@ -70,6 +80,7 @@ type SessionStore = {
   refreshSessions: () => Promise<void>;
   refreshSessionRuns: () => Promise<void>;
   loadConfig: (options?: { syncThinkingLevel?: boolean }) => Promise<void>;
+  loadModels: () => Promise<void>;
   saveProviderSettings: (input: {
     apiBaseUrl: string;
     model: string;
@@ -244,6 +255,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   sessions: [],
   selectedSessionId: null,
   thinkingLevel: "off",
+  modelCapabilities: [],
   run: emptyProjection(),
   tracePanelOpen: false,
   selectedTraceRunId: null,
@@ -402,10 +414,38 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             }
           : {}),
       });
+      await get().loadModels();
     } catch (err) {
       set({
         error: err instanceof Error ? err.message : String(err),
       });
+    }
+  },
+
+  loadModels: async () => {
+    const { baseUrl } = get();
+    if (!baseUrl) {
+      return;
+    }
+    try {
+      const response = await fetchModels(baseUrl);
+      const capability = findModelCapability(
+        response.models,
+        get().config?.agents.default.model,
+      );
+      set({
+        modelCapabilities: response.models,
+        ...(capability
+          ? {
+              thinkingLevel: clampThinkingLevel(
+                get().thinkingLevel,
+                capability.thinkingLevels,
+              ),
+            }
+          : {}),
+      });
+    } catch {
+      // Keep the current controls; send still goes through server validation.
     }
   },
 
@@ -455,6 +495,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
     const saved = await putConfig(baseUrl, next);
     set({ config: saved, error: null });
+    await get().loadModels();
   },
 
   setDefaultModel: async (modelRef) => {
@@ -498,6 +539,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
       const saved = await putConfig(baseUrl, next);
       set({ config: saved, error: null });
+      await get().loadModels();
     } catch (err) {
       set({
         error: err instanceof Error ? err.message : String(err),
@@ -697,13 +739,32 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   },
 
   setThinkingLevel: (level) => {
-    set({ thinkingLevel: level });
+    const capability = findModelCapability(
+      get().modelCapabilities,
+      get().config?.agents.default.model,
+    );
+    set({
+      thinkingLevel: clampThinkingLevel(level, capability?.thinkingLevels),
+    });
   },
 
   sendMessage: (content, images) => {
     const trimmed = content.trim();
     const { selectedSessionId, run: previousRun, thinkingLevel } = get();
     if ((!trimmed && (!images || images.length === 0)) || !selectedSessionId || !socket) {
+      return false;
+    }
+    if (
+      images &&
+      images.length > 0 &&
+      !modelSupportsImages(
+        findModelCapability(
+          get().modelCapabilities,
+          get().config?.agents.default.model,
+        ),
+      )
+    ) {
+      set({ error: "当前模型不支持图片输入" });
       return false;
     }
     if (previousRun.status === "running") {
@@ -858,6 +919,19 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       previousRun.status !== "running" ||
       !previousRun.runId
     ) {
+      return false;
+    }
+    if (
+      images &&
+      images.length > 0 &&
+      !modelSupportsImages(
+        findModelCapability(
+          get().modelCapabilities,
+          get().config?.agents.default.model,
+        ),
+      )
+    ) {
+      set({ error: "当前模型不支持图片输入" });
       return false;
     }
     const userId = `pending:${crypto.randomUUID()}`;
