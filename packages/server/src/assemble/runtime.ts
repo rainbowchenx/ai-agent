@@ -1,7 +1,8 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Models } from "@earendil-works/pi-ai";
 import type { PermissionPolicy } from "@agent2026/core";
-import type { AppConfig, ThinkingLevel } from "@agent2026/shared";
+import type { AppConfig, InstalledSkill, ThinkingLevel } from "@agent2026/shared";
+import { formatSkillsForPrompt } from "../packages/skill-prompt.js";
 import {
   createBuiltinAgentTools,
   type BuiltinToolName,
@@ -17,6 +18,8 @@ export type AssembleRuntimeInput = {
   models: Models;
   generalMcp?: GeneralMcpSupervisor;
   extraTools?: AgentTool[];
+  enabledSkills?: InstalledSkill[];
+  readSkillTool?: AgentTool;
 };
 
 export type AssembledRuntime = {
@@ -87,13 +90,24 @@ export function assembleRuntime(input: AssembleRuntimeInput): AssembledRuntime {
   if (input.extraTools) {
     tools.push(...input.extraTools);
   }
+  if (input.readSkillTool && (input.enabledSkills?.length ?? 0) > 0) {
+    tools.push(input.readSkillTool);
+  }
+
+  const skillPrompt = formatSkillsForPrompt(input.enabledSkills ?? []);
+  const systemPrompt = [
+    withEvidencePrompt(agent.systemPrompt, agent.tools.builtin),
+    skillPrompt,
+  ]
+    .filter((part) => part.trim().length > 0)
+    .join("\n\n");
 
   return {
     models: input.models,
     modelRef: agent.model,
     tools,
     permissions: config.permissions,
-    systemPrompt: withEvidencePrompt(agent.systemPrompt, agent.tools.builtin),
+    systemPrompt,
     maxTurns,
     maxToolCalls,
     thinkingLevel: agent.thinkingLevel ?? "off",

@@ -9,7 +9,6 @@ import {
 import { Glass } from "open-glass-ui";
 import { Button } from "@/components/ui/button";
 import { QueueStrip } from "./queue-strip";
-import { listSessionFiles } from "@/lib/api";
 import {
   fileToAttachment,
   validateComposerImages,
@@ -22,14 +21,18 @@ import {
   countUserTurns,
 } from "@/lib/compact-context";
 import { shouldSendOnEnter } from "@/lib/composer-enter";
+import { fetchPrompts, fetchSkills, listSessionFiles } from "@/lib/api";
 import {
-  COMPOSER_HELP_TEXT,
   applyMention,
+  composerHelpText,
   exactSlashCommand,
   filterCommands,
   findAtMention,
   findSlashQuery,
+  mergeComposerCommands,
+  type ComposerCommand,
 } from "@/lib/composer-suggest";
+import type { InstalledPrompt, InstalledSkill } from "@agent2026/shared";
 import { canShowContinue } from "@/lib/continue-run";
 import {
   findModelCapability,
@@ -90,6 +93,8 @@ export function Composer() {
   const [files, setFiles] = useState<Array<{ path: string; kind: "file" }>>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [helpVisible, setHelpVisible] = useState(false);
+  const [skills, setSkills] = useState<InstalledSkill[]>([]);
+  const [prompts, setPrompts] = useState<InstalledPrompt[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -116,11 +121,39 @@ export function Composer() {
   const compactDisabledHint = compactHint(compactInput);
   const mention = findAtMention(value, cursor);
   const slashQuery = mention ? null : findSlashQuery(value);
-  const commands = slashQuery !== null ? filterCommands(slashQuery) : [];
+  const commands =
+    slashQuery !== null
+      ? filterCommands(slashQuery, mergeComposerCommands(skills, prompts))
+      : [];
   const mentionOpen = Boolean(mention);
   const slashOpen = slashQuery !== null && commands.length > 0;
   const suggestOpen = mentionOpen || slashOpen;
   const suggestCount = mentionOpen ? files.length : commands.length;
+
+  useEffect(() => {
+    if (!baseUrl) {
+      setSkills([]);
+      setPrompts([]);
+      return;
+    }
+    let cancelled = false;
+    void Promise.all([fetchSkills(baseUrl), fetchPrompts(baseUrl)])
+      .then(([skillResult, promptResult]) => {
+        if (!cancelled) {
+          setSkills(skillResult.skills);
+          setPrompts(promptResult.prompts);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSkills([]);
+          setPrompts([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [baseUrl, slashQuery, helpVisible]);
 
   useEffect(() => {
     if (!mention || !selectedSessionId || !baseUrl) {
@@ -240,6 +273,26 @@ export function Composer() {
     }
     const command = commands[activeIndex];
     if (command) {
+      chooseCommand(command);
+    }
+  }
+
+  function chooseCommand(command: ComposerCommand) {
+    if (command.kind === "insert") {
+      setValue(`${command.label} `);
+      setCursor(command.label.length + 1);
+      setHelpVisible(false);
+      queueMicrotask(() => {
+        const node = textareaRef.current;
+        if (!node) {
+          return;
+        }
+        node.focus();
+        node.setSelectionRange(command.label.length + 1, command.label.length + 1);
+      });
+      return;
+    }
+    if (command.id === "compact" || command.id === "help") {
       void runSlashCommand(command.id);
     }
   }
@@ -385,7 +438,7 @@ export function Composer() {
       ) : null}
       {helpVisible ? (
         <div data-composer-help className="text-xs text-muted-foreground">
-          {COMPOSER_HELP_TEXT}
+          {composerHelpText(skills)}
         </div>
       ) : null}
       {images.length > 0 ? (
@@ -443,7 +496,7 @@ export function Composer() {
                     }
                     onMouseDown={(event) => {
                       event.preventDefault();
-                      void runSlashCommand(command.id);
+                      chooseCommand(command);
                     }}
                   >
                     <span>{command.label}</span>

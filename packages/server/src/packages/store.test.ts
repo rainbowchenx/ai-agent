@@ -1,0 +1,99 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { CatalogPackage } from "@agent2026/shared";
+import { catalogInstallability, typesFromKeywords } from "./catalog.js";
+import type { PackageRegistry } from "./registry.js";
+import { PackageStore } from "./store.js";
+import { createTarGz } from "./tarball.js";
+
+function catalogItem(
+  name: string,
+  keywords: string[],
+): CatalogPackage {
+  const types = typesFromKeywords(keywords);
+  const install = catalogInstallability(types);
+  return {
+    name,
+    version: "1.0.0",
+    description: name,
+    author: "ada",
+    downloadsMonthly: 1,
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    types,
+    installable: install.installable,
+    ...(install.installBlockReason
+      ? { installBlockReason: install.installBlockReason }
+      : {}),
+  };
+}
+
+function fakeRegistry(archives: Record<string, Buffer>): PackageRegistry {
+  return {
+    async searchPiPackages() {
+      return [
+        catalogItem("pdf-pack", ["pi-package", "skill"]),
+        catalogItem("ext-only", ["pi-package", "extension"]),
+      ];
+    },
+    async getLatest(name: string) {
+      return {
+        version: "1.0.0",
+        tarball: `memory://${name}`,
+      };
+    },
+    async downloadTarball(meta) {
+      const name = meta.tarball.replace("memory://", "");
+      const archive = archives[name];
+      if (!archive) {
+        throw new Error(`missing archive ${name}`);
+      }
+      return archive;
+    },
+  };
+}
+
+describe("PackageStore", () => {
+  let dir = "";
+
+  afterEach(async () => {
+    if (dir) {
+      await rm(dir, { recursive: true, force: true });
+      dir = "";
+    }
+  });
+
+  it("installs skill packages and rejects extension-only packages", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent2026-store-"));
+    const store = new PackageStore(
+      dir,
+      fakeRegistry({
+        "pdf-pack": createTarGz({
+          "package.json": JSON.stringify({ name: "pdf-pack", version: "1.0.0" }),
+          "skills/pdf-tools/SKILL.md":
+            "---\nname: pdf-tools\ndescription: Extract PDF text.\n---\nRead the PDF.\n",
+          "prompts/review.md": "---\ndescription: Review\n---\nReview $1.\n",
+        }),
+        "ext-only": createTarGz({
+          "package.json": JSON.stringify({ name: "ext-only", version: "1.0.0" }),
+          "extensions/index.ts": "export default function () {}",
+        }),
+      }),
+    );
+    await store.load();
+
+    const installed = await store.install("pdf-pack");
+    expect(installed.skills.map((item) => item.name)).toEqual(["pdf-tools"]);
+    expect(store.listEnabledPrompts().map((item) => item.name)).toEqual(["review"]);
+    await expect(store.install("pdf-pack")).rejects.toThrow(/已安装/);
+    await expect(store.install("ext-only")).rejects.toThrow(/skill 或 prompt/);
+
+    await store.setEnabled("pdf-pack", false);
+    expect(store.listEnabledSkills()).toEqual([]);
+    await store.setEnabled("pdf-pack", true);
+    expect(store.listEnabledSkills()[0]?.name).toBe("pdf-tools");
+    await store.uninstall("pdf-pack");
+    expect(store.listInstalled()).toEqual([]);
+  });
+});

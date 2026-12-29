@@ -1,0 +1,140 @@
+import type {
+  CatalogPackage,
+  InstalledPackage,
+  PackageResourceType,
+} from "@agent2026/shared";
+
+const INSTALL_BLOCK_REASON = "本轮只安装含 skill 或 prompt 的包";
+
+export const CATALOG_PAGE_SIZE = 50;
+export const CATALOG_TTL_MS = 10 * 60 * 1000;
+
+export type CatalogCacheFile = {
+  fetchedAt: string;
+  packages: CatalogPackage[];
+};
+
+export function typesFromKeywords(
+  keywords: string[] | undefined,
+): PackageResourceType[] {
+  const kw = (keywords ?? []).map((item) => item.toLowerCase());
+  const types: PackageResourceType[] = [];
+  if (kw.some((item) => item === "extension" || item === "pi-extension" || item === "extensions")) {
+    types.push("extension");
+  }
+  if (kw.some((item) => item === "skill" || item === "pi-skill" || item === "skills")) {
+    types.push("skill");
+  }
+  if (kw.some((item) => item === "theme" || item === "pi-theme" || item === "themes")) {
+    types.push("theme");
+  }
+  if (kw.some((item) => item === "prompt" || item === "pi-prompt" || item === "prompts")) {
+    types.push("prompt");
+  }
+  return types;
+}
+
+export function catalogInstallability(types: PackageResourceType[]): {
+  installable: boolean;
+  installBlockReason?: string;
+} {
+  if (types.length === 0 || types.includes("skill") || types.includes("prompt")) {
+    return { installable: true };
+  }
+  return { installable: false, installBlockReason: INSTALL_BLOCK_REASON };
+}
+
+export type NpmSearchPackage = {
+  name?: string;
+  version?: string;
+  description?: string;
+  keywords?: string[];
+  date?: string;
+  publisher?: { username?: string };
+  maintainers?: Array<{ username?: string }>;
+};
+
+export function mapNpmSearchObject(input: {
+  package?: NpmSearchPackage;
+  downloads?: { monthly?: number };
+  updated?: string;
+}): CatalogPackage | null {
+  const pkg = input.package;
+  if (!pkg?.name || !pkg.version) {
+    return null;
+  }
+  const types = typesFromKeywords(pkg.keywords);
+  const install = catalogInstallability(types);
+  return {
+    name: pkg.name,
+    version: pkg.version,
+    description: pkg.description ?? "",
+    author:
+      pkg.publisher?.username ??
+      pkg.maintainers?.[0]?.username ??
+      "",
+    downloadsMonthly: input.downloads?.monthly ?? 0,
+    updatedAt: input.updated ?? pkg.date ?? "",
+    types,
+    installable: install.installable,
+    ...(install.installBlockReason
+      ? { installBlockReason: install.installBlockReason }
+      : {}),
+  };
+}
+
+export function attachInstalled(
+  item: CatalogPackage,
+  installed: InstalledPackage[],
+): CatalogPackage {
+  const match = installed.find((entry) => entry.name === item.name);
+  if (!match) {
+    const { installed: _ignored, ...rest } = item;
+    return rest;
+  }
+  return {
+    ...item,
+    installed: { version: match.version, enabled: match.enabled },
+  };
+}
+
+export function filterCatalog(
+  packages: CatalogPackage[],
+  query: { q?: string; type?: string; page?: number },
+): {
+  items: CatalogPackage[];
+  total: number;
+  page: number;
+  pageSize: number;
+} {
+  const needle = query.q?.trim().toLowerCase() ?? "";
+  const type = query.type;
+  const filtered = packages.filter((item) => {
+    if (
+      type === "skill" ||
+      type === "prompt" ||
+      type === "extension" ||
+      type === "theme"
+    ) {
+      if (!item.types.includes(type)) {
+        return false;
+      }
+    }
+    if (!needle) {
+      return true;
+    }
+    return (
+      item.name.toLowerCase().includes(needle) ||
+      item.description.toLowerCase().includes(needle) ||
+      item.author.toLowerCase().includes(needle)
+    );
+  });
+  const page = Math.max(1, query.page ?? 1);
+  const start = (page - 1) * CATALOG_PAGE_SIZE;
+  return {
+    items: filtered.slice(start, start + CATALOG_PAGE_SIZE),
+    total: filtered.length,
+    page,
+    pageSize: CATALOG_PAGE_SIZE,
+  };
+}

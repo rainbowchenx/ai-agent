@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   COMPOSER_COMMANDS,
   applyMention,
+  composerHelpText,
   exactSlashCommand,
   filterCommands,
   findAtMention,
   findSlashQuery,
+  mergeComposerCommands,
 } from "./composer-suggest.js";
 
 describe("composer suggestions", () => {
@@ -40,5 +42,45 @@ describe("composer suggestions", () => {
     expect(exactSlashCommand(" /compact ")).toBe("compact");
     expect(exactSlashCommand("/help")).toBe("help");
     expect(exactSlashCommand("please /compact")).toBeNull();
+  });
+
+  it("merges installed skills and prompts into slash commands", () => {
+    const commands = mergeComposerCommands(
+      [
+        {
+          name: "pdf-tools",
+          description: "Extract PDF text.",
+          packageName: "pdf-pack",
+          disableModelInvocation: false,
+        },
+      ],
+      [
+        {
+          name: "review",
+          description: "Review a file",
+          packageName: "pdf-pack",
+        },
+      ],
+    );
+    expect(commands.map((item) => item.label)).toEqual([
+      "/compact",
+      "/help",
+      "/review",
+      "/skill:pdf-tools",
+    ]);
+    expect(filterCommands("pdf", commands).map((item) => item.id)).toEqual([
+      "skill:pdf-tools",
+    ]);
+    expect(composerHelpText([])).toContain("没有已安装的 skill");
+    expect(
+      composerHelpText([
+        {
+          name: "pdf-tools",
+          description: "Extract PDF text.",
+          packageName: "pdf-pack",
+          disableModelInvocation: false,
+        },
+      ]),
+    ).toContain("/skill:pdf-tools");
   });
 });

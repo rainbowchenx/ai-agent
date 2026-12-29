@@ -10,11 +10,13 @@ export function piTestPaths(dir: string): {
   piSessionsDir: string;
   piAuthPath: string;
   piModelsPath: string;
+  packagesRoot: string;
 } {
   return {
     piSessionsDir: join(dir, "pi-sessions"),
     piAuthPath: join(dir, "pi", "auth.json"),
     piModelsPath: join(dir, "pi", "models.json"),
+    packagesRoot: join(dir, "packages"),
   };
 }
 

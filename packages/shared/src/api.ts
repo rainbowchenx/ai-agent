@@ -310,3 +310,68 @@ export type OpenVikingStatusView = {
   mcpUrl: string;
   lastError?: string;
 };
+
+export type PackageResourceType = "skill" | "prompt" | "extension" | "theme";
+
+export type CatalogPackage = {
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  downloadsMonthly: number;
+  updatedAt: string;
+  types: PackageResourceType[];
+  installable: boolean;
+  installBlockReason?: string;
+  installed?: { version: string; enabled: boolean };
+};
+
+export type ListCatalogResponse = {
+  items: CatalogPackage[];
+  total: number;
+  page: number;
+  pageSize: number;
+  fetchedAt: string;
+  stale?: boolean;
+};
+
+export type InstalledSkill = {
+  name: string;
+  description: string;
+  packageName: string;
+  disableModelInvocation: boolean;
+};
+
+export type InstalledPrompt = {
+  name: string;
+  description: string;
+  argumentHint?: string;
+  packageName: string;
+};
+
+export type InstalledPackage = {
+  name: string;
+  version: string;
+  enabled: boolean;
+  installedAt: string;
+  skills: InstalledSkill[];
+  prompts: InstalledPrompt[];
+  warnings: string[];
+  missing?: boolean;
+};
+
+export type ListInstalledPackagesResponse = {
+  packages: InstalledPackage[];
+};
+
+export type InstallPackageRequest = {
+  name: string;
+};
+
+export type ListSkillsResponse = {
+  skills: InstalledSkill[];
+};
+
+export type ListPromptsResponse = {
+  prompts: InstalledPrompt[];
+};

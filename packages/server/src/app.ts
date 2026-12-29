@@ -61,10 +61,14 @@ import {
 import {
   defaultLegacyImportMarkerPath,
   defaultMigrationMarkerPath,
+  defaultPackagesRoot,
   defaultPiAuthPath,
   defaultPiModelsPath,
   defaultPiSessionsDir,
 } from "./pi/paths.js";
+import { createNpmRegistry, type PackageRegistry } from "./packages/registry.js";
+import { PackageStore } from "./packages/store.js";
+import { registerPackageRoutes } from "./routes/packages.js";
 import {
   enforceInstanceAuth,
   isAllowedCorsOrigin,
@@ -137,6 +141,8 @@ export type CreateAppOptions = {
   piSessionsDir?: string;
   piAuthPath?: string;
   piModelsPath?: string;
+  packagesRoot?: string;
+  packageRegistry?: PackageRegistry;
   workspaceRoot?: string;
   /** Injected OpenViking MCP supervisor (tests); default creates a real one. */
   mcp?: McpSupervisor;
@@ -180,6 +186,16 @@ export async function createApp(
   const trustStore = new WorkspaceTrustStore(
     join(dirname(configPath), "workspaces.json"),
   );
+  const packagesRoot =
+    options.packagesRoot ??
+    (options.configPath
+      ? join(dirname(options.configPath), "packages")
+      : defaultPackagesRoot());
+  const packageStore = new PackageStore(
+    packagesRoot,
+    options.packageRegistry ?? createNpmRegistry(),
+  );
+  await packageStore.load();
   const piSessionsDir = options.piSessionsDir ?? defaultPiSessionsDir();
   const piAuthPath = options.piAuthPath ?? defaultPiAuthPath();
   const piModelsPath = options.piModelsPath ?? defaultPiModelsPath();
@@ -506,6 +522,7 @@ export async function createApp(
     getConfig: () => configService.get(),
     models: runtimeModels,
   });
+  registerPackageRoutes(app, { store: packageStore });
   registerConfigRoutes(app, {
     getConfig: () => configService.get(),
     setConfig: async (next) => {
@@ -586,6 +603,7 @@ export async function createApp(
     memory,
     memoryRecaller,
     requestLedger,
+    packageStore,
   });
   registerTraceRoutes(app, {
     sessionStore,

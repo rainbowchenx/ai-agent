@@ -52,6 +52,26 @@ describe("createBeforeToolCall", () => {
     expect(events.some((event) => event.type === "tool_start")).toBe(false);
   });
 
+  it("auto-allows read_skill in default mode", async () => {
+    const events: RunEvent[] = [];
+    const beforeToolCall = createBeforeToolCall({
+      policy: { mode: "default", allowlist: [] },
+      broker: new PermissionBroker(),
+      sessionId: "session-1",
+      runId: "run-1",
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+
+    await expect(
+      beforeToolCall(toolContext("read_skill", { skill: "pdf-tools" })),
+    ).resolves.toBeUndefined();
+    expect(events.some((event) => event.type === "permission_request")).toBe(
+      false,
+    );
+  });
+
   it("auto-allows read_file in default mode", async () => {
     const events: RunEvent[] = [];
     const beforeToolCall = createBeforeToolCall({

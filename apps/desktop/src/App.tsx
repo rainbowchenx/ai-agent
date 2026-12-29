@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { GlassSystemProvider } from "open-glass-ui";
 import { AppShell } from "@/components/layout/app-shell";
 import { ComingSoonPage } from "@/components/layout/coming-soon-page";
+import { PackageMarketPage } from "@/components/packages/package-market-page";
 import { MemoryBrowserPage } from "@/components/memory/memory-browser-page";
 import { SettingsPage } from "@/components/settings/settings-page";
 import { Workbench } from "@/components/chat/workbench";
@@ -94,7 +95,7 @@ export function App() {
           ) : view === "memory" ? (
             <MemoryBrowserPage />
           ) : view === "tools" ? (
-            <ComingSoonPage title="工具市场" />
+            <PackageMarketPage />
           ) : view === "history" ? (
             <ComingSoonPage title="任务历史" />
           ) : view === "help" ? (

@@ -13,6 +13,8 @@ import {
 } from "@agent2026/shared";
 
 import { assembleRuntime } from "../assemble/runtime.js";
+import { expandUserText } from "../packages/expand-user-text.js";
+import { createReadSkillTool } from "../packages/read-skill-tool.js";
 import type { MemoryConsolidator } from "../memory/consolidator.js";
 import type { MemoryRecaller } from "../memory/recaller.js";
 import type { AskUserBroker } from "../permissions/ask-user-broker.js";
@@ -77,6 +79,7 @@ export type RunRouteDeps = {
   requireTrust?: boolean;
   migrationFailed?: boolean;
   generalMcp?: GeneralMcpSupervisor;
+  packageStore?: import("../packages/store.js").PackageStore;
   memory?: MemoryConsolidator;
   memoryRecaller?: MemoryRecaller;
   requestLedger?: RequestLedger;
@@ -487,6 +490,7 @@ async function startRun(
     let workspaceRoot = deps.workspaceRoot;
     try {
       images = assertRunnablePayload(request.content, request.images);
+      request.content = await expandIncoming(deps, request.content);
       const bound = await resolveBoundRuntime(deps, session, {
         thinkingLevel: request.thinkingLevel,
         compareContent: request.content,
@@ -977,11 +981,16 @@ async function resolveBoundRuntime(
       trust: deps.trust,
     });
   }
+  const enabledSkills = deps.packageStore?.listEnabledSkills() ?? [];
   const runtime = assembleRuntime({
     config: deps.getConfig(),
     workspaceRoot,
     models: deps.models,
     generalMcp: deps.generalMcp,
+    enabledSkills,
+    ...(deps.packageStore && enabledSkills.length > 0
+      ? { readSkillTool: createReadSkillTool(deps.packageStore) }
+      : {}),
   });
   const { provider, id } = parseModelRef(runtime.modelRef);
   const model = runtime.models.getModel(provider, id);
@@ -999,6 +1008,16 @@ async function resolveBoundRuntime(
     assertCompareTools(options.compareContent, deps.getConfig());
   }
   return { runtime, thinkingLevel, workspaceRoot };
+}
+
+async function expandIncoming(
+  deps: RunRouteDeps,
+  content: string,
+): Promise<string> {
+  if (!deps.packageStore) {
+    return content;
+  }
+  return expandUserText(content, deps.packageStore);
 }
 
 function assertCompareTools(content: string, config: AppConfig): void {
@@ -1324,6 +1343,7 @@ async function handleQueuedMessage(
         if (images.length > 0 && !agent.state.model.input.includes("image")) {
           throw new Error("当前模型不支持图片输入");
         }
+        request.content = await expandIncoming(deps, request.content);
         assertCompareTools(request.content, deps.getConfig());
 
         if (!deps.hub.canAcceptInterjection(request.runId, request.sessionId)) {
