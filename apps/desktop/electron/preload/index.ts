@@ -17,4 +17,18 @@ contextBridge.exposeInMainWorld("agentDesktop", {
     ipcRenderer.invoke("window:getMaterial"),
   setNativeTheme: (mode: "light" | "dark" | "system"): Promise<void> =>
     ipcRenderer.invoke("window:setTheme", mode),
+  onMenuCommand: (
+    listener: (command: "new-session" | "stop-run" | "toggle-sidebar" | "open-settings") => void,
+  ): (() => void) => {
+    const wrapped = (
+      _event: unknown,
+      command: "new-session" | "stop-run" | "toggle-sidebar" | "open-settings",
+    ) => {
+      listener(command);
+    };
+    ipcRenderer.on("menu:command", wrapped);
+    return () => {
+      ipcRenderer.removeListener("menu:command", wrapped);
+    };
+  },
 });

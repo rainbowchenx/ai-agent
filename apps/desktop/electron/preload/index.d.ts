@@ -13,6 +13,11 @@ export type AgentDesktopApi = {
   saveReportFile: (defaultName: string, content: string) => Promise<boolean>;
   getWindowMaterial: () => Promise<WindowMaterial>;
   setNativeTheme: (mode: NativeThemeMode) => Promise<void>;
+  onMenuCommand: (
+    listener: (
+      command: "new-session" | "stop-run" | "toggle-sidebar" | "open-settings",
+    ) => void,
+  ) => () => void;
 };
 
 declare global {

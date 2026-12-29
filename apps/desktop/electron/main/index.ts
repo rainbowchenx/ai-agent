@@ -2,6 +2,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { release } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from "electron";
+import { installAppMenu } from "./app-menu.js";
 import { ServerManager, findRepoRoot } from "./server-manager.js";
 import {
   resolveWindowMaterial,
@@ -104,7 +105,8 @@ function resolveRepoRoot(): string {
 }
 
 app.whenReady().then(async () => {
-  nativeTheme.themeSource = "dark";
+  nativeTheme.themeSource = "system";
+  installAppMenu();
 
   const repoRoot = resolveRepoRoot();
   manager = new ServerManager({

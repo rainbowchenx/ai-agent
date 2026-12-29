@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { GlassSystemProvider } from "open-glass-ui";
 import { AppShell } from "@/components/layout/app-shell";
 import { ComingSoonPage } from "@/components/layout/coming-soon-page";
@@ -12,14 +12,58 @@ export function App() {
   const init = useSessionStore((s) => s.init);
   const view = useUiStore((s) => s.view);
   const theme = useUiStore((s) => s.theme);
+  const setView = useUiStore((s) => s.setView);
+  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const hydrateTheme = useUiStore((s) => s.hydrateTheme);
   const hydrateWindowChrome = useUiStore((s) => s.hydrateWindowChrome);
+  const createAndSelect = useSessionStore((s) => s.createAndSelect);
+  const stopCurrentRun = useSessionStore((s) => s.stopCurrentRun);
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia("(prefers-color-scheme: dark)").matches,
+  );
+  const resolvedTheme =
+    theme === "system" ? (systemDark ? "dark" : "light") : theme;
 
   useEffect(() => {
     hydrateTheme();
     void hydrateWindowChrome();
     void init();
   }, [hydrateTheme, hydrateWindowChrome, init]);
+
+  useEffect(() => {
+    if (theme !== "system") {
+      return;
+    }
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => {
+      setSystemDark(media.matches);
+      hydrateTheme();
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, [theme, hydrateTheme]);
+
+  useEffect(() => {
+    const subscribe = window.agentDesktop?.onMenuCommand;
+    if (!subscribe) {
+      return;
+    }
+    return subscribe((command) => {
+      if (command === "open-settings") {
+        setView("settings");
+      }
+      if (command === "toggle-sidebar") {
+        toggleSidebar();
+      }
+      if (command === "new-session") {
+        setView("workbench");
+        void createAndSelect();
+      }
+      if (command === "stop-run") {
+        void stopCurrentRun();
+      }
+    });
+  }, [createAndSelect, setView, stopCurrentRun, toggleSidebar]);
 
   return (
     <GlassSystemProvider
@@ -28,7 +72,7 @@ export function App() {
       theme={{
         className: "ogui-app",
         appearance: theme,
-        defaultAppearance: "dark",
+        defaultAppearance: resolvedTheme,
         theme: {
           accent: "#007aff",
           radius: "soft",

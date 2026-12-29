@@ -19,7 +19,6 @@ import {
   Shield,
   SlidersHorizontal,
   Sun,
-  User,
 } from "lucide-react";
 import {
   extraProviderIds,
@@ -287,9 +286,6 @@ export function SettingsPage() {
     <div data-settings-page className="flex h-full min-h-0 flex-col">
       <Glass as="div" className="topbar" material="regular">
         <span className="topbar-title">设置</span>
-        <button type="button" className="avatar" aria-label="用户菜单">
-          <User />
-        </button>
       </Glass>
 
       <div className="content">

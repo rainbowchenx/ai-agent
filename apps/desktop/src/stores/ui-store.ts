@@ -63,14 +63,17 @@ type UiStore = {
   setView: (view: AppView) => void;
   setTheme: (theme: ThemeMode) => void;
   setSettingsSection: (id: string) => void;
+  sidebarOpen: boolean;
+  toggleSidebar: () => void;
   hydrateTheme: () => void;
   hydrateWindowChrome: () => Promise<void>;
 };
 
 export const useUiStore = create<UiStore>((set) => ({
   view: "workbench",
-  theme: "dark",
+  theme: "system",
   settingsSection: "provider",
+  sidebarOpen: true,
   setView: (view) => set({ view }),
   setTheme: (theme) => {
     localStorage.setItem(THEME_KEY, theme);
@@ -81,10 +84,11 @@ export const useUiStore = create<UiStore>((set) => ({
     });
   },
   setSettingsSection: (settingsSection) => set({ settingsSection }),
+  toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
   hydrateTheme: () => {
     const raw = localStorage.getItem(THEME_KEY) as ThemeMode | null;
     const theme =
-      raw === "light" || raw === "dark" || raw === "system" ? raw : "dark";
+      raw === "light" || raw === "dark" || raw === "system" ? raw : "system";
     applyTheme(theme);
     set({ theme });
   },

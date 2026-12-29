@@ -430,7 +430,10 @@ export async function createSession(
   await expect(created).toBeVisible();
   const sessionId = await created.getAttribute("data-session-id");
   expect(sessionId).toBeTruthy();
-  await expect(window.locator("[data-chat-pane]")).toContainText(sessionId!);
+  await expect(window.locator("[data-chat-pane]")).toHaveAttribute(
+    "data-active-session",
+    sessionId!,
+  );
   return sessionId!;
 }
 
@@ -440,7 +443,7 @@ export async function reselectSession(
 ): Promise<void> {
   await openWorkbench(window);
   await window.locator(`[data-session-item][data-session-id="${sessionId}"]`).click();
-  await expect(window.locator("[data-chat-pane]")).toContainText(sessionId);
+  await expect(window.locator("[data-chat-pane]")).toHaveAttribute("data-active-session", sessionId);
 }
 
 export function appendThinkingHistory(

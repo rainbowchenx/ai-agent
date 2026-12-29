@@ -129,7 +129,7 @@ test("reloads a finished session with its messages", async () => {
 
   const otherId = await createSession(window, `e2e-reload-other-${Date.now()}`);
   await window.locator(`[data-session-id="${sessionId}"]`).click();
-  await expect(window.locator("[data-chat-pane]")).toContainText(sessionId);
+  await expect(window.locator("[data-chat-pane]")).toHaveAttribute("data-active-session", sessionId);
   await expect(window.locator("[data-chat-list]")).toContainText("E2E_RELOAD_OK");
   expect(otherId).not.toBe(sessionId);
 });
@@ -432,7 +432,7 @@ test("workbench exposes thinking level and accepts a steer while running", async
   await window.locator("[data-composer-send]").click();
   await permission.locator('[data-permission-action="allow"]').click();
   await waitForRunStatus(window, "completed");
-  await expect(window.locator("[data-chat-pane]")).toContainText(sessionId);
+  await expect(window.locator("[data-chat-pane]")).toHaveAttribute("data-active-session", sessionId);
   await expect(window.locator("[data-chat-list]")).toContainText(
     "Instead reply with exactly: E2E_STEER_DONE",
   );
@@ -503,6 +503,26 @@ test("pins archives and exports a session from the session list", async () => {
   await expect(
     window.locator(`[data-session-item][data-session-id="${secondId}"]`),
   ).toBeVisible();
+});
+
+test("opens the session context menu at the pointer", async () => {
+  const sessionId = await createSession(window, `e2e-menu-${Date.now()}`);
+  const item = window.locator(
+    `[data-session-item][data-session-id="${sessionId}"]`,
+  );
+  const itemBox = await item.boundingBox();
+  await item.click({ button: "right", position: { x: 20, y: 10 } });
+  const menu = window.locator("[data-session-menu]");
+  await expect(menu).toBeVisible();
+  const menuBox = await menu.boundingBox();
+  expect(Math.abs(menuBox!.x - (itemBox!.x + 20))).toBeLessThan(4);
+  expect(Math.abs(menuBox!.y - (itemBox!.y + 10))).toBeLessThan(4);
+  await window.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await item.click({ button: "right", position: { x: 20, y: 10 } });
+  await menu.getByRole("menuitem", { name: "重命名" }).click();
+  await expect(window.locator("[data-session-rename-input]")).toBeVisible();
+  await window.locator("[data-session-rename-input]").press("Escape");
 });
 
 test("deletes a session after confirm", async () => {

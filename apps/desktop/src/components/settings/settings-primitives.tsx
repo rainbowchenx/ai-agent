@@ -16,10 +16,10 @@ export function SettingsSection({
     <section
       id={id}
       data-settings-section={id}
-      className="overflow-hidden rounded-[19.2px] border border-[#3a3a3c] bg-[#1c1c1e] shadow-[0_1px_2px_rgba(0,0,0,0.36)]"
+      className="overflow-hidden rounded-[19.2px] border border-[var(--border)] bg-[var(--content-bg)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
     >
-      <header className="border-b border-[#3a3a3c] px-7 pb-[25px] pt-6">
-        <h2 className="text-[20px] font-bold tracking-[-0.2px] text-[#f5f5f7]">
+      <header className="border-b border-[var(--border)] px-7 pb-[25px] pt-6">
+        <h2 className="text-[20px] font-bold tracking-[-0.2px] text-[var(--foreground)]">
           {title}
         </h2>
         <p className="mt-1.5 text-sm text-[var(--muted-foreground)]">{description}</p>
@@ -37,7 +37,7 @@ export function SettingsLabel({
   className?: string;
 }) {
   return (
-    <div className={cn("text-[13px] font-medium text-[#f5f5f7]", className)}>
+    <div className={cn("text-[13px] font-medium text-[var(--foreground)]", className)}>
       {children}
     </div>
   );
@@ -65,7 +65,7 @@ export function SettingsField({
 
 export function settingsControlClassName(extra?: string) {
   return cn(
-        "h-10 w-full rounded-[19.2px] border border-[#3a3a3c] bg-black px-[15px] text-sm text-[#f5f5f7] outline-none placeholder:text-[var(--muted-foreground)] focus-visible:ring-1 focus-visible:ring-[#2e8dff]",
+        "h-10 w-full rounded-[19.2px] border border-[var(--border)] bg-[var(--content-bg)] px-[15px] text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)] focus-visible:ring-1 focus-visible:ring-[var(--ring)]",
     extra,
   );
 }
@@ -79,7 +79,7 @@ export function SettingsPrimaryButton(
       type="button"
       {...rest}
       className={cn(
-        "inline-flex h-10 items-center justify-center rounded-full bg-[#2e8dff] px-5 text-sm font-medium text-black shadow disabled:opacity-50",
+        "inline-flex h-10 items-center justify-center rounded-full bg-[var(--primary)] px-5 text-sm font-medium text-[var(--primary-foreground)] shadow disabled:opacity-50",
         className,
       )}
     />
@@ -95,7 +95,7 @@ export function SettingsGhostButton(
       type="button"
       {...rest}
       className={cn(
-        "inline-flex h-8 items-center justify-center rounded-full bg-[#1c1c1e] px-3.5 text-[13px] font-bold text-[#f5f5f7] shadow disabled:opacity-50",
+        "inline-flex h-8 items-center justify-center rounded-full bg-[var(--secondary)] px-3.5 text-[13px] font-bold text-[var(--foreground)] shadow disabled:opacity-50",
         className,
       )}
     />
