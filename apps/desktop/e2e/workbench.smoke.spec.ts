@@ -442,6 +442,29 @@ test("workbench exposes thinking level and accepts a steer while running", async
   await setPermissionMode(window, "default");
 });
 
+test("shows a queued follow-up and can withdraw it", async () => {
+  await setPermissionMode(window, "ask_all");
+  await createSession(window, `e2e-queue-${Date.now()}`);
+  await sendMessage(
+    window,
+    "Use only the builtin read_file tool to read package.json. Then reply DONE.",
+  );
+  const permission = window.locator('[data-message-kind="permission"]');
+  await expect(permission).toBeVisible({ timeout: 90_000 });
+  await window.locator("[data-composer-input]").fill("E2E_QUEUE_DROP");
+  await window.locator("[data-composer-follow-up]").click();
+  await expect(window.locator("[data-queue-strip]")).toBeVisible();
+  await expect(window.locator("[data-queue-item]")).toContainText("E2E_QUEUE_DROP");
+  await expect(window.locator("[data-chat-list]")).not.toContainText("E2E_QUEUE_DROP");
+  await expect(window.locator("[data-queue-withdraw]")).toBeEnabled();
+  await window.locator("[data-queue-withdraw]").click();
+  await expect(window.locator("[data-queue-strip]")).toHaveCount(0);
+  await expect(window.locator("[data-chat-list]")).not.toContainText("E2E_QUEUE_DROP");
+  await permission.locator('[data-permission-action="allow"]').click();
+  await waitForRunStatus(window, "completed");
+  await setPermissionMode(window, "default");
+});
+
 test("renames a session from the session list", async () => {
   const original = `e2e-rename-${Date.now()}`;
   const sessionId = await createSession(window, original);

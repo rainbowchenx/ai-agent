@@ -860,6 +860,61 @@ describe("ask user projection", () => {
   });
 });
 
+describe("queue projection", () => {
+  it("keeps queued items off the transcript until applied", () => {
+    let state = applyRunEvent(emptyProjection(), {
+      type: "run_start",
+      runId: "r1",
+      sessionId: "s1",
+      traceId: "t1",
+    });
+    state = applyRunEvent(state, {
+      type: "queue_updated",
+      runId: "r1",
+      items: [{ id: "q1", kind: "follow_up", content: "later" }],
+    });
+    expect(state.queue).toEqual([
+      { id: "q1", kind: "follow_up", content: "later" },
+    ]);
+    expect(state.items.some((item) => item.kind === "user")).toBe(false);
+    state = applyRunEvent(state, {
+      type: "queue_item_applied",
+      runId: "r1",
+      item: { id: "q1", kind: "follow_up", content: "later" },
+    });
+    expect(state.queue).toEqual([]);
+    expect(state.items.at(-1)).toMatchObject({
+      kind: "user",
+      id: "q1",
+      content: "later",
+    });
+  });
+
+  it("drops a withdrawn queue item without adding a user bubble", () => {
+    let state = applyRunEvent(emptyProjection(), {
+      type: "run_start",
+      runId: "r1",
+      sessionId: "s1",
+      traceId: "t1",
+    });
+    state = applyRunEvent(state, {
+      type: "queue_updated",
+      runId: "r1",
+      items: [
+        { id: "q1", kind: "follow_up", content: "drop me" },
+        { id: "q2", kind: "follow_up", content: "keep me" },
+      ],
+    });
+    state = applyRunEvent(state, {
+      type: "queue_withdrawn",
+      runId: "r1",
+      itemId: "q1",
+    });
+    expect(state.queue.map((item) => item.content)).toEqual(["keep me"]);
+    expect(state.items.some((item) => item.kind === "user")).toBe(false);
+  });
+});
+
 describe("trace nodes", () => {
   it("projects run_end into TraceNode timeline", () => {
     const event: RunEvent = { type: "run_end", runId: "r", reason: "error" };

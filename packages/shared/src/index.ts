@@ -82,6 +82,8 @@ export {
   type CreateSessionRequest,
   type CreateSessionResponse,
   type FollowUpWsRequest,
+  type QueueItem,
+  type QueueWithdrawWsRequest,
   type MessageUsage,
   type GetConfigResponse,
   type GetRunTraceResponse,

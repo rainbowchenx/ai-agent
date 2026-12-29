@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createFollowUpMessage,
   createPermissionResponse,
+  createQueueWithdrawMessage,
   createRunMessage,
   createSteerMessage,
   httpToWsUrl,
@@ -226,6 +227,40 @@ describe("createPermissionResponse", () => {
       requestId: "req-2",
       allow: true,
       scope: "session",
+    });
+  });
+});
+
+describe("queue contract", () => {
+  it("parses queue events and builds queue_withdraw", () => {
+    expect(
+      parseRunEvent(
+        JSON.stringify({
+          type: "queue_updated",
+          runId: "r",
+          items: [{ id: "q1", kind: "follow_up", content: "later" }],
+        }),
+      ),
+    ).toMatchObject({ type: "queue_updated", runId: "r" });
+    expect(
+      parseRunEvent(
+        JSON.stringify({
+          type: "queue_item_applied",
+          runId: "r",
+          item: { id: "q1", kind: "steer", content: "now" },
+        }),
+      ),
+    ).toMatchObject({ type: "queue_item_applied" });
+    expect(
+      parseRunEvent(
+        JSON.stringify({ type: "queue_withdrawn", runId: "r", itemId: "q1" }),
+      ),
+    ).toEqual({ type: "queue_withdrawn", runId: "r", itemId: "q1" });
+    expect(createQueueWithdrawMessage("s1", "r1", "q1")).toMatchObject({
+      type: "queue_withdraw",
+      sessionId: "s1",
+      runId: "r1",
+      itemId: "q1",
     });
   });
 });

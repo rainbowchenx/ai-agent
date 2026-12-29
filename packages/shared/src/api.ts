@@ -169,6 +169,21 @@ export type FollowUpWsRequest = {
   requestId?: string;
 };
 
+export type QueueItem = {
+  id: string;
+  kind: "steer" | "follow_up";
+  content: string;
+  images?: ImageAttachment[];
+};
+
+export type QueueWithdrawWsRequest = {
+  type: "queue_withdraw";
+  sessionId: string;
+  runId: string;
+  itemId: string;
+  requestId?: string;
+};
+
 export type ContinueWsRequest = {
   type: "continue";
   sessionId: string;
@@ -231,6 +246,7 @@ export type WsClientMessage =
   | SteerWsRequest
   | FollowUpWsRequest
   | ContinueWsRequest
+  | QueueWithdrawWsRequest
   | PermissionWsResponse
   | UserAnswerWsResponse;
 

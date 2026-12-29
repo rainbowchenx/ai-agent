@@ -3146,6 +3146,34 @@ html[data-window-material="none"] #root {
   gap: 8px;
 }
 
+.queue-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.queue-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+}
+
+.queue-item-body {
+  min-width: 0;
+  flex: 1;
+  font-size: 13px;
+}
+
+.queue-item-kind {
+  margin-bottom: 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
 .thinking-level-trigger {
   min-width: 88px;
 }

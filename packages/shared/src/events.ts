@@ -11,8 +11,24 @@ export type RunEvent =
       text: string;
     }
   | { type: "context_compacted"; runId: string; message: string }
-  | { type: "interjection_accepted"; runId: string }
+  | {
+      type: "interjection_accepted";
+      runId: string;
+      itemId?: string;
+      kind?: "steer" | "follow_up";
+    }
   | { type: "interjection_rejected"; runId: string; message: string }
+  | {
+      type: "queue_updated";
+      runId: string;
+      items: import("./api.js").QueueItem[];
+    }
+  | {
+      type: "queue_item_applied";
+      runId: string;
+      item: import("./api.js").QueueItem;
+    }
+  | { type: "queue_withdrawn"; runId: string; itemId: string }
   | {
       type: "tool_start";
       runId: string;

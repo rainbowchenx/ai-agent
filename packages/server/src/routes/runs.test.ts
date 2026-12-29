@@ -1328,6 +1328,151 @@ describe("WebSocket run + stop", () => {
     ws.terminate();
   });
 
+  it("emits queue_updated after follow_up and queue_item_applied when consumed", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        async () => {
+          await abortableDelay(300);
+          return fauxAssistantMessage("first");
+        },
+        fauxAssistantMessage("second"),
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "queue-visible" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    ws.on("message", (data) => {
+      events.push(JSON.parse(data.toString()) as RunEvent);
+    });
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "start" }));
+    await expect
+      .poll(() => events.find((event) => event.type === "run_start"))
+      .toBeTruthy();
+    const runStart = events.find((event) => event.type === "run_start");
+    const runId = runStart && runStart.type === "run_start" ? runStart.runId : "";
+    ws.send(
+      JSON.stringify({
+        type: "follow_up",
+        sessionId,
+        runId,
+        content: "queued later",
+      }),
+    );
+    await expect
+      .poll(() =>
+        events.some(
+          (event) =>
+            event.type === "queue_updated" &&
+            event.items.some((item) => item.content === "queued later"),
+        ),
+      )
+      .toBe(true);
+    await expect.poll(() => events.some((event) => event.type === "run_end")).toBe(
+      true,
+    );
+    expect(
+      events.some(
+        (event) =>
+          event.type === "queue_item_applied" &&
+          event.item.content === "queued later",
+      ),
+    ).toBe(true);
+    ws.terminate();
+  });
+
+  it("withdraws one of two follow-ups and keeps the other", async () => {
+    const app = await appWithFaux(({ faux }) => {
+      faux.setResponses([
+        async (_context, options) => {
+          await abortableDelay(10_000, options?.signal);
+          return fauxAssistantMessage("should-not-finish");
+        },
+        fauxAssistantMessage("kept"),
+      ]);
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/sessions",
+      payload: { title: "queue-withdraw" },
+    });
+    const { id: sessionId } = created.json<CreateSessionResponse>();
+    const ws = await app.injectWS("/ws");
+    const events: RunEvent[] = [];
+    ws.on("message", (data) => {
+      events.push(JSON.parse(data.toString()) as RunEvent);
+    });
+    ws.send(JSON.stringify({ type: "run", sessionId, content: "please hang" }));
+    await expect
+      .poll(() => events.find((event) => event.type === "run_start"))
+      .toBeTruthy();
+    const runStart = events.find((event) => event.type === "run_start");
+    const runId = runStart && runStart.type === "run_start" ? runStart.runId : "";
+    ws.send(
+      JSON.stringify({
+        type: "follow_up",
+        sessionId,
+        runId,
+        content: "drop me",
+      }),
+    );
+    ws.send(
+      JSON.stringify({
+        type: "follow_up",
+        sessionId,
+        runId,
+        content: "keep me",
+      }),
+    );
+    await expect
+      .poll(() => {
+        const updated = [...events]
+          .reverse()
+          .find((event) => event.type === "queue_updated");
+        return updated && updated.type === "queue_updated"
+          ? updated.items.length
+          : 0;
+      })
+      .toBe(2);
+    const latest = [...events]
+      .reverse()
+      .find((event) => event.type === "queue_updated");
+    const dropId =
+      latest && latest.type === "queue_updated"
+        ? latest.items.find((item) => item.content === "drop me")?.id
+        : undefined;
+    ws.send(
+      JSON.stringify({
+        type: "queue_withdraw",
+        sessionId,
+        runId,
+        itemId: dropId,
+      }),
+    );
+    await expect
+      .poll(() => events.some((event) => event.type === "queue_withdrawn"))
+      .toBe(true);
+    const session = await app.inject({
+      method: "GET",
+      url: `/sessions/${sessionId}`,
+    });
+    expect(
+      session
+        .json<GetSessionResponse>()
+        .messages.some((message) => message.content === "drop me"),
+    ).toBe(false);
+    expect(
+      session
+        .json<GetSessionResponse>()
+        .messages.some((message) => message.content === "keep me"),
+    ).toBe(true);
+    ws.terminate();
+  });
+
   it("runs a follow-up on the same run after the first answer", async () => {
     const app = await appWithFaux(({ faux }) => {
       faux.setResponses([
