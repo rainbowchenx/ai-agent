@@ -1,6 +1,6 @@
 import { changeDraft, clearDraft, getDraft, restoreNext, useDraft } from "@/stores/drafts";
 import type { ReactNode, SetStateAction } from "react";
-import { ImagePlus, Paperclip } from "lucide-react";
+import { ImagePlus, Paperclip, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Glass } from "open-glass-ui";
 import { Button } from "@/components/ui/button";
@@ -28,21 +28,7 @@ import { canShowContinue } from "@/lib/continue-run";
 import { findModelCapability, modelSupportsImages } from "@/lib/model-capability";
 import { useSessionStore } from "@/stores/session-store";
 
-function toWorkspaceRelative(filePath: string, workspaceRoot: string): string | null {
-  const normalize = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-  const file = normalize(filePath);
-  const root = normalize(workspaceRoot);
-  if (file === root) {
-    return ".";
-  }
-  if (!file.startsWith(`${root}/`)) {
-    return null;
-  }
-  return filePath
-    .slice(workspaceRoot.length)
-    .replace(/^[\\/]/, "")
-    .replace(/\\/g, "/");
-}
+import { toWorkspaceRelative } from "@/lib/workspace-attachment";
 
 export function Composer({ controls }: { controls?: (compact: ReactNode) => ReactNode }) {
   const selectedSessionId = useSessionStore((s) => s.selectedSessionId);
@@ -80,6 +66,7 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
   const [helpVisible, setHelpVisible] = useState(false);
   const [skills, setSkills] = useState<InstalledSkill[]>([]);
   const [prompts, setPrompts] = useState<InstalledPrompt[]>([]);
+  const [pendingImages, setPendingImages] = useState(0);
   const [filesLoading, setFilesLoading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -153,6 +140,7 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
       return;
     }
     let cancelled = false;
+    setFiles([]);
     setFilesLoading(true);
     void listSessionFiles(baseUrl, selectedSessionId, mention.query)
       .then((listed) => {
@@ -171,14 +159,14 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
     return () => {
       cancelled = true;
     };
-  }, [baseUrl, mention?.query, mention?.start, selectedSessionId]);
+  }, [baseUrl, mention?.query, mention?.start, selectedSessionId, selectedWorkspace]);
 
   function payloadImages() {
     return images.map(({ mimeType, data }) => ({ mimeType, data }));
   }
 
   function canSend() {
-    return !creating && !compacting && (value.trim().length > 0 || images.length > 0);
+    return !pendingImages && !creating && !compacting && (value.trim().length > 0 || images.length > 0);
   }
 
   function syncCursor(target: HTMLTextAreaElement) {
@@ -186,16 +174,26 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
     if (getDraft(selectedSessionId).cursor !== pos) setCursor(pos);
   }
 
+  function stillEditing() {
+    const state = useSessionStore.getState();
+    return textareaRef.current && state.selectedSessionId === selectedSessionId &&
+      state.sessions.find((item) => item.id === selectedSessionId)?.workspaceRoot === selectedWorkspace;
+  }
+
   async function onPickFiles(fileList: FileList | null) {
     if (!fileList) {
       return;
     }
     try {
+      setPendingImages((n) => n + 1);
+      const files = Array.from(fileList);
+      const invalid = validateComposerImages([...images, ...files.map(({ type, size }) => ({ mimeType: type, size }))]);
+      if (invalid) throw new Error(invalid);
       const added: ComposerImage[] = [];
-      for (const file of Array.from(fileList)) {
+      for (const file of files) {
         added.push(await fileToAttachment(file));
       }
-      if (!textareaRef.current) return;
+      if (!stillEditing()) return;
       const next = [...getDraft(selectedSessionId).images, ...added];
       const error = validateComposerImages(next);
       if (error) {
@@ -205,9 +203,12 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
       setImages(next);
       useSessionStore.setState({ error: null });
     } catch (err) {
+      if (!stillEditing()) return;
       useSessionStore.setState({
         error: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      setPendingImages((n) => n - 1);
     }
   }
 
@@ -460,6 +461,7 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
           {composerHelpText(skills)}
         </div>
       ) : null}
+      {pendingImages > 0 && <span className="text-xs" role="status">正在读取图片…</span>}
       {images.length > 0 ? (
         <div className="composer-previews">
           {images.map((image, index) => (
@@ -467,10 +469,13 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
               key={`${image.name}-${index}`}
               type="button"
               aria-label={"移除图片 " + image.name}
+              title={"移除 " + image.name}
               className="composer-preview"
               onClick={() => setImages((current) => current.filter((_, i) => i !== index))}
             >
               <img alt={image.name} src={`data:${image.mimeType};base64,${image.data}`} />
+              <span>{image.name}</span>
+              <X size={14} aria-hidden />
             </button>
           ))}
         </div>
@@ -531,10 +536,11 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
           data-composer-input
           aria-label="消息"
           onPaste={(event) => {
-            if (
-              supportsImages &&
-              Array.from(event.clipboardData.files).some((file) => file.type.startsWith("image/"))
-            ) {
+            if (Array.from(event.clipboardData.files).some((file) => file.type.startsWith("image/"))) {
+              if (!supportsImages) {
+                useSessionStore.setState({ error: "当前模型不支持图片，请切换模型后再粘贴。" });
+                return;
+              }
               event.preventDefault();
               void onPickFiles(event.clipboardData.files);
             }
@@ -574,6 +580,7 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
             variant="secondary"
             size="icon"
             data-composer-attach
+            title="添加图片（也可粘贴）"
             aria-label="附图"
             disabled={!selectedSessionId || !supportsImages}
             onClick={() => fileRef.current?.click()}
@@ -585,13 +592,14 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
             variant="secondary"
             size="icon"
             data-composer-pick-files
+            title="引用工作区文本文件"
             aria-label="选文件"
             disabled={!selectedSessionId}
             onClick={() => {
               void (async () => {
                 try {
                   const picked = await window.agentDesktop.pickWorkspaceFiles();
-                  if (!textareaRef.current || picked.length === 0) {
+                  if (!stillEditing() || picked.length === 0) {
                     return;
                   }
                   if (!selectedWorkspace) {
@@ -613,6 +621,7 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
                   );
                   useSessionStore.setState({ error: null });
                 } catch (err) {
+                  if (!stillEditing()) return;
                   useSessionStore.setState({
                     error: err instanceof Error ? err.message : String(err),
                   });
@@ -645,7 +654,7 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
           >
             停止
           </Button>
-          <Button type="submit" data-composer-send disabled={!canSend() || (running && !runId)}>
+          <Button type="submit" title="Enter 发送，Shift + Enter 换行" data-composer-send disabled={!canSend() || (running && !runId)}>
             {running ? "插话" : "发送"}
           </Button>
         </div>

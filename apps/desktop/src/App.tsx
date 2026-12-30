@@ -57,8 +57,7 @@ export function App() {
         toggleSidebar();
       }
       if (command === "new-session") {
-        setView("workbench");
-        void createAndSelect();
+        if (setView("workbench")) void createAndSelect();
       }
       if (command === "stop-run") {
         void stopCurrentRun();

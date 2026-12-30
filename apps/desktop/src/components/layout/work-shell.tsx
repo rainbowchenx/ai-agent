@@ -116,15 +116,16 @@ export function WorkShell({ children }: { children: ReactNode }) {
   const nav = useRef<HTMLElement>(null);
   const title = pages.find(([id]) => id === view)?.[1];
   function navigate(page: AppView) {
-    go(page);
+    if (!go(page)) return false;
     setMode(null);
+    return true;
   }
   function commands() {
     setQuery("");
     setMode("commands");
   }
   function newChat() {
-    navigate("workbench");
+    if (!navigate("workbench")) return;
     void create().then((ok) => {
       if (ok)
         requestAnimationFrame(() =>
@@ -192,10 +193,10 @@ export function WorkShell({ children }: { children: ReactNode }) {
             <button
               className="nav-link attention"
               onClick={() => {
+                if (!navigate("workbench")) return;
                 useSessionStore.getState().returnToRun();
                 useSessionStore.getState().setTracePanelOpen(false);
                 useSessionStore.getState().setMainView("chat");
-                navigate("workbench");
                 requestAnimationFrame(() =>
                   document
                     .querySelector("[data-pending-action]")
@@ -275,8 +276,7 @@ export function WorkShell({ children }: { children: ReactNode }) {
                   <button
                     key={item.id}
                     onClick={() => {
-                      navigate("workbench");
-                      void select(item.id);
+                      if (navigate("workbench")) void select(item.id);
                     }}
                   >
                     {item.archived && "已归档 · "}

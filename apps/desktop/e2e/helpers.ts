@@ -470,8 +470,9 @@ export function appendThinkingHistory(
   sessionId: string,
   thinking: string,
   text: string,
+  home = homedir(),
 ): void {
-  const path = join(homedir(), ".agent2026", "pi-sessions", `${sessionId}.jsonl`);
+  const path = join(home, ".agent2026", "pi-sessions", `${sessionId}.jsonl`);
   const lines = readFileSync(path, "utf8").trimEnd().split(/\r?\n/);
   const now = new Date().toISOString();
   lines.push(

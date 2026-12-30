@@ -1,9 +1,9 @@
+import { useSettingsFields } from "@/stores/settings-edits";
 import { useEffect, useState } from "react";
 import type {
   AppConfig,
   CredentialInfo,
   PrivacyDestinationsResponse,
-  ThinkingLevel,
 } from "@agent2026/shared";
 import {
   Bot,
@@ -177,38 +177,39 @@ export function SettingsPage() {
     null,
   );
 
-  // Provider form
-  const [providerId, setProviderId] = useState<ProviderId>("openai");
-  const [providerBaseUrl, setProviderBaseUrl] = useState(
-    PROVIDER_PRESETS.openai.baseUrl,
-  );
-  const [apiKeyEnv, setApiKeyEnv] = useState(PROVIDER_PRESETS.openai.apiKeyEnv);
-  const [apiKeyDraft, setApiKeyDraft] = useState("");
-  const [modelName, setModelName] = useState("gpt-4.1");
-
-  // Agent form
-  const [systemPrompt, setSystemPrompt] = useState("");
-  const [httpFetch, setHttpFetch] = useState(true);
-  const [readFile, setReadFile] = useState(true);
-  const [listDir, setListDir] = useState(true);
-  const [searchText, setSearchText] = useState(true);
-  const [maxTurns, setMaxTurns] = useState(10);
-  const [maxToolCallsUnlimited, setMaxToolCallsUnlimited] = useState(true);
-  const [maxToolCallsValue, setMaxToolCallsValue] = useState(
-    DEFAULT_MAX_TOOL_CALLS,
-  );
-  const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>("off");
+  const unsaved = useUiStore((s) => s.unsaved);
   const modelCapabilities = useSessionStore((s) => s.modelCapabilities);
-  const capability = findModelCapability(
-    modelCapabilities,
-    config?.agents.default.model,
-  );
-
-  // Permissions form
-  const [permMode, setPermMode] = useState<"default" | "ask_all" | "allowlist">(
-    "default",
-  );
-  const [allowlistText, setAllowlistText] = useState("");
+  const agent = config?.agents.default;
+  const capability = findModelCapability(modelCapabilities, agent?.model);
+  const savedProvider = config ? resolveProviderId(config) : "openai";
+  const modelRef = agent?.model ?? "gpt-4.1";
+  const providerForm = useSettingsFields("模型", {
+    providerId: savedProvider,
+    providerBaseUrl: config ? entryBaseUrl(config, savedProvider) : PROVIDER_PRESETS.openai.baseUrl,
+    apiKeyEnv: config ? entryApiKeyEnv(config, savedProvider) : PROVIDER_PRESETS.openai.apiKeyEnv,
+    apiKeyDraft: "",
+    modelName: modelRef.slice(modelRef.indexOf("/") + 1),
+  });
+  const { providerId, providerBaseUrl, apiKeyEnv, apiKeyDraft, modelName } = providerForm.values;
+  const tools = agent?.tools.builtin;
+  const agentForm = useSettingsFields("Agent", {
+    systemPrompt: agent?.systemPrompt ?? "",
+    httpFetch: tools?.includes("http_fetch") ?? true,
+    readFile: tools?.includes("read_file") ?? true,
+    listDir: tools?.includes("list_dir") ?? true,
+    searchText: tools?.includes("search_text") ?? true,
+    maxTurns: agent?.maxTurns ?? 10,
+    maxToolCallsUnlimited: agent?.maxToolCalls == null,
+    maxToolCallsValue: agent?.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS,
+    thinkingLevel: clampThinkingLevel(agent?.thinkingLevel ?? "off", capability?.thinkingLevels),
+  });
+  const { systemPrompt, httpFetch, readFile, listDir, searchText, maxTurns,
+    maxToolCallsUnlimited, maxToolCallsValue, thinkingLevel } = agentForm.values;
+  const permissionForm = useSettingsFields("权限", {
+    permMode: config?.permissions.mode ?? "default",
+    allowlistText: config?.permissions.allowlist.join("\n") ?? "",
+  });
+  const { permMode, allowlistText } = permissionForm.values;
 
   useEffect(() => {
     if (!baseUrl) {
@@ -228,41 +229,11 @@ export function SettingsPage() {
     return () => { current = false; };
   }, [active, baseUrl, modern, privacyRefresh, config]);
 
-  useEffect(() => {
-    if (!config) {
-      return;
-    }
-    const id = resolveProviderId(config);
-    setProviderId(id);
-    setProviderBaseUrl(entryBaseUrl(config, id));
-    setApiKeyEnv(entryApiKeyEnv(config, id));
-    const modelRef = config.agents.default.model;
-    const slash = modelRef.indexOf("/");
-    setModelName(slash > 0 ? modelRef.slice(slash + 1) : modelRef);
-    setApiKeyDraft("");
-
-    setSystemPrompt(config.agents.default.systemPrompt);
-    setHttpFetch(config.agents.default.tools.builtin.includes("http_fetch"));
-    setReadFile(config.agents.default.tools.builtin.includes("read_file"));
-    setListDir(config.agents.default.tools.builtin.includes("list_dir"));
-    setSearchText(config.agents.default.tools.builtin.includes("search_text"));
-    setMaxTurns(config.agents.default.maxTurns ?? 10);
-    setMaxToolCallsUnlimited(config.agents.default.maxToolCalls == null);
-    setMaxToolCallsValue(
-      config.agents.default.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS,
-    );
-    setThinkingLevel(
-      clampThinkingLevel(
-        config.agents.default.thinkingLevel ?? "off",
-        capability?.thinkingLevels,
-      ),
-    );
-
-    setPermMode(config.permissions.mode);
-    setAllowlistText(config.permissions.allowlist.join("\n"));
-  }, [config, capability]);
-
   const scrollTo = (id: SectionId) => {
+    if (active !== id) {
+      clearHints();
+      setAppearanceHint(null);
+    }
     setActive(id);
     useUiStore.getState().setSettingsSection(id);
     if (modern) {
@@ -287,21 +258,22 @@ export function SettingsPage() {
   }, [settingsSection, loading, modern]);
 
   const applyProviderPreset = (id: ProviderId) => {
+    if (unsaved.includes("模型") && !window.confirm("切换服务将放弃未保存的模型设置，确认切换？")) return;
     const preset = presetFor(id);
-    setProviderId(id);
-    setProviderBaseUrl(
+    providerForm.edit("providerId", id);
+    providerForm.edit("providerBaseUrl",
       config
         ? entryBaseUrl(config, id) || preset?.baseUrl || ""
         : preset?.baseUrl || "",
     );
-    setApiKeyEnv(
+    providerForm.edit("apiKeyEnv",
       config
         ? entryApiKeyEnv(config, id) || preset?.apiKeyEnv || "OPENAI_API_KEY"
         : preset?.apiKeyEnv || "OPENAI_API_KEY",
     );
     const models = config ? entryModels(config, id) : preset?.models ?? [];
-    setModelName(models[0] ?? preset?.models[0] ?? "");
-    setApiKeyDraft("");
+    providerForm.edit("modelName", models[0] ?? preset?.models[0] ?? "");
+    providerForm.edit("apiKeyDraft", "");
     clearHints();
   };
 
@@ -368,6 +340,11 @@ export function SettingsPage() {
             {loading && !config ? (
               <p className="helper-text">正在加载配置…</p>
             ) : null}
+            {unsaved.length > 0 && (
+              <div className="settings-unsaved" role="status" data-settings-unsaved>
+                尚未保存 · {unsaved.join("、")}
+              </div>
+            )}
             {statusLine ? (
               <p
                 className="helper-text"
@@ -482,7 +459,7 @@ export function SettingsPage() {
                       id="api-base-url"
                       value={providerBaseUrl}
                       onChange={(e) => {
-                        setProviderBaseUrl(e.target.value);
+                        providerForm.edit("providerBaseUrl", e.target.value);
                         clearHints();
                       }}
                       autoComplete="off"
@@ -508,7 +485,7 @@ export function SettingsPage() {
                       }
                       autoComplete="off"
                       onChange={(e) => {
-                        setApiKeyDraft(e.target.value);
+                        providerForm.edit("apiKeyDraft", e.target.value);
                         clearHints();
                       }}
                     />
@@ -534,8 +511,8 @@ export function SettingsPage() {
                       id="api-key-env"
                       value={apiKeyEnv}
                       onChange={(e) => {
-                        setApiKeyEnv(e.target.value);
-                        setApiKeyDraft("");
+                        providerForm.edit("apiKeyEnv", e.target.value);
+                        providerForm.edit("apiKeyDraft", "");
                         clearHints();
                       }}
                     />
@@ -553,7 +530,7 @@ export function SettingsPage() {
                       id="model-name"
                       value={modelName}
                       onChange={(e) => {
-                        setModelName(e.target.value);
+                        providerForm.edit("modelName", e.target.value);
                         clearHints();
                       }}
                       autoComplete="off"
@@ -591,12 +568,12 @@ export function SettingsPage() {
                                 : [...existing, modelName.trim()]
                               : [modelName.trim()],
                           apiKey: keyFromEnv ? undefined : apiKeyDraft || undefined,
-                        }).then(() => setApiKeyDraft(""));
+                        }).then(providerForm.savedRevision, () => {});
                       }}
                     >
                       {saving ? "保存中…" : "保存"}
                     </button>
-                    <span className="helper-text">已保存，下一轮对话生效</span>
+                    <span className="helper-text">保存后从下一轮对话生效</span>
                   </div>
                 </div>
               </div>
@@ -620,7 +597,7 @@ export function SettingsPage() {
                       id="system-prompt"
                       value={systemPrompt}
                       onChange={(e) => {
-                        setSystemPrompt(e.target.value);
+                        agentForm.edit("systemPrompt", e.target.value);
                         clearHints();
                       }}
                     />
@@ -639,7 +616,7 @@ export function SettingsPage() {
                         checked={httpFetch}
                         aria-label="启用 http_fetch"
                         onCheckedChange={(next) => {
-                          setHttpFetch(next);
+                          agentForm.edit("httpFetch", next);
                           clearHints();
                         }}
                       />
@@ -655,7 +632,7 @@ export function SettingsPage() {
                         checked={readFile}
                         aria-label="启用 read_file"
                         onCheckedChange={(next) => {
-                          setReadFile(next);
+                          agentForm.edit("readFile", next);
                           clearHints();
                         }}
                       />
@@ -671,7 +648,7 @@ export function SettingsPage() {
                         checked={listDir}
                         aria-label="启用 list_dir"
                         onCheckedChange={(next) => {
-                          setListDir(next);
+                          agentForm.edit("listDir", next);
                           clearHints();
                         }}
                       />
@@ -687,7 +664,7 @@ export function SettingsPage() {
                         checked={searchText}
                         aria-label="启用 search_text"
                         onCheckedChange={(next) => {
-                          setSearchText(next);
+                          agentForm.edit("searchText", next);
                           clearHints();
                         }}
                       />
@@ -704,7 +681,7 @@ export function SettingsPage() {
                       aria-label="最大轮次"
                       aria-valuetext={`${maxTurns} 轮`}
                       onValueChange={(next) => {
-                        setMaxTurns(next);
+                        agentForm.edit("maxTurns", next);
                         clearHints();
                       }}
                     />
@@ -721,7 +698,7 @@ export function SettingsPage() {
                       checked={maxToolCallsUnlimited}
                       aria-label="不限制工具调用次数"
                       onCheckedChange={(next) => {
-                        setMaxToolCallsUnlimited(next);
+                        agentForm.edit("maxToolCallsUnlimited", next);
                         clearHints();
                       }}
                     />
@@ -744,7 +721,7 @@ export function SettingsPage() {
                           : `${maxToolCallsValue} 次`
                       }
                       onValueChange={(next) => {
-                        setMaxToolCallsValue(next);
+                        agentForm.edit("maxToolCallsValue", next);
                         clearHints();
                       }}
                     />
@@ -760,7 +737,7 @@ export function SettingsPage() {
                       supportedLevels={capability?.thinkingLevels}
                       disabled={capability ? !capability.reasoning : false}
                       onValueChange={(next) => {
-                        setThinkingLevel(next);
+                        agentForm.edit("thinkingLevel", next);
                         clearHints();
                       }}
                     />
@@ -803,7 +780,7 @@ export function SettingsPage() {
                             thinkingLevel,
                             capability?.thinkingLevels,
                           ),
-                        });
+                        }).then(agentForm.savedRevision, () => {});
                       }}
                     >
                       {saving ? "保存中…" : "保存"}
@@ -862,7 +839,7 @@ export function SettingsPage() {
                         { value: "allowlist", label: "仅允许列表" },
                       ]}
                       onValueChange={(next) => {
-                        setPermMode(next as "default" | "ask_all" | "allowlist");
+                        permissionForm.edit("permMode", next as "default" | "ask_all" | "allowlist");
                         clearHints();
                       }}
                     />
@@ -877,7 +854,7 @@ export function SettingsPage() {
                       placeholder={"http_fetch\nread_file"}
                       value={allowlistText}
                       onChange={(e) => {
-                        setAllowlistText(e.target.value);
+                        permissionForm.edit("allowlistText", e.target.value);
                         clearHints();
                       }}
                     />
@@ -902,7 +879,7 @@ export function SettingsPage() {
                             .split("\n")
                             .map((line) => line.trim())
                             .filter(Boolean),
-                        });
+                        }).then(permissionForm.savedRevision, () => {});
                       }}
                     >
                       {saving ? "保存中…" : "保存"}

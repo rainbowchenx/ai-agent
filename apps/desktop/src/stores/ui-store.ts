@@ -64,7 +64,8 @@ type UiStore = {
   view: AppView;
   theme: ThemeMode;
   settingsSection: string;
-  setView: (view: AppView) => void;
+  unsaved: string[];
+  setView: (view: AppView) => boolean;
   setTheme: (theme: ThemeMode) => void;
   setSettingsSection: (id: string) => void;
   sidebarOpen: boolean;
@@ -73,9 +74,16 @@ type UiStore = {
   hydrateWindowChrome: () => Promise<void>;
 };
 
-export const useUiStore = create<UiStore>((set) => ({
+function mayLeaveSettings(state: UiStore) {
+  return state.view !== "settings" || !state.unsaved.length ||
+    window.confirm(state.unsaved.join("、") + "有未保存的修改。确定放弃修改并离开？");
+}
+
+export const useUiStore = create<UiStore>((set, get) => ({
+  unsaved: [],
   modern: true,
   toggleLayout: () => set((state) => {
+    if (!mayLeaveSettings(state)) return state;
     localStorage.setItem("agent2026.layout", state.modern ? "classic" : "modern");
     return { modern: !state.modern, drawer: false, sidebarOpen: true };
   }),
@@ -85,7 +93,11 @@ export const useUiStore = create<UiStore>((set) => ({
   theme: "system",
   settingsSection: "provider",
   sidebarOpen: true,
-  setView: (view) => set({ view, drawer: false }),
+  setView: (view) => {
+    if (view !== get().view && !mayLeaveSettings(get())) return false;
+    set({ view, drawer: false });
+    return true;
+  },
   setTheme: (theme) => {
     localStorage.setItem(THEME_KEY, theme);
     applyTheme(theme);

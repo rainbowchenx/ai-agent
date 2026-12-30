@@ -146,12 +146,12 @@ export function SessionList() {
               <DialogFooter>
                 <Button
                   onClick={() => {
+                    if (!go("workbench")) return;
                     void createAndSelect(title.trim() || undefined).then(
                       (ok) => {
                         if (!ok) {
                           return;
                         }
-                        go("workbench");
                         setTitle("");
                         setOpen(false);
                         setShowArchived(false);
@@ -239,7 +239,7 @@ export function SessionList() {
                         data-session-item
                         data-session-id={session.id}
                         title={session.title || "未命名会话"}
-                        onClick={() => { go("workbench"); void selectSession(session.id); }}
+                        onClick={() => { if (go("workbench")) void selectSession(session.id); }}
                         className={`session-item min-w-0 flex-1 rounded-md px-2 py-2 text-left text-sm ${
                           selected ? "active" : ""
                         }`}

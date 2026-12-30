@@ -1,3 +1,4 @@
+import { useUnsavedSection } from "@/stores/settings-edits";
 import { useEffect, useState } from "react";
 import type {
   AppConfig,
@@ -152,6 +153,14 @@ export function MemorySettingsPanel({
   const [embApiKeyDraft, setEmbApiKeyDraft] = useState("");
   const [vlmModel, setVlmModel] = useState(config.openviking?.vlmModel ?? "");
 
+  const embedding = config.openviking?.embedding;
+  useUnsavedSection("长期记忆", Boolean(embApiKeyDraft) ||
+    embBaseUrl !== (embedding?.baseUrl ?? "") ||
+    embModel !== (embedding?.model ?? config.openviking?.embeddingModel ?? "") ||
+    embApiKeyEnv !== (embedding?.apiKeyEnv ?? DEFAULT_EMBEDDING_API_KEY_ENV) ||
+    embDimension !== String(embedding?.dimension ?? config.openviking?.embeddingDimension ?? "") ||
+    vlmModel !== (config.openviking?.vlmModel ?? ""));
+
   useEffect(() => {
     setEmbBaseUrl(config.openviking?.embedding?.baseUrl ?? "");
     setEmbModel(
@@ -169,7 +178,6 @@ export function MemorySettingsPanel({
           ? String(config.openviking.embeddingDimension)
           : "",
     );
-    setVlmModel(config.openviking?.vlmModel ?? "");
   }, [
     config.openviking?.embedding?.baseUrl,
     config.openviking?.embedding?.model,
@@ -177,8 +185,8 @@ export function MemorySettingsPanel({
     config.openviking?.embedding?.dimension,
     config.openviking?.embeddingModel,
     config.openviking?.embeddingDimension,
-    config.openviking?.vlmModel,
   ]);
+  useEffect(() => setVlmModel(config.openviking?.vlmModel ?? ""), [config.openviking?.vlmModel]);
 
   useEffect(() => {
     if (!baseUrl || openVikingStatus?.status !== "starting") {

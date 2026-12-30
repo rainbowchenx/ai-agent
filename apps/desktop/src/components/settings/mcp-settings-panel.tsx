@@ -1,3 +1,4 @@
+import { useUnsavedSection } from "@/stores/settings-edits";
 import { useMemo, useState } from "react";
 import type { AppConfig, McpServerConfig, McpServerStatusView } from "@agent2026/shared";
 import {
@@ -204,13 +205,23 @@ export function McpSettingsPanel({
     return map;
   }, [mcpStatus]);
 
+  const original = form.previousName && config.mcpServers?.[form.previousName]
+    ? formFromConfig(form.previousName, config.mcpServers[form.previousName], mounted.has(form.previousName))
+    : EMPTY_FORM;
+  const dirty = formOpen && (Object.keys(EMPTY_FORM) as (keyof McpFormState)[])
+    .some((key) => form[key] !== original[key]);
+  useUnsavedSection("MCP", dirty);
+  const canReplace = () => !dirty || window.confirm("放弃当前 MCP 表单中未保存的修改？");
+
   const openCreate = () => {
+    if (!canReplace()) return;
     setForm({ ...EMPTY_FORM });
     setFormError(null);
     setFormOpen(true);
   };
 
   const openEdit = (name: string, serverConfig: McpServerConfig) => {
+    if (!canReplace()) return;
     setForm(formFromConfig(name, serverConfig, mounted.has(name)));
     setFormError(null);
     setFormOpen(true);

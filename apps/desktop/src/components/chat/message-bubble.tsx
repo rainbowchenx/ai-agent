@@ -136,6 +136,23 @@ export function MessageBubble({
           "…"
         ) : item.kind === "assistant" ? (
           <div
+            onClick={async (event) => {
+              const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-copy-code]");
+              const code = button?.closest(".code-sample")?.querySelector("code");
+              if (!button || !code || button.disabled) return;
+              button.disabled = true;
+              try {
+                await navigator.clipboard.writeText(code.textContent ?? "");
+                button.textContent = "已复制";
+              } catch {
+                button.textContent = "复制失败，请手动选择";
+              } finally {
+                setTimeout(() => {
+                  button.textContent = "复制代码";
+                  button.disabled = false;
+                }, 1800);
+              }
+            }}
             data-message-markdown
             className="message-markdown"
             dangerouslySetInnerHTML={{
@@ -148,7 +165,7 @@ export function MessageBubble({
         {item.kind === "assistant" && item.streaming && item.content ? (
           <span className="ml-0.5 inline-block animate-pulse">▍</span>
         ) : null}
-        {item.kind === "assistant" && item.usage ? (
+        {item.kind === "assistant" && item.usage && item.usage.totalTokens > 0 ? (
           <div data-message-usage className="message-usage">
             {formatUsage(item.usage)}
             <UsageMeter usage={item.usage} compact />
