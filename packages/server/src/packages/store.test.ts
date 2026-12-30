@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CatalogPackage } from "@agent2026/shared";
 import { catalogInstallability, typesFromKeywords } from "./catalog.js";
+import { filterCatalog } from "./catalog.js";
 import type { PackageRegistry } from "./registry.js";
 import { PackageStore } from "./store.js";
 import { createTarGz } from "./tarball.js";
@@ -31,16 +32,24 @@ function catalogItem(
 
 function fakeRegistry(archives: Record<string, Buffer>): PackageRegistry {
   return {
-    async searchPiPackages() {
-      return [
+    async searchCatalog(query) {
+      const packages = [
         catalogItem("pdf-pack", ["pi-package", "skill"]),
         catalogItem("ext-only", ["pi-package", "extension"]),
       ];
+      return filterCatalog(packages, query);
     },
     async getLatest(name: string) {
       return {
         version: "1.0.0",
         tarball: `memory://${name}`,
+        keywords:
+          name === "ext-only"
+            ? ["pi-package", "extension"]
+            : ["pi-package", "skill"],
+        description: name,
+        author: "ada",
+        updatedAt: "2026-12-01T00:00:00.000Z",
       };
     },
     async downloadTarball(meta) {

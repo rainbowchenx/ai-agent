@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CatalogPackage, ListCatalogResponse } from "@agent2026/shared";
 import { createApp } from "../app.js";
-import { catalogInstallability, typesFromKeywords } from "../packages/catalog.js";
+import {
+  catalogInstallability,
+  filterCatalog,
+  typesFromKeywords,
+} from "../packages/catalog.js";
 import type { PackageRegistry } from "../packages/registry.js";
 import { createTarGz } from "../packages/tarball.js";
 import { createFauxAppModels, piTestPaths } from "../pi/test-runtime.js";
@@ -40,14 +44,27 @@ function fakeRegistry(): PackageRegistry {
     }),
   };
   return {
-    async searchPiPackages() {
-      return [
-        catalogItem("pdf-pack", ["pi-package", "skill"]),
-        catalogItem("ext-only", ["pi-package", "extension"]),
-      ];
+    async searchCatalog(query) {
+      return filterCatalog(
+        [
+          catalogItem("pdf-pack", ["pi-package", "skill"]),
+          catalogItem("ext-only", ["pi-package", "extension"]),
+        ],
+        query,
+      );
     },
     async getLatest(name: string) {
-      return { version: "1.0.0", tarball: `memory://${name}` };
+      return {
+        version: "1.0.0",
+        tarball: `memory://${name}`,
+        keywords:
+          name === "ext-only"
+            ? ["pi-package", "extension"]
+            : ["pi-package", "skill"],
+        description: name,
+        author: "ada",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      };
     },
     async downloadTarball(meta) {
       const archive = archives[meta.tarball.replace("memory://", "")];

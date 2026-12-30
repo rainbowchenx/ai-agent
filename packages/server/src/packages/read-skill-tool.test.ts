@@ -41,11 +41,18 @@ describe("read_skill and user text expansion", () => {
   it("reads enabled skills, rejects jail escapes, and expands /skill", async () => {
     dir = await mkdtemp(join(tmpdir(), "agent2026-read-skill-"));
     const registry: PackageRegistry = {
-      async searchPiPackages() {
-        return [catalogItem("pdf-pack")];
+      async searchCatalog() {
+        return { items: [catalogItem("pdf-pack")], total: 1 };
       },
       async getLatest() {
-        return { version: "1.0.0", tarball: "memory://pdf-pack" };
+        return {
+          version: "1.0.0",
+          tarball: "memory://pdf-pack",
+          keywords: ["pi-package", "skill"],
+          description: "pdf-pack",
+          author: "ada",
+          updatedAt: "2026-12-01T00:00:00.000Z",
+        };
       },
       async downloadTarball() {
         return createTarGz({

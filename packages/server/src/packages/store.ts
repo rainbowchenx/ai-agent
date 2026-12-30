@@ -15,10 +15,10 @@ import type {
   ListCatalogResponse,
 } from "@agent2026/shared";
 import {
-  CATALOG_TTL_MS,
+  CATALOG_PAGE_SIZE,
   attachInstalled,
-  filterCatalog,
-  type CatalogCacheFile,
+  catalogInstallability,
+  typesFromKeywords,
 } from "./catalog.js";
 import {
   discoverPackageResources,
@@ -37,7 +37,6 @@ export type EnabledSkill = DiscoveredSkill;
 export type EnabledPrompt = DiscoveredPrompt;
 
 export class PackageStore {
-  private catalog: CatalogCacheFile | null = null;
   private ledger: InstalledPackage[] = [];
   private skills = new Map<string, EnabledSkill>();
   private prompts = new Map<string, EnabledPrompt>();
@@ -49,7 +48,6 @@ export class PackageStore {
 
   async load(): Promise<void> {
     await mkdir(this.rootDir, { recursive: true });
-    this.catalog = await readJson<CatalogCacheFile>(this.catalogPath());
     const ledger = await readJson<LedgerFile>(this.ledgerPath());
     this.ledger = ledger?.packages ?? [];
     await this.rebuildIndexes();
@@ -80,15 +78,18 @@ export class PackageStore {
     type?: string;
     page?: number;
   }): Promise<ListCatalogResponse> {
-    const { cache, stale } = await this.ensureCatalog();
-    const attached = cache.packages.map((item) =>
-      attachInstalled(item, this.ledger),
-    );
-    const page = filterCatalog(attached, query);
+    const page = Math.max(1, query.page ?? 1);
+    const result = await this.registry.searchCatalog({
+      q: query.q,
+      type: query.type,
+      page,
+    });
     return {
-      ...page,
-      fetchedAt: cache.fetchedAt,
-      ...(stale ? { stale: true } : {}),
+      items: result.items.map((item) => attachInstalled(item, this.ledger)),
+      total: result.total,
+      page,
+      pageSize: CATALOG_PAGE_SIZE,
+      fetchedAt: new Date().toISOString(),
     };
   }
 
@@ -225,12 +226,39 @@ export class PackageStore {
   }
 
   private async requireCatalogPackage(name: string): Promise<CatalogPackage> {
-    const { cache } = await this.ensureCatalog({ required: true });
-    const found = cache.packages.find((item) => item.name === name);
-    if (!found) {
+    let latest;
+    try {
+      latest = await this.registry.getLatest(name);
+    } catch (error) {
+      if (
+        typeof error === "object" &&
+        error &&
+        "statusCode" in error &&
+        error.statusCode === 503
+      ) {
+        throw error;
+      }
       throw Object.assign(new Error("该包不在当前目录中"), { statusCode: 404 });
     }
-    return found;
+    const keywords = latest.keywords.map((item) => item.toLowerCase());
+    if (!keywords.includes("pi-package")) {
+      throw Object.assign(new Error("该包不在当前目录中"), { statusCode: 404 });
+    }
+    const types = typesFromKeywords(latest.keywords);
+    const install = catalogInstallability(types);
+    return {
+      name,
+      version: latest.version,
+      description: latest.description,
+      author: latest.author,
+      downloadsMonthly: 0,
+      updatedAt: latest.updatedAt,
+      types,
+      installable: install.installable,
+      ...(install.installBlockReason
+        ? { installBlockReason: install.installBlockReason }
+        : {}),
+    };
   }
 
   private requireInstalled(name: string): InstalledPackage {
@@ -239,37 +267,6 @@ export class PackageStore {
       throw Object.assign(new Error("该包尚未安装"), { statusCode: 404 });
     }
     return record;
-  }
-
-  private async ensureCatalog(options?: { required?: boolean }): Promise<{
-    cache: CatalogCacheFile;
-    stale: boolean;
-  }> {
-    const fresh =
-      this.catalog &&
-      Date.now() - Date.parse(this.catalog.fetchedAt) < CATALOG_TTL_MS;
-    if (fresh && this.catalog) {
-      return { cache: this.catalog, stale: false };
-    }
-    try {
-      const packages = await this.registry.searchPiPackages();
-      this.catalog = {
-        fetchedAt: new Date().toISOString(),
-        packages,
-      };
-      await writeJson(this.catalogPath(), this.catalog);
-      return { cache: this.catalog, stale: false };
-    } catch (error) {
-      if (this.catalog) {
-        return { cache: this.catalog, stale: true };
-      }
-      if (options?.required) {
-        throw Object.assign(new Error("目录不可用，无法确认该包"), {
-          statusCode: 503,
-        });
-      }
-      throw error;
-    }
   }
 
   private async rebuildIndexes(): Promise<void> {
@@ -319,10 +316,6 @@ export class PackageStore {
 
   private ledgerPath(): string {
     return path.join(this.rootDir, "installed.json");
-  }
-
-  private catalogPath(): string {
-    return path.join(this.rootDir, "catalog-cache.json");
   }
 
   private async writeLedger(): Promise<void> {

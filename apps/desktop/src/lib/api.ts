@@ -109,7 +109,8 @@ export async function fetchPackageCatalog(
   const suffix = params.size > 0 ? `?${params.toString()}` : "";
   const res = await apiFetch(`${baseUrl}/packages/catalog${suffix}`);
   if (!res.ok) {
-    throw new Error(`get catalog ${res.status}`);
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? `get catalog ${res.status}`);
   }
   return (await res.json()) as ListCatalogResponse;
 }

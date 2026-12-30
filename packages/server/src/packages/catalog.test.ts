@@ -3,6 +3,7 @@ import {
   catalogInstallability,
   filterCatalog,
   mapNpmSearchObject,
+  npmCatalogSearchText,
   typesFromKeywords,
 } from "./catalog.js";
 import { isValidNpmPackageName } from "./npm-name.js";
@@ -44,6 +45,19 @@ describe("package catalog mapping", () => {
     const page = filterCatalog(mapped ? [mapped] : [], { q: "pdf", page: 1 });
     expect(page.total).toBe(1);
     expect(page.items[0]?.name).toBe("pdf-tools");
+  });
+
+  it("builds npm search text for query and type", () => {
+    expect(npmCatalogSearchText({})).toBe("keywords:pi-package");
+    expect(npmCatalogSearchText({ q: "pdf", type: "skill" })).toBe(
+      "keywords:pi-package keywords:skill pdf",
+    );
+    expect(
+      npmCatalogSearchText({
+        q: "this-query-is-intentionally-very-long-to-exceed-npm-limit",
+        type: "extension",
+      }).length,
+    ).toBeLessThanOrEqual(64);
   });
 
   it("accepts scoped npm names and rejects invalid ones", () => {

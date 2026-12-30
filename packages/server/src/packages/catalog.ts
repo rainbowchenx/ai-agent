@@ -7,6 +7,8 @@ import type {
 const INSTALL_BLOCK_REASON = "本轮只安装含 skill 或 prompt 的包";
 
 export const CATALOG_PAGE_SIZE = 50;
+export const NPM_SEARCH_PAGE_SIZE = 250;
+export const NPM_SEARCH_TEXT_MAX = 64;
 export const CATALOG_TTL_MS = 10 * 60 * 1000;
 
 export type CatalogCacheFile = {
@@ -96,6 +98,35 @@ export function attachInstalled(
     ...item,
     installed: { version: match.version, enabled: match.enabled },
   };
+}
+
+export function npmCatalogSearchText(query: {
+  q?: string;
+  type?: string;
+}): string {
+  const parts = ["keywords:pi-package"];
+  if (
+    query.type === "skill" ||
+    query.type === "prompt" ||
+    query.type === "extension" ||
+    query.type === "theme"
+  ) {
+    parts.push(`keywords:${query.type}`);
+  }
+  const base = parts.join(" ");
+  const needle = query.q?.trim();
+  if (!needle) {
+    return base;
+  }
+  const withNeedle = `${base} ${needle}`;
+  if (withNeedle.length <= NPM_SEARCH_TEXT_MAX) {
+    return withNeedle;
+  }
+  const remain = NPM_SEARCH_TEXT_MAX - base.length - 1;
+  if (remain >= 2) {
+    return `${base} ${needle.slice(0, remain)}`;
+  }
+  return base;
 }
 
 export function filterCatalog(
