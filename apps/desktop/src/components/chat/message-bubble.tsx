@@ -6,11 +6,13 @@ import { cn } from "@/lib/utils";
 import { AskUserCard } from "./ask-user-card";
 import { PermissionCard } from "./permission-card";
 import { UsageMeter } from "./usage-meter";
+import { useUiStore } from "@/stores/ui-store";
 
 function formatUsage(usage: MessageUsage): string {
   const cost =
-    usage.costTotal !== undefined ? ` · ${usage.costTotal}` : "";
-  return `输入 ${usage.input} · 输出 ${usage.output} · 合计 ${usage.totalTokens}${cost}`;
+    usage.costTotal ? ` · ${usage.costTotal}` : "";
+  const cache = usage.cacheRead + usage.cacheWrite;
+  return `输入 ${usage.input} · 输出 ${usage.output}${cache ? " · 缓存 " + cache : ""} · 合计 ${usage.totalTokens}${cost}`;
 }
 
 export function MessageBubble({
@@ -54,6 +56,7 @@ export function MessageBubble({
   }
 
   if (item.kind === "error") {
+    const modelMismatch = /model_not_found|supported (?:api )?model names|model .{0,100}(?:does not exist|is not supported)|unknown model|invalid model (?:name|id)/i.test(item.message);
     return (
       <div
         data-message
@@ -61,7 +64,17 @@ export function MessageBubble({
         data-message-id={item.id}
         className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive-foreground"
       >
-        {item.message}
+        {modelMismatch ? (
+          <>
+            <p>当前服务不支持此模型。请核对服务地址和模型名称，然后重新发送。</p>
+            <button className="underline" onClick={() => {
+              const ui = useUiStore.getState();
+              ui.setSettingsSection("section-models");
+              ui.setView("settings");
+            }}>打开模型设置</button>
+            <details><summary>查看原始错误</summary>{item.message}</details>
+          </>
+        ) : item.message}
         {item.nextStep && <p>{item.nextStep}</p>}
       </div>
     );
@@ -86,6 +99,7 @@ export function MessageBubble({
   }
 
   const isUser = item.kind === "user";
+  if (item.kind === "assistant" && !item.content && !item.thinking && !item.streaming) return null;
   return (
     <div
       data-message

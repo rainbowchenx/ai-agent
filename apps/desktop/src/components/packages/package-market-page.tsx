@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   CatalogPackage,
   InstalledPackage,
@@ -31,7 +31,9 @@ export function PackageMarketPage() {
   const [total, setTotal] = useState(0);
   const [stale, setStale] = useState(false);
   const [installed, setInstalled] = useState<InstalledPackage[]>([]);
-  const [selected, setSelected] = useState<CatalogPackage | null>(null);
+  const [selectedName, setSelectedName] = useState("");
+  const request = useRef(0);
+  const selected = items.find((item) => item.name === selectedName) ?? items[0];
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -39,6 +41,7 @@ export function PackageMarketPage() {
     if (!baseUrl) {
       return;
     }
+    const ticket = ++request.current;
     setError("");
     try {
       const [catalog, local] = await Promise.all([
@@ -49,16 +52,13 @@ export function PackageMarketPage() {
         }),
         fetchInstalledPackages(baseUrl),
       ]);
+      if (ticket !== request.current) return;
       setItems(catalog.items);
       setTotal(catalog.total);
       setStale(Boolean(catalog.stale));
       setInstalled(local.packages);
-      setSelected((current) =>
-        current
-          ? catalog.items.find((item) => item.name === current.name) ?? current
-          : catalog.items[0] ?? null,
-      );
     } catch (err) {
+      if (ticket !== request.current) return;
       setError(err instanceof Error ? err.message : String(err));
     }
   }
@@ -154,7 +154,7 @@ export function PackageMarketPage() {
               }
               aria-pressed={selected?.name === item.name}
               onClick={() => {
-                setSelected(item);
+                setSelectedName(item.name);
                 if (window.matchMedia("(max-width: 1159px)").matches) {
                   requestAnimationFrame(() => document.querySelector<HTMLElement>(".package-market-detail")?.focus());
                 }
@@ -172,7 +172,7 @@ export function PackageMarketPage() {
           {items.length === 0 && !error ? (
             <p className="package-market-note">没有匹配的包。</p>
           ) : null}
-          <div className="package-market-pager">
+          {pageCount > 1 && <div className="package-market-pager">
             <button
               type="button"
               className="btn"
@@ -200,12 +200,12 @@ export function PackageMarketPage() {
             >
               下一页
             </button>
-          </div>
+          </div>}
         </section>
         <aside className="package-market-detail" tabIndex={-1} aria-label="扩展详情">
-          <button type="button" className="market-back" onClick={() => {
+          {selected && <button type="button" className="market-back" onClick={() => {
             document.querySelector<HTMLElement>(".package-market-item.is-active")?.focus();
-          }}>返回列表</button>
+          }}>返回列表</button>}
           {selected ? (
             <>
               <h2>{selected.name}</h2>

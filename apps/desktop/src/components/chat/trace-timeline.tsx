@@ -24,7 +24,7 @@ function nodeTitle(node: TraceNode): string {
     case "run_end":
       return { stopped: "已停止", completed: "运行结束", error: "运行出错" }[node.reason];
     case "generation":
-      return node.name ? `模型 · ${node.name}` : "模型 · 生成";
+      return node.name && node.name !== "generation" ? `模型 · ${node.name}` : "模型生成";
     case "tool":
       return node.name;
     case "error":
@@ -51,12 +51,12 @@ function nodeTime(node: TraceNode): string | undefined {
 function nodeSummary(node: TraceNode): string | undefined {
   switch (node.kind) {
     case "generation":
-      return node.status === "running" ? "生成中…" : node.status;
+      return node.status === "running" ? "生成中…" : node.status === "ok" ? "已完成" : "生成失败";
     case "tool":
       if (node.summary) {
         return node.summary;
       }
-      return node.status === "running" ? "执行中…" : node.status;
+      return node.status === "running" ? "执行中…" : node.status === "ok" ? "已完成" : "未成功";
     case "error":
       return node.message;
     default:

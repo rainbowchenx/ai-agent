@@ -5,6 +5,7 @@ import {
   emptyProjection,
   markRunDisconnected,
   messagesToChatItems,
+  mergeRunHistory,
   appendUserMessage,
   resolveAskUserLocally,
   resolvePermissionLocally,
@@ -13,6 +14,31 @@ import {
 } from "./apply-run-event.js";
 
 describe("applyRunEvent", () => {
+  it("matches out-of-order tool results by ID and preserves failures", () => {
+    const items = messagesToChatItems([
+      { id: "msg", role: "assistant", content: "", createdAt: "t", toolCalls: [
+        { id: "a", name: "read_file", arguments: {} },
+        { id: "b", name: "read_file", arguments: {} },
+      ] },
+      { id: "two", role: "tool", toolCallId: "b", content: "aborted", isError: true, createdAt: "t" },
+      { id: "one", role: "tool", toolCallId: "a", content: "body", createdAt: "t" },
+    ]);
+    expect(items).toMatchObject([
+      { toolCallId: "a", result: "body" },
+      { toolCallId: "b", result: "aborted", isError: true },
+    ]);
+  });
+
+  it("keeps a permission receipt with its tool before the final answer", () => {
+    const tool = { kind: "tool", id: "c", toolCallId: "c", name: "read_file", status: "done" } as const;
+    const answer = { kind: "assistant", id: "a", content: "ok", streaming: false } as const;
+    const receipt = { kind: "permission", id: "p", requestId: "p", toolName: "read_file", status: "allowed" } as const;
+    expect(mergeRunHistory([tool, answer], [receipt, tool, answer])).toEqual([receipt, tool, answer]);
+    // The socket may close before tool_start, leaving only the permission event.
+    const interrupted = { ...receipt, toolCallId: "c" };
+    expect(mergeRunHistory([tool], [interrupted])).toEqual([interrupted, tool]);
+  });
+
   it("projects streaming deltas onto one assistant bubble", () => {
     let state = emptyProjection();
     state = applyRunEvent(state, {

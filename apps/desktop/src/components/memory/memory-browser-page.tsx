@@ -71,6 +71,7 @@ function truncateContent(content: string): {
 }
 
 export function MemoryBrowserPage() {
+  const enabled = useSessionStore((s) => s.config?.mcpServers?.openviking?.enabled);
   const baseUrl = useSessionStore((s) => s.baseUrl);
   const setView = useUiStore((s) => s.setView);
   const setSettingsSection = useUiStore((s) => s.setSettingsSection);
@@ -265,16 +266,19 @@ export function MemoryBrowserPage() {
     return (
       <div className="memory-browser">
         <div className="memory-browser-empty">
-          <h1>长期记忆暂不可用</h1>
-          <p>OpenViking 未就绪。你仍可返回工作台继续对话。</p>
-          {ovReason ? <p className="memory-browser-muted">{ovReason}</p> : null}
+          <h1>{enabled ? "长期记忆暂不可用" : "尚未启用长期记忆"}</h1>
+          <p>{enabled ? "暂时无法连接 OpenViking，请检查服务状态。" : "启用后可跨会话检索已保存的内容。关闭时仍可正常对话。"}</p>
+          {enabled && ovReason && ovReason !== "openviking_unavailable" && <p className="memory-browser-muted">{ovReason}</p>}
           <button
             type="button"
             className="btn btn-primary"
             onClick={openSettings}
           >
-            打开设置 → 长期记忆
+            打开长期记忆设置
           </button>
+          {enabled && <button type="button" className="back-link" disabled={loading}
+            onClick={() => void loadTree()}>{loading ? "正在连接…" : "重新连接"}</button>}
+          {rightError && <p role="alert">{rightError}</p>}
         </div>
       </div>
     );

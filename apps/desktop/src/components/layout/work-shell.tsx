@@ -256,6 +256,7 @@ export function WorkShell({ children }: { children: ReactNode }) {
               <input
                 autoFocus
                 className="desk-search"
+                aria-label="搜索会话与操作"
                 placeholder="输入标题或操作"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -267,6 +268,9 @@ export function WorkShell({ children }: { children: ReactNode }) {
                 }}
               />
               <div className="desk-results">
+                {!results.length && !matches("新对话") && !pages.some(([, label]) => matches(label)) && (
+                  <p role="status" className="p-3 text-sm text-muted-foreground">未找到匹配的会话或操作，请换个关键词。</p>
+                )}
                 {results.map((item) => (
                   <button
                     key={item.id}

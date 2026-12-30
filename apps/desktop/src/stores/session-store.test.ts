@@ -37,6 +37,8 @@ vi.mock("@/lib/api", () => ({
 }));
 
 let socketOnEvent: ((event: RunEvent) => void) | undefined;
+let disconnect: () => void;
+let reconnect: () => void;
 const permission = vi.fn();
 const stopRun = vi.fn();
 const sendSteer = vi.fn();
@@ -50,8 +52,13 @@ vi.mock("@/lib/ws-client", () => ({
     constructor(
       _getBaseUrl: () => string,
       onEvent: (event: RunEvent) => void,
+      onDisconnect: () => void,
+      _getToken: () => string,
+      onReconnect: () => void,
     ) {
       socketOnEvent = onEvent;
+      disconnect = onDisconnect;
+      reconnect = onReconnect;
     }
     connect(): void {}
     close(): void {}
@@ -850,6 +857,27 @@ describe("session store", () => {
     finish();
     await first;
     expect(store.getState().selectedSessionId).toBe("c");
+  });
+
+  it("recovers an unacknowledged send without replaying or replacing a newer draft", async () => {
+    const { useSessionStore: store } = await import("./session-store");
+    const { changeDraft, clearDraft, getDraft, restoreNext, deleteDraft } = await import("./drafts");
+    await store.getState().init();
+    const id = "before-run-start";
+    store.setState({ selectedSessionId: id, run: emptyProjection() });
+    changeDraft(id, "value", "original");
+    expect(store.getState().sendMessage("original")).toBe(true);
+    clearDraft(id);
+    changeDraft(id, "value", "newer");
+    disconnect();
+    reconnect();
+    await getSession.mock.results.at(-1)!.value;
+    expect(store.getState().error).toContain("操作结果待确认");
+    expect(sendRun).toHaveBeenCalledTimes(1);
+    expect(getDraft(id).value).toBe("newer");
+    restoreNext(id);
+    expect(getDraft(id).value).toBe("original");
+    deleteDraft(id);
   });
 
   it("returns false on dispatch failure so the composer keeps its input", async () => {

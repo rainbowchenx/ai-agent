@@ -75,6 +75,20 @@ export function PermissionCard({
   const pending = item.status === "pending";
   const argsText = formatPermissionArgs(item.arguments);
 
+  if (item.status !== "pending") {
+    return (
+      <details data-message data-message-kind="permission" data-message-id={item.id}
+        data-request-id={item.requestId} data-permission-status={item.status}
+        className="permission-receipt">
+        <summary>
+          <span data-permission-result>{STATUS_LABEL[item.status]}</span>
+          {" · "}{item.toolName} · <span data-permission-target>{permissionTarget(item.arguments)}</span>
+        </summary>
+        <pre className="permission-card-args">{argsText}</pre>
+      </details>
+    );
+  }
+
   return (
     <div
       data-message
@@ -140,11 +154,6 @@ export function PermissionCard({
             拒绝
           </button>
         </div>
-        {item.status !== "pending" ? (
-          <div className="permission-card-result" data-permission-result>
-            {STATUS_LABEL[item.status]}
-          </div>
-        ) : null}
       </div>
     </div>
   );

@@ -160,7 +160,10 @@ export function Workbench() {
                 />
               )}
               {compact}
-              <button type="button" onClick={() => setView("settings")}>
+              <button type="button" onClick={() => {
+                useUiStore.getState().setSettingsSection("section-models");
+                setView("settings");
+              }}>
                 管理模型
               </button>
             </div>

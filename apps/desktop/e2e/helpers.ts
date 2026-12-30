@@ -27,7 +27,7 @@ export type LaunchedApp = {
   window: Page;
 };
 
-export async function launchWorkbench(): Promise<LaunchedApp> {
+export async function launchWorkbench(isolated?: { home: string; workspace: string }): Promise<LaunchedApp> {
   const userDataDir = mkdtempSync(join(tmpdir(), "agent2026-e2e-"));
   const app = await electron.launch({
     executablePath: electronPath,
@@ -36,26 +36,45 @@ export async function launchWorkbench(): Promise<LaunchedApp> {
     timeout: 90_000,
     env: {
       ...process.env,
+      ...(isolated ? { HOME: isolated.home, USERPROFILE: isolated.home } : {}),
       ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
     },
   });
-  const window = await app.firstWindow();
-  await window.waitForLoadState("domcontentloaded");
-  await expect(window.locator("[data-workbench]")).toBeVisible();
-  await expect(window.locator("[data-app-error]")).toHaveCount(0);
-  await ensureTrustedWorkspace(window);
-  return { app, window };
+  try {
+    const window = await app.firstWindow();
+    await window.waitForLoadState("domcontentloaded");
+    await expect(window.locator("[data-workbench]")).toBeVisible();
+    await expect(window.locator("[data-app-error]")).toHaveCount(0);
+    if (isolated) {
+      expect(existsSync(join(isolated.home, ".agent2026", "config.yaml"))).toBe(true);
+      const { baseUrl, token } = await getServerAuth(window);
+      const response = await fetch(baseUrl + "/workspace/trust", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ path: isolated.workspace }),
+      });
+      expect(response.ok).toBeTruthy();
+      await window.reload();
+      await expect(window.locator("[data-workbench]")).toBeVisible();
+    } else {
+      await ensureTrustedWorkspace(window);
+    }
+    return { app, window };
+  } catch (error) {
+    await app.close();
+    throw error;
+  }
 }
 
-export async function getServerBaseUrl(window: Page): Promise<string> {
-  return window.evaluate(() => window.agentDesktop.getServerBaseUrl());
+export async function getServerBaseUrl(page: Page): Promise<string> {
+  return page.evaluate(() => window.agentDesktop.getServerBaseUrl());
 }
 
-export async function getServerAuth(window: Page): Promise<{
+export async function getServerAuth(page: Page): Promise<{
   baseUrl: string;
   token: string;
 }> {
-  return window.evaluate(() => window.agentDesktop.getServerAuth());
+  return page.evaluate(() => window.agentDesktop.getServerAuth());
 }
 
 export async function ensureTrustedWorkspace(window: Page): Promise<void> {
@@ -212,6 +231,7 @@ export function appendReportHistory(
     newText: string;
     stale?: boolean;
   },
+  home = homedir(),
 ): { oldSourceId: string; newSourceId: string } {
   const oldVersion = input.stale ? "sha256:stale" : hashContent(input.oldText);
   const newVersion = hashContent(input.newText);
@@ -227,7 +247,7 @@ export function appendReportHistory(
     startLine: 1,
     endLine: 1,
   });
-  const path = sessionJsonlPath(sessionId);
+  const path = join(home, ".agent2026", "pi-sessions", `${sessionId}.jsonl`);
   const lines = readFileSync(path, "utf8").trimEnd().split(/\r?\n/);
   const now = new Date().toISOString();
   const stamp = Date.now();

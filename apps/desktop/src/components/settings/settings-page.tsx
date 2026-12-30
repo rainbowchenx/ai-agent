@@ -28,7 +28,8 @@ import {
 import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useUiStore } from "@/stores/ui-store";
-import { fetchPrivacy } from "@/lib/api";
+import { useNarrow } from "../layout/work-shell";
+import { fetchHealth, fetchPrivacy } from "@/lib/api";
 import { Glass } from "open-glass-ui";
 import { GlassSelect } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
@@ -54,7 +55,7 @@ const SECTIONS = [
   { id: "section-appearance", label: "外观", icon: Palette },
   { id: "section-mcp", label: "MCP", icon: Puzzle },
   { id: "section-memory", label: "长期记忆", icon: Brain },
-  { id: "section-advanced", label: "高级", icon: SlidersHorizontal },
+  { id: "section-advanced", label: "数据与隐私", icon: SlidersHorizontal },
   { id: "section-about", label: "关于", icon: Info },
 ] as const;
 
@@ -165,7 +166,11 @@ export function SettingsPage() {
 
   const modern = useUiStore((s) => s.modern);
   const toggleLayout = useUiStore((s) => s.toggleLayout);
+  const [checking, setChecking] = useState(false);
+  const [privacyFailed, setPrivacyFailed] = useState(false);
+  const [privacyRefresh, setPrivacyRefresh] = useState(0);
   const [filter, setFilter] = useState("");
+  const compact = useNarrow("(max-width: 1159px)");
   const [active, setActive] = useState<SectionId>("section-models");
   const [appearanceHint, setAppearanceHint] = useState<string | null>(null);
   const [privacy, setPrivacy] = useState<PrivacyDestinationsResponse | null>(
@@ -210,10 +215,18 @@ export function SettingsPage() {
       return;
     }
     void hydrate(baseUrl);
-    void fetchPrivacy(baseUrl)
-      .then(setPrivacy)
-      .catch(() => setPrivacy(null));
   }, [baseUrl, hydrate]);
+
+  useEffect(() => {
+    if (!baseUrl || (modern && active !== "section-advanced")) return;
+    let current = true;
+    setPrivacy(null);
+    setPrivacyFailed(false);
+    void fetchPrivacy(baseUrl)
+      .then((data) => { if (current) setPrivacy(data); })
+      .catch(() => { if (current) setPrivacyFailed(true); });
+    return () => { current = false; };
+  }, [active, baseUrl, modern, privacyRefresh, config]);
 
   useEffect(() => {
     if (!config) {
@@ -269,8 +282,9 @@ export function SettingsPage() {
     }
     const id = settingsSection as SectionId;
     setActive(id);
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [settingsSection, loading]);
+    if (modern) document.querySelector(".settings-content")?.scrollTo({ top: 0 });
+    else document.getElementById(id)?.scrollIntoView({ behavior: "instant", block: "start" });
+  }, [settingsSection, loading, modern]);
 
   const applyProviderPreset = (id: ProviderId) => {
     const preset = presetFor(id);
@@ -315,29 +329,36 @@ export function SettingsPage() {
       <div className="content">
         <div className="settings-shell">
           <Glass as="nav" className="settings-sidebar" material="regular" aria-label="设置分类">
-            <input className="desk-search" type="search" aria-label="查找设置分类" placeholder="查找设置分类"
-              value={filter} onChange={(e) => setFilter(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") setFilter("");
-                if (e.key === "Enter" && !e.nativeEvent.isComposing && filteredSections[0]) scrollTo(filteredSections[0].id);
-              }} />
-            {!filteredSections.length && <span className="helper-text">未找到分类</span>}
-            {filteredSections.map((section) => {
-              const Icon = section.icon;
-              return (
-                <button
-                  key={section.id}
-                  type="button"
-                  className={`settings-sidebar-item${active === section.id ? " active" : ""}`}
-                  aria-current={active === section.id ? "page" : undefined}
-                  data-settings-nav={section.id}
-                  onClick={() => scrollTo(section.id)}
-                >
-                  <Icon aria-hidden />
-                  <span>{section.label}</span>
-                </button>
-              );
-            })}
+            {modern && compact ? (
+              <select className="desk-search" aria-label="切换设置分类" value={active}
+                onChange={(e) => scrollTo(e.target.value as SectionId)}>
+                {SECTIONS.map(({id, label}) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            ) : <>
+              <input className="desk-search" type="search" aria-label="查找设置分类" placeholder="查找设置分类"
+                value={filter} onChange={(e) => setFilter(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setFilter("");
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing && filteredSections[0]) scrollTo(filteredSections[0].id);
+                }} />
+              {!filteredSections.length && <span className="helper-text">未找到分类</span>}
+              {filteredSections.map((section) => {
+                const Icon = section.icon;
+                return (
+                  <button
+                    key={section.id}
+                    type="button"
+                    className={`settings-sidebar-item${active === section.id ? " active" : ""}`}
+                    aria-current={active === section.id ? "page" : undefined}
+                    data-settings-nav={section.id}
+                    onClick={() => scrollTo(section.id)}
+                  >
+                    <Icon aria-hidden />
+                    <span>{section.label}</span>
+                  </button>
+                );
+              })}
+            </>}
             <button type="button" className="settings-sidebar-item" data-toggle-layout onClick={toggleLayout}>
               {modern ? "切换到经典布局" : "使用新版工作台"}
             </button>
@@ -933,7 +954,6 @@ export function SettingsPage() {
                       ))}
                     </div>
                   </div>
-                  <p className="helper-text">字体：即将开放</p>
                 </div>
               </div>
             </section>
@@ -981,16 +1001,27 @@ export function SettingsPage() {
             <section className="settings-section" id="section-advanced" hidden={modern && active !== "section-advanced"}>
               <div className="section-card">
                 <div className="section-header">
-                  <h2 className="section-title">高级</h2>
-                  <p className="section-subtitle">面向调试与实验性能力的开关。</p>
+                  <h2 className="section-title">数据与隐私</h2>
+                  <p className="section-subtitle">根据已保存的配置，查看对话、工作区文件和凭据的处理方式。</p>
                 </div>
                 <div className="section-body">
-                  <p className="helper-text">开发者模式即将开放</p>
-                  <div className="advanced-box">
-                    <span className="helper-text">
-                      A2A、Hooks 与更多高级选项将在此分区补充。
-                    </span>
+                  <div data-privacy-destinations>
+                    {privacyFailed ? <p role="alert">无法读取数据去向，请检查本地服务。</p>
+                      : !privacy && <p role="status">正在读取当前配置…</p>}
+                    <ul>
+                      {(privacy?.destinations ?? []).map((line) => (
+                        <li key={line}>{line}</li>
+                      ))}
+                    </ul>
+                    {privacy?.credentialStore.recommendation ? (
+                      <p className="helper-text">
+                        {privacy.credentialStore.recommendation}
+                      </p>
+                    ) : null}
                   </div>
+                  <button className="btn" type="button" onClick={() => setPrivacyRefresh((n) => n + 1)}>
+                    刷新数据去向
+                  </button>
                 </div>
               </div>
             </section>
@@ -1013,7 +1044,7 @@ export function SettingsPage() {
                     </div>
                     <div className="about-row">
                       <dt>健康检查</dt>
-                      <dd>{health}</dd>
+                      <dd role="status">{health}</dd>
                     </div>
                     <div className="about-row">
                       <dt>配置路径</dt>
@@ -1026,23 +1057,20 @@ export function SettingsPage() {
                       </dd>
                     </div>
                   </dl>
-                  <div data-privacy-destinations>
-                    <p className="helper-text">数据去向</p>
-                    <ul>
-                      {(privacy?.destinations ?? []).map((line) => (
-                        <li key={line}>{line}</li>
-                      ))}
-                    </ul>
-                    {privacy?.credentialStore.recommendation ? (
-                      <p className="helper-text">
-                        {privacy.credentialStore.recommendation}
-                      </p>
-                    ) : null}
-                  </div>
                   <div className="action-row">
-                    <button className="btn btn-primary" type="button" disabled>
-                      <Check width={16} height={16} aria-hidden />
-                      检查更新
+                    <button className="btn" type="button" disabled={checking || !baseUrl}
+                      onClick={async () => {
+                        setChecking(true);
+                        try {
+                          const result = await fetchHealth(baseUrl);
+                          useSessionStore.setState({ health: result.ok ? '正常 (' + result.version + ')' : "异常" });
+                        } catch {
+                          useSessionStore.setState({ health: "无法连接本地服务" });
+                        } finally {
+                          setChecking(false);
+                        }
+                      }}>
+                      {checking ? "检查中…" : "重新检查本地服务"}
                     </button>
                   </div>
                 </div>

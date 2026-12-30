@@ -225,17 +225,13 @@ export function MemorySettingsPanel({
 
       <div className="switch-row">
         <div className="switch-label">
-          <span className="switch-title">run 结束后自动提炼</span>
+          <span className="switch-title">任务结束后自动提炼</span>
           <span className="switch-desc">
             将本轮对话要点写入 OpenViking（需服务就绪）
           </span>
-          {!ovReady ? (
-            <span className="switch-status memory-distill-inactive" data-tone="warn">
-              当前未生效：OpenViking 未就绪
-            </span>
-          ) : (
-            <span className="switch-status">当前已生效</span>
-          )}
+          <span className="switch-status">
+            {!autoDistill ? "已关闭" : !enabled ? "启用长期记忆后生效" : ovReady ? "已生效" : "等待服务就绪"}
+          </span>
           {lastDistill ? (
             <span className="switch-desc memory-distill-last">{lastDistill}</span>
           ) : null}
@@ -243,7 +239,7 @@ export function MemorySettingsPanel({
         <Toggle
           checked={autoDistill}
           disabled={saving || !baseUrl}
-          aria-label="run 结束后自动提炼"
+          aria-label="任务结束后自动提炼"
           onCheckedChange={(next) => {
             void setAutoDistill(baseUrl, next);
           }}
@@ -254,15 +250,11 @@ export function MemorySettingsPanel({
         <div className="switch-label">
           <span className="switch-title">自动召回长期记忆</span>
           <span className="switch-desc">
-            开新对话时检索相关冻结记忆并注入；同会话复用，线索句可刷新
+            新建对话时查找相关记忆，帮助模型理解上下文。
           </span>
-          {!ovReady ? (
-            <span className="switch-status memory-distill-inactive" data-tone="warn">
-              当前未生效：OpenViking 未就绪
-            </span>
-          ) : (
-            <span className="switch-status">当前已生效</span>
-          )}
+          <span className="switch-status">
+            {!autoRecall ? "已关闭" : !enabled ? "启用长期记忆后生效" : ovReady ? "已生效" : "等待服务就绪"}
+          </span>
         </div>
         <Toggle
           checked={autoRecall}

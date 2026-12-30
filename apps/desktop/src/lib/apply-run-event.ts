@@ -35,6 +35,7 @@ export type ChatItem =
   | { kind: "compact"; id: string; message: string }
   | {
       kind: "permission";
+      toolCallId?: string;
       id: string;
       requestId: string;
       toolName: string;
@@ -307,6 +308,7 @@ export function applyRunEvent(
       next.items.push({
         kind: "permission",
         id: event.requestId,
+        ...(event.toolCallId ? { toolCallId: event.toolCallId } : {}),
         requestId: event.requestId,
         toolName: event.toolName,
         arguments: event.arguments,
@@ -333,9 +335,7 @@ export function applyRunEvent(
       next.items.push({
         kind: "error",
         id: `err-${event.runId}-${next.items.length}`,
-        message: event.nextStep
-          ? `${event.message}。下一步：${event.nextStep}`
-          : event.message,
+        message: event.message,
         nextStep: event.nextStep,
       });
       return next;
@@ -486,10 +486,11 @@ export function rollbackOptimisticUserMessage(
 
 export function messagesToChatItems(messages: MessageDto[]): ChatItem[] {
   const items: ChatItem[] = [];
-  const pendingToolIds: string[] = [];
+  const pending = new Map<string, number>();
 
   for (const message of messages) {
     if (message.role === "user") {
+      pending.clear();
       items.push({
         kind: "user",
         id: message.id,
@@ -527,7 +528,7 @@ export function messagesToChatItems(messages: MessageDto[]): ChatItem[] {
             arguments: call.arguments,
             status: "done",
           });
-          pendingToolIds.push(toolCallId);
+          pending.set(toolCallId, items.length - 1);
         }
         continue;
       }
@@ -542,15 +543,14 @@ export function messagesToChatItems(messages: MessageDto[]): ChatItem[] {
       continue;
     }
     if (message.role === "tool") {
-      const pendingId = pendingToolIds.shift();
-      const index = pendingId
-        ? items.findIndex(
-            (item) => item.kind === "tool" && item.toolCallId === pendingId,
-          )
-        : -1;
+      // Only legacy results without call IDs can be paired by arrival order.
+      const pendingId = message.toolCallId || pending.keys().next().value;
+      const index = pendingId ? pending.get(pendingId) ?? -1 : -1;
+      if (pendingId) pending.delete(pendingId);
       if (index >= 0 && items[index]?.kind === "tool") {
         items[index] = {
           ...items[index],
+          ...(message.isError ? { isError: true } : {}),
           result: message.content,
           status: "done",
           ...(typeof message.durationMs === "number"
@@ -563,6 +563,7 @@ export function messagesToChatItems(messages: MessageDto[]): ChatItem[] {
           id: message.id,
           toolCallId: message.toolCallId || message.id,
           name: message.toolName || "tool",
+          ...(message.isError ? { isError: true } : {}),
           result: message.content,
           status: "done",
           ...(typeof message.durationMs === "number"
@@ -574,6 +575,41 @@ export function messagesToChatItems(messages: MessageDto[]): ChatItem[] {
   }
 
   return items;
+}
+
+// Permissions and questions are transient. Keep them next to the tool they
+// preceded when the persisted history replaces the streaming projection.
+export function mergeRunHistory(history: ChatItem[], live: ChatItem[]): ChatItem[] {
+  const anchors = new Map<string, number>();
+  history.forEach((item, i) => {
+    if (item.kind === "tool") anchors.set(item.toolCallId, i);
+  });
+  const before = new Map<number, ChatItem[]>();
+  let next = history.length;
+  for (let i = live.length - 1; i >= 0; i--) {
+    const item = live[i];
+    if (item.kind === "tool") {
+      next = anchors.get(item.toolCallId) ?? next;
+    } else if (item.kind === "user") {
+      // New live user IDs differ from their persisted IDs.
+      for (let j = next - 1; j >= 0; j--) {
+        if (history[j].kind === "user") { next = j; break; }
+      }
+    } else if (item.kind !== "assistant") {
+      const position = item.kind === "permission" && item.toolCallId
+        ? anchors.get(item.toolCallId) ?? next : next;
+      const group = before.get(position) ?? [];
+      group.push(item);
+      before.set(position, group);
+    }
+  }
+  const result: ChatItem[] = [];
+  for (let i = 0; i <= history.length; i++) {
+    const group = before.get(i);
+    if (group) result.push(...group.reverse());
+    if (i < history.length) result.push(history[i]);
+  }
+  return result;
 }
 
 export function projectionFromMessages(

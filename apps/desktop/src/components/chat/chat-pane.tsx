@@ -22,9 +22,11 @@ function groupSteps(items: ChatItem[]) {
     if (
       item.kind === "tool" &&
       !item.isError &&
+      item.result != null &&
       item.status === "done" &&
       last?.[0]?.kind === "tool" &&
       !last[0].isError &&
+      last[0].result != null &&
       last[0].status === "done"
     ) {
       last.push(item);
@@ -274,7 +276,7 @@ export function ChatPane({
             {items.length === 0 ? (
               <div className="thread-empty">
                 <h2>{selectedSessionId ? "从哪里开始？" : "今天想完成什么？"}</h2>
-                <p>直接输入问题，或用 @ 引用工作区文件、用 / 选择命令。</p>
+            <p>输入问题，或用 @ 引用工作区文件、用 / 选择命令。</p>
               </div>
             ) : (
               groupSteps(items).map((group) =>

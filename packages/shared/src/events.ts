@@ -47,6 +47,7 @@ export type RunEvent =
     }
   | {
       type: "permission_request";
+      toolCallId?: string;
       runId: string;
       requestId: string;
       toolName: string;

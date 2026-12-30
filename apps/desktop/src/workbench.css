@@ -122,13 +122,21 @@ html.dark .desk {
 .desk .settings-sidebar-item { font-size:13px; border-radius:8px }
 .desk .settings-sidebar .desk-search { width:100%; margin-bottom:8px }
 .desk .package-market-page { max-width:1280px; width:100%; margin:0 auto }
-.desk .package-market-toolbar { margin:10px 0 18px }
+.desk .package-market-toolbar { margin:14px 0 18px; display:grid; grid-template-columns:minmax(0,1fr) auto }
+.desk .package-market-toolbar input { min-width:0; border:1px solid var(--line); background:var(--paper); border-radius:9px; padding:8px 12px }
+.desk .package-market-filters { grid-column:1/-1; grid-row:2; gap:4px }
+.desk .package-market-filters .btn { font-size:13px; padding:5px 12px; min-height:32px; height:auto; box-shadow:none }
+.desk .package-market-detail:not(:has(h2,.package-market-installed)) { display:none }
+.permission-receipt { font-size:13px; color:var(--muted-foreground); padding:4px 10px }
+.permission-receipt summary { cursor:pointer; overflow-wrap:anywhere }
+.desk [data-message-kind=error] { color:var(--ink); overflow-wrap:anywhere }
+.desk [data-message-kind=error] summary { cursor:pointer; color:var(--soft) }
 .desk .memory-browser-tree { background:var(--rail); border-radius:10px }
 @media (max-width:1159px) {
   .desk-detail { position:fixed; inset:0 0 0 auto; width:min(420px,94vw); background:var(--paper); z-index:21; box-shadow:-12px 0 30px #0001 }
   .desk .settings-shell { flex-direction:column }
   .desk .settings-sidebar { flex-direction:row; position:static; width:100%; flex-wrap:nowrap; max-height:70px; flex:none }
-  .desk .settings-sidebar .desk-search { width:145px; flex:none; margin:0 }
+  .desk .settings-sidebar .desk-search { width:auto; flex:1; margin:0 }
   .desk .settings-sidebar-item { width:auto; white-space:nowrap; flex:none }
   .desk .package-market-layout { grid-template-columns:1fr }
 }
@@ -187,6 +195,9 @@ html.dark .desk [data-composer-send] { background:var(--ink); color:var(--paper)
 
 .desk .settings-section[hidden],.market-back { display:none }
 .desk .settings-content { min-width:0; max-width:980px }
+.desk [data-workspace-path] { margin:10px 0 16px; padding:10px 12px; background:var(--rail); border-radius:8px; overflow-wrap:anywhere }
+.desk [data-privacy-destinations] li { padding:12px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere }
+.desk [data-privacy-destinations] .helper-text { margin-top:12px }
 .desk .settings-content [data-settings-hint] { padding:8px 12px; background:var(--rail); border-radius:8px }
 .desk .package-market-list .package-market-item.is-active { color:var(--ink); border-color:var(--teal); background:var(--wash) }
 .desk .package-market-item { text-align:left; padding:14px; overflow-wrap:anywhere }

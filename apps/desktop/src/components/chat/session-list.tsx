@@ -170,7 +170,7 @@ export function SessionList() {
         <ul className="p-2">
           {visibleSessions.length === 0 ? (
             <li className="px-2 py-6 text-center text-xs text-muted-foreground">
-              {showArchived ? "没有已归档的会话" : "新建会话就能开始"}
+              {showArchived ? "没有已归档的会话" : "发送消息后，会话会显示在这里"}
             </li>
           ) : (
             ordered.map((session, index) => {

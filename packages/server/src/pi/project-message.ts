@@ -174,6 +174,7 @@ export function projectPiMessageRow(row: PiStoredMessageRow): MessageDto | undef
     ...(usage ? { usage } : {}),
     ...(toolCallId ? { toolCallId } : {}),
     ...(toolName ? { toolName } : {}),
+    ...(row.message.role === "toolResult" && row.message.isError ? { isError: true } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),
   };
 }

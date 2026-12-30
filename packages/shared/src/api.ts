@@ -91,6 +91,7 @@ export type MessageDto = {
   usage?: MessageUsage;
   toolCallId?: string;
   toolName?: string;
+  isError?: boolean;
   durationMs?: number;
 };
 

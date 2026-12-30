@@ -268,6 +268,16 @@ try {
   await expect(page.locator("[data-message-kind=assistant]")).toHaveCount(1000);
   await input.fill("长会话仍可输入");
   await expect(input).toHaveValue("长会话仍可输入");
+  await page.evaluate(() => {
+    const { store } = window.fixture;
+    store.setState({ run: { ...store.getState().run, status: "error", items: [
+      { kind: "error", id: "bad-model", message: "400: The supported API model names are example" },
+    ] } });
+  });
+  await page.getByRole("button", { name: "打开模型设置" }).click();
+  await expect(page.locator("#section-models")).toBeVisible();
+  await page.click('[data-nav="工作台"]');
+  await expect(input).toHaveValue("长会话仍可输入");
   expect(errors).toEqual([]);
   console.log("Workbench checks passed");
 } finally {

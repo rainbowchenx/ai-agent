@@ -170,6 +170,7 @@ describe("createBeforeToolCall", () => {
     expect(request).toMatchObject({
       type: "permission_request",
       runId: "run-1",
+      toolCallId: "call-1",
       toolName: "read_file",
       arguments: { path: "a.txt" },
     });

@@ -3,6 +3,7 @@ import { Glass } from "open-glass-ui";
 import { Button } from "@/components/ui/button";
 import { GlassSelect } from "@/components/ui/select";
 import { resolveTraceView } from "@/lib/trace-view";
+import { runStatusLabel } from "@/lib/run-status";
 import { useSessionStore } from "@/stores/session-store";
 import { Activity, GitBranch, X } from "lucide-react";
 import { TraceTimeline } from "./trace-timeline";
@@ -43,13 +44,14 @@ function formatRunUsage(usage: MessageUsage): string {
 }
 
 function formatRunLabel(createdAt: string, status: string): string {
+  const label = runStatusLabel(status);
   const date = new Date(createdAt);
   if (Number.isNaN(date.getTime())) {
-    return status;
+    return label;
   }
   const hh = String(date.getHours()).padStart(2, "0");
   const mm = String(date.getMinutes()).padStart(2, "0");
-  return `${hh}:${mm} · ${status}`;
+  return `${hh}:${mm} · ${label}`;
 }
 
 export function RunDetails() {
@@ -197,9 +199,7 @@ export function RunDetails() {
               ? [{ value: "", label: "暂无运行" }]
               : runOptions.map((item) => ({
                   value: item.runId,
-                  label: `${formatRunLabel(item.createdAt, item.status)}${
-                    run.runId === item.runId && run.status === "running" ? " · 进行中" : ""
-                  }`,
+                  label: formatRunLabel(item.createdAt, item.status),
                 }))
           }
           onValueChange={(next) => {

@@ -48,6 +48,7 @@ import {
   emptyProjection,
   isPendingQueueId,
   markRunDisconnected,
+  mergeRunHistory,
   projectionFromMessages,
   resolveAskUserLocally,
   resolvePermissionLocally,
@@ -130,6 +131,7 @@ type SessionStore = {
 };
 
 let socket: RunSocket | null = null;
+let awaitingStart: { owner: string; draft: Draft } | null = null;
 let navigation = 0;
 let evidenceRequest = 0;
 const pendingInterjections: Array<{ id: string; restoreStreaming: boolean; draft: Draft }> =
@@ -168,17 +170,10 @@ async function reloadSessionHistoryAfterRun(
       return;
     }
     const history = projectionFromMessages(selectedSessionId, session.messages);
-    const liveOnly = current.run.items.filter(
-      (item) =>
-        item.kind === "permission" ||
-        item.kind === "ask_user" ||
-        item.kind === "error" ||
-        item.kind === "compact",
-    );
     set({
       run: {
         ...history,
-        items: [...history.items, ...liveOnly],
+        items: mergeRunHistory(history.items, current.run.items),
         runId: current.run.runId,
         traceId: current.run.traceId,
         status: current.run.status,
@@ -291,6 +286,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       setApiAuthToken(auth.token);
       set({ baseUrl: auth.baseUrl });
       socket?.close();
+      awaitingStart = null;
       pendingInterjections.length = 0;
       socket = new RunSocket(
         () => get().baseUrl,
@@ -336,6 +332,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
           if (!shouldApplyRunEvent(run, event, selectedSessionId)) {
             return;
           }
+          if (event.type === "run_start" || event.type === "run_end") awaitingStart = null;
           set((state) => ({ run: applyRunEvent(state.run, event) }));
           if (event.type === "run_end") {
             pendingInterjections.length = 0;
@@ -345,6 +342,10 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
           }
         },
         () => {
+          if (awaitingStart) {
+            recoverDraft(awaitingStart.owner, awaitingStart.draft);
+            awaitingStart = null;
+          }
           const unknown = pendingInterjections.splice(0);
           const owner = get().selectedSessionId;
           if (owner) for (const request of unknown) recoverDraft(owner, request.draft);
@@ -355,10 +356,11 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         },
         () => auth.token,
         () => {
-          const selectedSessionId = get().selectedSessionId;
-          if (selectedSessionId && !get().reading) {
-            void get().selectSession(selectedSessionId);
-          }
+          // Refresh the owner without navigating away from a read-only preview,
+          // clearing the uncertainty notice or replaying a request.
+          if (!get().selectedSessionId || get().run.status === "running") return;
+          void reloadSessionHistoryAfterRun(get, set);
+          void get().refreshSessionRuns();
         },
       );
       socket.connect();
@@ -853,8 +855,11 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       error: null,
     }));
     try {
+      const draft = getDraft(selectedSessionId);
+      awaitingStart = draft.value.trim() === trimmed ? { owner: selectedSessionId, draft } : null;
       socket.sendRun(selectedSessionId, trimmed, { images, thinkingLevel });
     } catch (err) {
+      awaitingStart = null;
       set({
         run: previousRun,
         error: err instanceof Error ? err.message : String(err),

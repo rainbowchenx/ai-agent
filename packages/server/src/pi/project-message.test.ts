@@ -185,6 +185,14 @@ describe("projectPiMessageRow", () => {
     });
   });
 
+  it("preserves failed tool results for history", () => {
+    expect(projectPiMessageRow({
+      id: "failed", createdAt: "2026-12-27T00:00:00.000Z",
+      message: { role: "toolResult", toolCallId: "c1", toolName: "read_file",
+        content: [{ type: "text", text: "aborted" }], isError: true, timestamp: 1 },
+    })).toMatchObject({ toolCallId: "c1", isError: true });
+  });
+
   it("does not put thinking into distill text", () => {
     expect(
       projectPiMessageForDistill({

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { ChatItem } from "@/lib/apply-run-event";
 import { formatToolDuration } from "@/lib/tool-duration";
 import { cn } from "@/lib/utils";
@@ -8,12 +8,10 @@ export function ToolCard({
 }: {
   item: Extract<ChatItem, { kind: "tool" }>;
 }) {
-  const [open, setOpen] = useState(item.status === "running");
-  useEffect(() => {
-    if (item.status === "running") {
-      setOpen(true);
-    }
-  }, [item.status]);
+  const [expanded, setExpanded] = useState<boolean>();
+  const open = expanded ?? item.status === "running";
+  const status = item.status === "running" ? "执行中" : item.isError ? "未成功"
+    : item.result == null ? "未收到结果" : "已完成";
 
   return (
     <div
@@ -29,12 +27,12 @@ export function ToolCard({
       <button
         type="button"
         className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left"
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => setExpanded(!open)}
         aria-expanded={open}
       >
         <span className="font-mono text-xs">
           {item.name}
-          <span className="ml-2 text-muted-foreground">{item.status}</span>
+          <span className="ml-2 text-muted-foreground">{status}</span>
           {item.status === "done" && typeof item.durationMs === "number" ? (
             <span className="ml-2 text-muted-foreground" data-tool-duration>
               {formatToolDuration(item.durationMs)}
@@ -46,7 +44,7 @@ export function ToolCard({
       {open ? (
         <div className="space-y-2 border-t px-3 py-2">
           <div>
-            <div className="text-xs text-muted-foreground">arguments</div>
+            <div className="text-xs text-muted-foreground">调用参数</div>
             <pre className="overflow-x-auto text-xs">
               {JSON.stringify(item.arguments ?? {}, null, 2)}
             </pre>
@@ -54,7 +52,7 @@ export function ToolCard({
           {item.result != null ? (
             <div>
               <div className="text-xs text-muted-foreground">
-                {item.isError ? "error" : "result"}
+                {item.isError ? "错误信息" : "返回结果"}
               </div>
               <pre className="overflow-x-auto whitespace-pre-wrap text-xs">
                 {item.result}
@@ -62,13 +60,13 @@ export function ToolCard({
             </div>
           ) : item.progress ? (
             <div data-tool-progress>
-              <div className="text-xs text-muted-foreground">progress</div>
+              <div className="text-xs text-muted-foreground">当前进度</div>
               <pre className="overflow-x-auto whitespace-pre-wrap text-xs">
                 {item.progress}
               </pre>
             </div>
           ) : (
-            <div className="text-xs text-muted-foreground">执行中</div>
+            <div className="text-xs text-muted-foreground">{status}</div>
           )}
         </div>
       ) : null}

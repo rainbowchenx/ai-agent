@@ -79,6 +79,7 @@ export function createBeforeToolCall(
       onRequest: (request) => {
         opts.onEvent({
           type: "permission_request",
+          toolCallId: context.toolCall.id,
           runId: opts.runId,
           requestId: request.requestId,
           toolName: request.toolName,
