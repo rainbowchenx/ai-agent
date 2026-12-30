@@ -1,3 +1,4 @@
+import { WorkShell } from "./work-shell";
 import type { ReactNode } from "react";
 import {
   Brain,
@@ -44,6 +45,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
 
+  const modern = useUiStore((s) => s.modern);
+  if (modern) return <WorkShell>{children}</WorkShell>;
   return (
     <div
       className={`app-shell${sidebarOpen ? "" : " sidebar-collapsed"}`}

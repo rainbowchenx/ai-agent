@@ -91,16 +91,17 @@ export function PackageMarketPage() {
     <div className="package-market-page" data-package-market>
       <header className="package-market-header">
         <h1>工具市场</h1>
-        <p>浏览 Pi 包目录。本轮只安装含 skill 或 prompt 的 npm 包。</p>
+        <p>浏览 Pi 扩展。支持安装提供技能或提示词的 npm 包。</p>
       </header>
       <div className="package-market-toolbar">
         <input
+          aria-label="搜索工具包"
           data-package-search
           value={query}
           placeholder="搜索包名、简介或作者"
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
               setPage(1);
               void reload(1);
             }
@@ -112,6 +113,7 @@ export function PackageMarketPage() {
               key={item.label}
               type="button"
               className={type === item.id ? "btn btn-primary" : "btn"}
+              aria-pressed={type === item.id}
               onClick={() => setType(item.id)}
             >
               {item.label}
@@ -150,7 +152,13 @@ export function PackageMarketPage() {
                   ? "package-market-item is-active"
                   : "package-market-item"
               }
-              onClick={() => setSelected(item)}
+              aria-pressed={selected?.name === item.name}
+              onClick={() => {
+                setSelected(item);
+                if (window.matchMedia("(max-width: 1159px)").matches) {
+                  requestAnimationFrame(() => document.querySelector<HTMLElement>(".package-market-detail")?.focus());
+                }
+              }}
             >
               <strong>{item.name}</strong>
               <span>{item.description || "无简介"}</span>
@@ -194,7 +202,10 @@ export function PackageMarketPage() {
             </button>
           </div>
         </section>
-        <aside className="package-market-detail">
+        <aside className="package-market-detail" tabIndex={-1} aria-label="扩展详情">
+          <button type="button" className="market-back" onClick={() => {
+            document.querySelector<HTMLElement>(".package-market-item.is-active")?.focus();
+          }}>返回列表</button>
           {selected ? (
             <>
               <h2>{selected.name}</h2>

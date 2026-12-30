@@ -57,6 +57,10 @@ async function hydrateWindowMaterial(): Promise<void> {
 }
 
 type UiStore = {
+  modern: boolean;
+  toggleLayout: () => void;
+  drawer: boolean;
+  closeDrawer: () => void;
   view: AppView;
   theme: ThemeMode;
   settingsSection: string;
@@ -70,11 +74,18 @@ type UiStore = {
 };
 
 export const useUiStore = create<UiStore>((set) => ({
+  modern: true,
+  toggleLayout: () => set((state) => {
+    localStorage.setItem("agent2026.layout", state.modern ? "classic" : "modern");
+    return { modern: !state.modern, drawer: false, sidebarOpen: true };
+  }),
+  drawer: false,
+  closeDrawer: () => set({ drawer: false }),
   view: "workbench",
   theme: "system",
   settingsSection: "provider",
   sidebarOpen: true,
-  setView: (view) => set({ view }),
+  setView: (view) => set({ view, drawer: false }),
   setTheme: (theme) => {
     localStorage.setItem(THEME_KEY, theme);
     applyTheme(theme);
@@ -84,8 +95,11 @@ export const useUiStore = create<UiStore>((set) => ({
     });
   },
   setSettingsSection: (settingsSection) => set({ settingsSection }),
-  toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
+  toggleSidebar: () => set((state) => state.modern && window.matchMedia("(max-width: 959px)").matches
+    ? { drawer: !state.drawer }
+    : { sidebarOpen: !state.sidebarOpen }),
   hydrateTheme: () => {
+    set({ modern: localStorage.getItem("agent2026.layout") !== "classic" });
     const raw = localStorage.getItem(THEME_KEY) as ThemeMode | null;
     const theme =
       raw === "light" || raw === "dark" || raw === "system" ? raw : "system";

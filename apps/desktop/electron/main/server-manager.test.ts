@@ -196,7 +196,7 @@ describe("ServerManager", () => {
       );
     });
     const child = { pid: 99, on: vi.fn() };
-    const spawnImpl = vi.fn(() => child);
+    const spawnImpl = vi.fn((_command: string, _args: string[], _options: import("node:child_process").SpawnOptions) => child);
 
     const manager = new ServerManager({
       userDataDir: userData,

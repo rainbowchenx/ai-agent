@@ -1,11 +1,7 @@
+import { changeDraft, clearDraft, getDraft, restoreNext, useDraft } from "@/stores/drafts";
+import type { ReactNode, SetStateAction } from "react";
 import { ImagePlus, Paperclip } from "lucide-react";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-} from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Glass } from "open-glass-ui";
 import { Button } from "@/components/ui/button";
 import { QueueStrip } from "./queue-strip";
@@ -14,12 +10,7 @@ import {
   validateComposerImages,
   type ComposerImage,
 } from "@/lib/composer-images";
-import {
-  canRunCompact,
-  canShowCompact,
-  compactHint,
-  countUserTurns,
-} from "@/lib/compact-context";
+import { canRunCompact, canShowCompact, compactHint, countUserTurns } from "@/lib/compact-context";
 import { shouldSendOnEnter } from "@/lib/composer-enter";
 import { fetchPrompts, fetchSkills, listSessionFiles } from "@/lib/api";
 import {
@@ -34,18 +25,11 @@ import {
 } from "@/lib/composer-suggest";
 import type { InstalledPrompt, InstalledSkill } from "@agent2026/shared";
 import { canShowContinue } from "@/lib/continue-run";
-import {
-  findModelCapability,
-  modelSupportsImages,
-} from "@/lib/model-capability";
+import { findModelCapability, modelSupportsImages } from "@/lib/model-capability";
 import { useSessionStore } from "@/stores/session-store";
 
-function toWorkspaceRelative(
-  filePath: string,
-  workspaceRoot: string,
-): string | null {
-  const normalize = (value: string) =>
-    value.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+function toWorkspaceRelative(filePath: string, workspaceRoot: string): string | null {
+  const normalize = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   const file = normalize(filePath);
   const root = normalize(workspaceRoot);
   if (file === root) {
@@ -60,7 +44,7 @@ function toWorkspaceRelative(
     .replace(/\\/g, "/");
 }
 
-export function Composer() {
+export function Composer({ controls }: { controls?: (compact: ReactNode) => ReactNode }) {
   const selectedSessionId = useSessionStore((s) => s.selectedSessionId);
   const baseUrl = useSessionStore((s) => s.baseUrl);
   const status = useSessionStore((s) => s.run.status);
@@ -73,23 +57,24 @@ export function Composer() {
   const compactLockedTurns = useSessionStore((s) => s.compactLockedTurns);
   const items = useSessionStore((s) => s.run.items);
   const sessions = useSessionStore((s) => s.sessions);
-  const selectedWorkspace = sessions.find(
-    (item) => item.id === selectedSessionId,
-  )?.workspaceRoot;
+  const selectedWorkspace = sessions.find((item) => item.id === selectedSessionId)?.workspaceRoot;
   const sessionRuns = useSessionStore((s) => s.sessionRuns);
   const stopCurrentRun = useSessionStore((s) => s.stopCurrentRun);
   const interrupt = useSessionStore((s) => s.interrupt);
   const modelCapabilities = useSessionStore((s) => s.modelCapabilities);
   const currentModel = useSessionStore((s) => s.config?.agents.default.model);
-  const supportsImages = modelSupportsImages(
-    findModelCapability(modelCapabilities, currentModel),
-  );
-  const confirmInterruptContinue = useSessionStore(
-    (s) => s.confirmInterruptContinue,
-  );
-  const [value, setValue] = useState("");
-  const [cursor, setCursor] = useState(0);
-  const [images, setImages] = useState<ComposerImage[]>([]);
+  const supportsImages = modelSupportsImages(findModelCapability(modelCapabilities, currentModel));
+  const confirmInterruptContinue = useSessionStore((s) => s.confirmInterruptContinue);
+  const { draft, recover } = useDraft(selectedSessionId);
+  const { value, cursor, images } = draft;
+  const setValue = (next: SetStateAction<string>) => changeDraft(selectedSessionId, "value", next);
+  const setCursor = (next: SetStateAction<number>) =>
+    changeDraft(selectedSessionId, "cursor", next);
+  const setImages = (next: SetStateAction<ComposerImage[]>) =>
+    changeDraft(selectedSessionId, "images", next);
+  const [dismissed, setDismissed] = useState(false);
+  const creating = useSessionStore((s) => s.creating);
+  const createAndSelect = useSessionStore((s) => s.createAndSelect);
   const [files, setFiles] = useState<Array<{ path: string; kind: "file" }>>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [helpVisible, setHelpVisible] = useState(false);
@@ -98,6 +83,12 @@ export function Composer() {
   const [filesLoading, setFilesLoading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const node = textareaRef.current;
+    const pos = getDraft(selectedSessionId).cursor;
+    node?.setSelectionRange(pos, pos);
+    if (selectedSessionId && document.activeElement === document.body) node?.focus();
+  }, [selectedSessionId]);
   const running = status === "running";
   const userTurnCount = countUserTurns(items);
   const canContinue =
@@ -107,8 +98,7 @@ export function Composer() {
       status,
       latestRunStatus: sessionRuns[0]?.status,
     });
-  const compactLocked =
-    compactLockedTurns !== null && userTurnCount <= compactLockedTurns;
+  const compactLocked = compactLockedTurns !== null && userTurnCount <= compactLockedTurns;
   const compactInput = {
     selectedSessionId,
     status,
@@ -122,13 +112,14 @@ export function Composer() {
   const mention = findAtMention(value, cursor);
   const slashQuery = mention ? null : findSlashQuery(value);
   const commands =
-    slashQuery !== null
-      ? filterCommands(slashQuery, mergeComposerCommands(skills, prompts))
-      : [];
+    slashQuery !== null ? filterCommands(slashQuery, mergeComposerCommands(skills, prompts)) : [];
   const mentionOpen = Boolean(mention);
   const slashOpen = slashQuery !== null && commands.length > 0;
-  const suggestOpen = mentionOpen || slashOpen;
+  const suggestOpen = !dismissed && (mentionOpen || slashOpen);
   const suggestCount = mentionOpen ? files.length : commands.length;
+  useEffect(() => {
+    if (activeIndex >= suggestCount) setActiveIndex(0);
+  }, [activeIndex, suggestCount]);
 
   useEffect(() => {
     if (!baseUrl) {
@@ -153,7 +144,7 @@ export function Composer() {
     return () => {
       cancelled = true;
     };
-  }, [baseUrl, slashQuery, helpVisible]);
+  }, [baseUrl, slashQuery !== null, helpVisible]);
 
   useEffect(() => {
     if (!mention || !selectedSessionId || !baseUrl) {
@@ -187,11 +178,12 @@ export function Composer() {
   }
 
   function canSend() {
-    return Boolean(selectedSessionId) && (value.trim().length > 0 || images.length > 0);
+    return !creating && !compacting && (value.trim().length > 0 || images.length > 0);
   }
 
   function syncCursor(target: HTMLTextAreaElement) {
-    setCursor(target.selectionStart ?? target.value.length);
+    const pos = target.selectionStart ?? target.value.length;
+    if (getDraft(selectedSessionId).cursor !== pos) setCursor(pos);
   }
 
   async function onPickFiles(fileList: FileList | null) {
@@ -199,10 +191,12 @@ export function Composer() {
       return;
     }
     try {
-      const next = [...images];
+      const added: ComposerImage[] = [];
       for (const file of Array.from(fileList)) {
-        next.push(await fileToAttachment(file));
+        added.push(await fileToAttachment(file));
       }
+      if (!textareaRef.current) return;
+      const next = [...getDraft(selectedSessionId).images, ...added];
       const error = validateComposerImages(next);
       if (error) {
         useSessionStore.setState({ error });
@@ -218,9 +212,7 @@ export function Composer() {
   }
 
   function clearComposer() {
-    setValue("");
-    setCursor(0);
-    setImages([]);
+    clearDraft(selectedSessionId);
     setFiles([]);
     setHelpVisible(false);
   }
@@ -258,7 +250,11 @@ export function Composer() {
       return;
     }
     const ok = await compactCurrentSession();
-    if (ok) {
+    if (
+      ok &&
+      getDraft(selectedSessionId).value === value &&
+      getDraft(selectedSessionId).images === images
+    ) {
       clearComposer();
     }
   }
@@ -314,6 +310,25 @@ export function Composer() {
     if (running && !runId) {
       return;
     }
+    if (!selectedSessionId) {
+      void createAndSelect().then((created) => {
+        const state = useSessionStore.getState();
+        const id = state.selectedSessionId;
+        if (!created || !id) return;
+        const current = getDraft(id);
+        if (current.value !== value || current.images !== images) return;
+        if (state.sessions.find((session) => session.id === id)?.workspaceBound === false) return;
+        if (sendMessage(value, payloadImages())) clearDraft(id);
+      });
+      return;
+    }
+    if (
+      !running &&
+      sessions.find((item) => item.id === selectedSessionId)?.workspaceBound === false
+    ) {
+      useSessionStore.setState({ error: "请先绑定工作区，输入内容已保留。" });
+      return;
+    }
     if (!sendMessage(value, payloadImages())) {
       return;
     }
@@ -334,12 +349,11 @@ export function Composer() {
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (suggestOpen) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
-        setActiveIndex((current) =>
-          suggestCount === 0 ? 0 : (current + 1) % suggestCount,
-        );
+        setActiveIndex((current) => (suggestCount === 0 ? 0 : (current + 1) % suggestCount));
         return;
       }
       if (event.key === "ArrowUp") {
@@ -352,7 +366,8 @@ export function Composer() {
       if (event.key === "Escape") {
         event.preventDefault();
         setFiles([]);
-        setValue((current) => current);
+        event.stopPropagation();
+        setDismissed(true);
         return;
       }
       if (shouldSendOnEnter(event) && suggestCount > 0) {
@@ -368,18 +383,41 @@ export function Composer() {
     event.currentTarget.form?.requestSubmit();
   }
 
-  return (
-    <Glass as="div" className="composer-dock" material="regular">
-    <form
-      data-composer
-      onSubmit={onSubmit}
-      className="composer-form"
-    >
-      {interrupt ? (
-        <div
-          className="flex min-w-0 flex-wrap items-center gap-2 text-sm"
-          data-interrupt-banner
+  const compactAction =
+    canCompact && !interrupt ? (
+      <>
+        <Button
+          type="button"
+          variant="secondary"
+          data-compact-context
+          disabled={!compactReady}
+          onClick={() => {
+            void compactCurrentSession();
+          }}
         >
+          压缩上下文
+        </Button>
+        {compactDisabledHint ? (
+          <span data-compact-hint className="text-xs text-muted-foreground">
+            {compactDisabledHint}
+          </span>
+        ) : null}
+      </>
+    ) : null;
+
+  const form = (
+    <form data-composer onSubmit={onSubmit} className="composer-form">
+      {recover.length > 0 && (
+        <button
+          type="button"
+          className="draft-recover"
+          onClick={() => restoreNext(selectedSessionId)}
+        >
+          找回未确认的消息（{recover.length}）
+        </button>
+      )}
+      {interrupt ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm" data-interrupt-banner>
           <span>
             上次运行已中断（
             {interrupt.reason === "disconnected"
@@ -401,7 +439,7 @@ export function Composer() {
           </Button>
         </div>
       ) : null}
-      {!interrupt && (canContinue || canCompact) ? (
+      {!interrupt && (canContinue || (canCompact && !controls)) ? (
         <div className="flex min-w-0 items-center gap-2">
           {canContinue ? (
             <Button
@@ -414,26 +452,7 @@ export function Composer() {
               继续
             </Button>
           ) : null}
-          {canCompact ? (
-            <>
-              <Button
-                type="button"
-                variant="secondary"
-                data-compact-context
-                disabled={!compactReady}
-                onClick={() => {
-                  void compactCurrentSession();
-                }}
-              >
-                压缩上下文
-              </Button>
-              {compactDisabledHint ? (
-                <span data-compact-hint className="text-xs text-muted-foreground">
-                  {compactDisabledHint}
-                </span>
-              ) : null}
-            </>
-          ) : null}
+          {!controls && compactAction}
         </div>
       ) : null}
       {helpVisible ? (
@@ -447,15 +466,11 @@ export function Composer() {
             <button
               key={`${image.name}-${index}`}
               type="button"
+              aria-label={"移除图片 " + image.name}
               className="composer-preview"
-              onClick={() =>
-                setImages((current) => current.filter((_, i) => i !== index))
-              }
+              onClick={() => setImages((current) => current.filter((_, i) => i !== index))}
             >
-              <img
-                alt={image.name}
-                src={`data:${image.mimeType};base64,${image.data}`}
-              />
+              <img alt={image.name} src={`data:${image.mimeType};base64,${image.data}`} />
             </button>
           ))}
         </div>
@@ -514,19 +529,33 @@ export function Composer() {
         <textarea
           ref={textareaRef}
           data-composer-input
+          aria-label="消息"
+          onPaste={(event) => {
+            if (
+              supportsImages &&
+              Array.from(event.clipboardData.files).some((file) => file.type.startsWith("image/"))
+            ) {
+              event.preventDefault();
+              void onPickFiles(event.clipboardData.files);
+            }
+          }}
           className="composer-input"
           rows={2}
           value={value}
           onChange={(e) => {
+            setDismissed(false);
             setValue(e.target.value);
             syncCursor(e.target);
             setHelpVisible(false);
           }}
+          onSelect={(e) => syncCursor(e.currentTarget)}
           onClick={(e) => syncCursor(e.currentTarget)}
           onKeyUp={(e) => syncCursor(e.currentTarget)}
           onKeyDown={onKeyDown}
-          disabled={!selectedSessionId}
-          placeholder={selectedSessionId ? "发给 Agent… Enter 发送，Shift+Enter 换行，@ 引用文件，/ 命令" : "先新建或选择会话"}
+          disabled={creating}
+          placeholder={
+            selectedSessionId ? "继续提问，@ 引用文件，/ 使用命令" : "想做什么？发送时创建会话"
+          }
         />
         <div className="composer-toolbar">
           <input
@@ -562,7 +591,7 @@ export function Composer() {
               void (async () => {
                 try {
                   const picked = await window.agentDesktop.pickWorkspaceFiles();
-                  if (picked.length === 0) {
+                  if (!textareaRef.current || picked.length === 0) {
                     return;
                   }
                   if (!selectedWorkspace) {
@@ -593,6 +622,7 @@ export function Composer() {
           >
             <Paperclip aria-hidden />
           </Button>
+          {controls?.(compactAction)}
           <div className="composer-toolbar-spacer" />
           {running ? (
             <Button
@@ -615,16 +645,18 @@ export function Composer() {
           >
             停止
           </Button>
-          <Button
-            type="submit"
-            data-composer-send
-            disabled={!canSend() || (running && !runId)}
-          >
+          <Button type="submit" data-composer-send disabled={!canSend() || (running && !runId)}>
             {running ? "插话" : "发送"}
           </Button>
         </div>
       </div>
     </form>
+  );
+  return controls ? (
+    <div className="composer-dock">{form}</div>
+  ) : (
+    <Glass as="div" className="composer-dock" material="regular">
+      {form}
     </Glass>
   );
 }

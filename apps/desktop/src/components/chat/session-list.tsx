@@ -1,3 +1,5 @@
+import { useUiStore } from "@/stores/ui-store";
+import { Ellipsis, FilePlus2 } from "lucide-react";
 import { Archive, Download, Pencil, Pin, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -18,7 +20,9 @@ import { useSessionStore } from "@/stores/session-store";
 
 export function SessionList() {
   const sessions = useSessionStore((s) => s.sessions);
-  const selectedSessionId = useSessionStore((s) => s.selectedSessionId);
+  const modern = useUiStore((s) => s.modern);
+  const go = useUiStore((s) => s.setView);
+  const selectedSessionId = useSessionStore((s) => s.reading?.id ?? s.selectedSessionId);
   const runStatus = useSessionStore((s) => s.run.status);
   const runSessionId = useSessionStore((s) => s.run.sessionId);
   const selectSession = useSessionStore((s) => s.selectSession);
@@ -45,13 +49,17 @@ export function SessionList() {
     if (!menu) {
       return;
     }
+    const trigger = document.activeElement as HTMLElement | null;
     const close = () => setMenu(null);
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
+        trigger?.focus();
         close();
       }
     };
     const timer = window.setTimeout(() => {
+      document.querySelector<HTMLButtonElement>("[data-session-menu] button")?.focus();
       window.addEventListener("click", close);
     }, 0);
     window.addEventListener("keydown", onKey);
@@ -69,6 +77,15 @@ export function SessionList() {
       ),
     [sessions, showArchived],
   );
+  const group = (session: typeof sessions[number]) =>
+    session.pinned ? "置顶" : session.workspaceRoot || "其他会话";
+  const groups = new Map<string, typeof sessions>();
+  for (const session of visibleSessions) {
+    const name = group(session);
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name)!.push(session);
+  }
+  const ordered = modern ? Array.from(groups.values()).flat() : visibleSessions;
   const pendingDelete = sessions.find((session) => session.id === pendingDeleteId);
 
   const startRename = (sessionId: string, currentTitle?: string) => {
@@ -96,8 +113,7 @@ export function SessionList() {
     setDraftTitle("");
   };
 
-  return (
-    <Glass as="aside" className="panel" material="regular" data-session-list="">
+  const content = <>
       <div className="panel-header">
         <h2 className="panel-title">{showArchived ? "已归档" : "会话"}</h2>
         <div className="session-list-header-actions">
@@ -112,8 +128,8 @@ export function SessionList() {
           </button>
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
-              <Button size="sm" data-session-create>
-                新建
+              <Button size="sm" title="新建并命名" aria-label="新建并命名" disabled={runStatus === "running"} data-session-create>
+                {modern ? <FilePlus2 /> : "新建"}
               </Button>
             </DialogTrigger>
             <DialogContent>
@@ -135,6 +151,7 @@ export function SessionList() {
                         if (!ok) {
                           return;
                         }
+                        go("workbench");
                         setTitle("");
                         setOpen(false);
                         setShowArchived(false);
@@ -156,7 +173,7 @@ export function SessionList() {
               {showArchived ? "没有已归档的会话" : "新建会话就能开始"}
             </li>
           ) : (
-            visibleSessions.map((session) => {
+            ordered.map((session, index) => {
               const selected = selectedSessionId === session.id;
               const editing = editingId === session.id;
               const running =
@@ -164,6 +181,10 @@ export function SessionList() {
                 (runSessionId ?? selectedSessionId) === session.id;
               return (
                 <li key={session.id}>
+                  {modern && (index === 0 || group(session) !== group(ordered[index-1])) &&
+                    <div className="project-label" title={group(session)}>
+                      {group(session).split(/[\\/]/).filter(Boolean).pop() || group(session)}
+                    </div>}
                   <div
                     className={`session-row mb-1 ${selected ? "active" : ""}${
                       running ? " running" : ""
@@ -172,7 +193,7 @@ export function SessionList() {
                     data-session-pinned={session.pinned ? "" : undefined}
                     onContextMenu={(event) => {
                       event.preventDefault();
-                      void selectSession(session.id);
+                      if (!modern) void selectSession(session.id);
                       setMenu({
                         sessionId: session.id,
                         x: event.clientX,
@@ -217,7 +238,8 @@ export function SessionList() {
                         type="button"
                         data-session-item
                         data-session-id={session.id}
-                        onClick={() => void selectSession(session.id)}
+                        title={session.title || "未命名会话"}
+                        onClick={() => { go("workbench"); void selectSession(session.id); }}
                         className={`session-item min-w-0 flex-1 rounded-md px-2 py-2 text-left text-sm ${
                           selected ? "active" : ""
                         }`}
@@ -234,6 +256,10 @@ export function SessionList() {
                         ) : null}
                       </button>
                     )}
+                    {modern && !editing && <button aria-label="会话操作" className="row-more" onClick={(event) => {
+                      const box = event.currentTarget.getBoundingClientRect();
+                      setMenu({ sessionId: session.id, x: box.left, y: box.bottom });
+                    }}><Ellipsis /></button>}
                     <div className="session-row-actions">
                       <button
                         type="button"
@@ -349,16 +375,15 @@ export function SessionList() {
         <div
           className="session-menu"
           data-session-menu
-          style={{ left: menu.x, top: menu.y }}
+          style={{ left: Math.min(menu.x, window.innerWidth - 180), top: Math.min(menu.y, window.innerHeight - 236) }}
           role="menu"
         >
           <button
             type="button"
             role="menuitem"
             onClick={() => {
-              setEditingId(menu.sessionId);
               const current = sessions.find((item) => item.id === menu.sessionId);
-              setDraftTitle(current?.title ?? "");
+              startRename(menu.sessionId, current?.title);
               setMenu(null);
             }}
           >
@@ -414,6 +439,7 @@ export function SessionList() {
         </div>,
         document.body,
       ) : null}
-    </Glass>
-  );
+    </>;
+  return modern ? <aside className="panel" data-session-list="">{content}</aside> :
+    <Glass as="aside" className="panel" material="regular" data-session-list="">{content}</Glass>;
 }

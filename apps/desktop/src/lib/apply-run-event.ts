@@ -449,7 +449,7 @@ export function rollbackOptimisticQueueItem(
 export function appendUserMessage(
   state: RunProjection,
   content: string,
-  id = crypto.randomUUID(),
+  id: string = crypto.randomUUID(),
   images?: ImageAttachment[],
 ): RunProjection {
   const items = state.items.slice();

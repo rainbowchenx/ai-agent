@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { ChatItem } from "@/lib/apply-run-event";
 import { renderAssistantMarkdown } from "@/lib/assistant-markdown";
 import type { MessageUsage } from "@agent2026/shared";
@@ -36,6 +37,8 @@ export function MessageBubble({
   ) => void;
   onAnswerAskUser?: (requestId: string, answer: string) => void;
 }) {
+  const markdown = useMemo(() =>
+    item.kind === "assistant" ? renderAssistantMarkdown(item.content) : "", [item]);
   if (item.kind === "compact") {
     return (
       <div
@@ -59,6 +62,7 @@ export function MessageBubble({
         className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive-foreground"
       >
         {item.message}
+        {item.nextStep && <p>{item.nextStep}</p>}
       </div>
     );
   }
@@ -121,7 +125,7 @@ export function MessageBubble({
             data-message-markdown
             className="message-markdown"
             dangerouslySetInnerHTML={{
-              __html: renderAssistantMarkdown(item.content),
+              __html: markdown,
             }}
           />
         ) : (

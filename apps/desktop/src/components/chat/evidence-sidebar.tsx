@@ -33,6 +33,7 @@ export function EvidenceSidebar({
           关闭
         </button>
       </div>
+      {preview.stale && <p className="stale-note" role="status">文件已变更，请重新核对后再使用这条结论。</p>}
       <pre
         data-evidence-preview
         className="overflow-auto whitespace-pre-wrap p-3 text-xs"

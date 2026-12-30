@@ -69,7 +69,9 @@ test("launches desktop, starts the local server, and opens settings", async () =
   await window.locator('[data-nav="工具市场"]').click();
   await expect(window.locator("[data-package-market]")).toBeVisible();
   await window.locator('[data-nav="工作台"]').click();
+  await window.locator(".reasoning summary").click();
   await expect(window.locator("[data-context-window]")).toBeVisible();
+  await window.keyboard.press("Escape");
   await expect
     .poll(async () => {
       const auth = await window.evaluate(() => window.agentDesktop.getServerAuth());
@@ -105,9 +107,12 @@ test("keeps the composer usable while Trace is open", async () => {
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.setSize(1100, 800);
   });
+  await window.locator("[data-trace-close]").click();
   await createSession(window, `e2e-trace-narrow-${Date.now()}`);
   await window.locator("[data-trace-toggle]").click();
   await expect(window.locator("[data-trace-panel]")).toBeVisible();
+  await window.keyboard.press("Escape");
+  await expect(window.locator("[data-trace-panel]")).toHaveCount(0);
   await window.locator("[data-composer-input]").fill("Reply with exactly: E2E_TRACE_NARROW_OK");
   await window.locator("[data-composer-send]").click({ timeout: 5_000 });
   await waitForRunStatus(window, "completed");
@@ -328,12 +333,14 @@ test("MCP ask_all allow and deny work for namespaced tools", async () => {
 
 test("shows compact context after more than four turns", async () => {
   const sessionId = await createSession(window, `e2e-compact-${Date.now()}`);
+  await window.locator(".reasoning summary").click();
   await expect(window.locator("[data-compact-context]")).toBeVisible();
   await expect(window.locator("[data-compact-context]")).toBeDisabled();
   await expect(window.locator("[data-compact-hint]")).toContainText("再完成");
   appendTurnHistory(sessionId, 5);
   await reselectSession(window, sessionId);
   await expect(window.locator("[data-chat-list]")).toContainText("E2E_TURN_USER_5");
+  await window.locator(".reasoning summary").click();
   await expect(window.locator("[data-compact-context]")).toBeVisible();
   await expect(window.locator("[data-compact-context]")).toBeEnabled();
   await expect(window.locator("[data-continue-run]")).toHaveCount(0);
@@ -478,7 +485,8 @@ test("renames a session from the session list", async () => {
     `[data-session-item][data-session-id="${sessionId}"]`,
   );
   await item.hover();
-  await item.locator("xpath=ancestor::div[contains(@class,'session-row')]").locator("[data-session-rename]").click();
+  await item.click({ button: "right" });
+  await window.locator("[data-session-menu]").getByRole("menuitem", { name: "重命名", exact: true }).click();
   await window.locator("[data-session-rename-input]").fill(renamed);
   await window.locator("[data-session-rename-input]").press("Enter");
   await expect(window.locator("[data-session-list]")).toContainText(renamed);
@@ -496,10 +504,8 @@ test("pins archives and exports a session from the session list", async () => {
     `[data-session-item][data-session-id="${firstId}"]`,
   );
   await firstItem.hover();
-  await firstItem
-    .locator("xpath=ancestor::div[contains(@class,'session-row')]")
-    .locator("[data-session-pin]")
-    .click();
+  await firstItem.click({ button: "right" });
+  await window.locator("[data-session-menu]").getByRole("menuitem", { name: "置顶", exact: true }).click();
   await expect(window.locator("[data-session-list] [data-session-item]").first()).toHaveAttribute(
     "data-session-id",
     firstId,
@@ -508,18 +514,14 @@ test("pins archives and exports a session from the session list", async () => {
   const exportPath = join(tmpdir(), `e2e-session-${Date.now()}.md`);
   await stubSaveDialog(app, exportPath, "allow");
   await firstItem.hover();
-  await firstItem
-    .locator("xpath=ancestor::div[contains(@class,'session-row')]")
-    .locator("[data-session-export]")
-    .click();
+  await firstItem.click({ button: "right" });
+  await window.locator("[data-session-menu]").getByRole("menuitem", { name: "导出", exact: true }).click();
   await expect.poll(() => existsSync(exportPath)).toBe(true);
   expect(readFileSync(exportPath, "utf8")).toContain(first);
 
   await firstItem.hover();
-  await firstItem
-    .locator("xpath=ancestor::div[contains(@class,'session-row')]")
-    .locator("[data-session-archive]")
-    .click();
+  await firstItem.click({ button: "right" });
+  await window.locator("[data-session-menu]").getByRole("menuitem", { name: "归档", exact: true }).click();
   await expect(
     window.locator(`[data-session-item][data-session-id="${firstId}"]`),
   ).toHaveCount(0);
@@ -560,7 +562,8 @@ test("deletes a session after confirm", async () => {
     `[data-session-item][data-session-id="${sessionId}"]`,
   );
   await item.hover();
-  await item.locator("xpath=ancestor::div[contains(@class,'session-row')]").locator("[data-session-delete]").click();
+  await item.click({ button: "right" });
+  await window.locator("[data-session-menu]").getByRole("menuitem", { name: "删除", exact: true }).click();
   await expect(window.locator("[data-session-delete-confirm]")).toBeVisible();
   await window.locator("[data-session-delete-confirm]").click();
   await expect(

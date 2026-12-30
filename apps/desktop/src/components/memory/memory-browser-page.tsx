@@ -265,8 +265,8 @@ export function MemoryBrowserPage() {
     return (
       <div className="memory-browser">
         <div className="memory-browser-empty">
-          <h1>记忆系统暂不可用</h1>
-          <p>OpenViking 未就绪</p>
+          <h1>长期记忆暂不可用</h1>
+          <p>OpenViking 未就绪。你仍可返回工作台继续对话。</p>
           {ovReason ? <p className="memory-browser-muted">{ovReason}</p> : null}
           <button
             type="button"

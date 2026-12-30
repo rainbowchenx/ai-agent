@@ -140,7 +140,7 @@ export function PermissionCard({
             拒绝
           </button>
         </div>
-        {!pending ? (
+        {item.status !== "pending" ? (
           <div className="permission-card-result" data-permission-result>
             {STATUS_LABEL[item.status]}
           </div>

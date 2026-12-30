@@ -162,7 +162,6 @@ export function parseRunEvent(raw: string): RunEvent | null {
 
 export class RunSocket {
   private ws: WebSocket | null = null;
-  private queue: string[] = [];
   private closed = true;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private openedOnce = false;
@@ -232,10 +231,8 @@ export class RunSocket {
       this.ws.send(payload);
       return;
     }
-    this.queue.push(payload);
-    if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
-      this.open();
-    }
+    // Never replay an action or an approval into a replacement connection.
+    throw new Error("连接尚未就绪，请稍后重试");
   }
 
   close(): void {
@@ -246,7 +243,6 @@ export class RunSocket {
     }
     this.ws?.close();
     this.ws = null;
-    this.queue = [];
   }
 
   private open(): void {
@@ -260,16 +256,13 @@ export class RunSocket {
       if (this.ws !== socket) {
         return;
       }
-      for (const payload of this.queue) {
-        socket.send(payload);
-      }
-      this.queue = [];
       if (this.openedOnce) {
         this.onReconnect?.();
       }
       this.openedOnce = true;
     };
     socket.onmessage = (event) => {
+      if (this.ws !== socket || this.closed) return;
       const parsed = parseRunEvent(String(event.data));
       if (parsed) {
         this.onEvent(parsed);

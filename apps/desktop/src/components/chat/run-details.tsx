@@ -153,8 +153,10 @@ export function RunDetails() {
         </button>
       </div>
 
-      <div className="trace-meta" data-trace-meta>
-        <span data-run-id>runId: {meta.runId ?? "—"}</span>
+      <details className="trace-diagnostics">
+        <summary>运行信息与用量</summary>
+        <div className="trace-meta" data-trace-meta>
+          <span data-run-id>runId: {meta.runId ?? "—"}</span>
         <span data-trace-id>traceId: {meta.traceId ?? "—"}</span>
         <span data-run-status>status: {meta.status}</span>
         <span data-task-outcome>
@@ -164,6 +166,7 @@ export function RunDetails() {
           <span data-run-usage>{formatRunUsage(runUsage)}</span>
         ) : null}
       </div>
+      </details>
       {runUsage ? (
         <div className="trace-usage-card">
           <UsageMeter usage={runUsage} />
@@ -181,7 +184,7 @@ export function RunDetails() {
 
       <div className="trace-run-switcher" data-trace-run-switcher>
         <label className="sr-only" htmlFor="trace-run-select">
-          选择 run
+          选择运行记录
         </label>
         <GlassSelect
           id="trace-run-select"
@@ -191,11 +194,11 @@ export function RunDetails() {
           disabled={runOptions.length === 0}
           options={
             runOptions.length === 0
-              ? [{ value: "", label: "暂无 run" }]
+              ? [{ value: "", label: "暂无运行" }]
               : runOptions.map((item) => ({
                   value: item.runId,
                   label: `${formatRunLabel(item.createdAt, item.status)}${
-                    run.runId === item.runId ? " · live" : ""
+                    run.runId === item.runId && run.status === "running" ? " · 进行中" : ""
                   }`,
                 }))
           }

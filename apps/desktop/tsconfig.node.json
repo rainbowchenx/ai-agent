@@ -4,7 +4,7 @@
     "composite": true,
     "types": ["electron-vite/node"],
     "noEmit": true,
-    "declaration": false,
+    "declaration": true,
     "declarationMap": false
   },
   "include": [

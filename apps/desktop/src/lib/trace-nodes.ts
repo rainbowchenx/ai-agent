@@ -53,9 +53,9 @@ function findOpenTools(nodes: TraceNode[]): Extract<TraceNode, { kind: "tool" }>
 function updateNode(
   nodes: TraceNode[],
   id: string,
-  patch: Partial<TraceNode>,
+  patch: { status: SpanStatus; summary?: string },
 ): TraceNode[] {
-  return nodes.map((node) => (node.id === id ? { ...node, ...patch } : node));
+  return nodes.map((node) => (node.id === id && "status" in node ? { ...node, ...patch } : node));
 }
 
 function finalizeOpenGeneration(

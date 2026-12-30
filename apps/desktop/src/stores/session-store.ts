@@ -1,3 +1,4 @@
+import { deleteDraft, getDraft, moveNewDraft, recoverDraft, type Draft } from "./drafts";
 import type {
   AppConfig,
   GetRunTraceResponse,
@@ -59,6 +60,9 @@ import { RunSocket } from "@/lib/ws-client";
 type SessionRunSummary = ListSessionRunsResponse["runs"][number];
 
 type SessionStore = {
+  reading: { id: string; items: RunProjection["items"] } | null;
+  creating: boolean;
+  returnToRun: () => void;
   baseUrl: string;
   health: string;
   config: AppConfig | null;
@@ -126,7 +130,9 @@ type SessionStore = {
 };
 
 let socket: RunSocket | null = null;
-const pendingInterjections: Array<{ id: string; restoreStreaming: boolean }> =
+let navigation = 0;
+let evidenceRequest = 0;
+const pendingInterjections: Array<{ id: string; restoreStreaming: boolean; draft: Draft }> =
   [];
 
 function lastAssistantWasStreaming(run: RunProjection): boolean {
@@ -157,7 +163,7 @@ async function reloadSessionHistoryAfterRun(
     const current = get();
     if (
       current.selectedSessionId !== selectedSessionId ||
-      current.run.runId !== run.runId
+      current.run.runId !== run.runId || current.run.status === "running"
     ) {
       return;
     }
@@ -183,13 +189,11 @@ async function reloadSessionHistoryAfterRun(
       },
       report: session.report ?? null,
       evidence: session.evidence ?? [],
-      mainView: session.report ? "result" : current.mainView,
+      mainView: session.report ? (current.report?.version === session.report.version ? current.mainView : "result") : "chat",
       interrupt: session.interrupt ?? null,
     });
   } catch {
     // Keep the live projection if history reload fails.
-  } finally {
-    pendingInterjections.length = 0;
   }
 }
 
@@ -253,6 +257,12 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   health: "checking…",
   config: null,
   sessions: [],
+  reading: null,
+  creating: false,
+  returnToRun: () => {
+    navigation++;
+    set({ reading: null });
+  },
   selectedSessionId: null,
   thinkingLevel: "off",
   modelCapabilities: [],
@@ -311,6 +321,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             (run.runId === null || event.runId === run.runId)
           ) {
             const pending = pendingInterjections.shift();
+            if (pending) recoverDraft(selectedSessionId, pending.draft);
             set({
               run: rollbackOptimisticQueueItem(
                 run,
@@ -327,18 +338,25 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
           }
           set((state) => ({ run: applyRunEvent(state.run, event) }));
           if (event.type === "run_end") {
-            void get().refreshSessions();
+            pendingInterjections.length = 0;
+            void get().refreshSessions().catch(() => set({ error: "会话列表刷新失败，请稍后重试。" }));
             void get().refreshSessionRuns();
             void reloadSessionHistoryAfterRun(get, set);
           }
         },
         () => {
-          set((state) => ({ run: markRunDisconnected(state.run) }));
+          const unknown = pendingInterjections.splice(0);
+          const owner = get().selectedSessionId;
+          if (owner) for (const request of unknown) recoverDraft(owner, request.draft);
+          set((state) => ({
+            run: markRunDisconnected(state.run),
+            error: state.run.status === "running" ? "连接中断，操作结果待确认。恢复连接后请先核对记录。" : state.error,
+          }));
         },
         () => auth.token,
         () => {
           const selectedSessionId = get().selectedSessionId;
-          if (selectedSessionId) {
+          if (selectedSessionId && !get().reading) {
             void get().selectSession(selectedSessionId);
           }
         },
@@ -380,6 +398,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     }
     try {
       const response = await listSessionRuns(baseUrl, selectedSessionId);
+      if (get().selectedSessionId !== selectedSessionId || get().run.runId !== run.runId) return;
       set({ sessionRuns: response.runs, sessionRunsError: null });
       const liveId = run.runId;
       const { selectedTraceRunId } = get();
@@ -387,6 +406,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         await get().selectTraceRun(response.runs[0].runId);
       }
     } catch (err) {
+      if (get().selectedSessionId !== selectedSessionId) return;
       set({
         sessionRunsError:
           err instanceof Error ? err.message : "无法加载运行列表",
@@ -548,6 +568,13 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   },
 
   createAndSelect: async (title) => {
+    if (get().creating) return false;
+    if (get().run.status === "running") {
+      set({ error: "当前任务仍在运行，可先查阅历史，结束后再新建。" });
+      return false;
+    }
+    const token = ++navigation;
+    set({ creating: true });
     try {
       const { baseUrl } = get();
       if (!baseUrl) {
@@ -555,14 +582,18 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       }
       const created = await createSession(baseUrl, title);
       await get().refreshSessions();
+      if (token !== navigation || get().run.status === "running") return false;
       await get().selectSession(created.id);
-      set({ error: null });
+      if (get().selectedSessionId !== created.id) return false;
+      moveNewDraft(created.id);
       return true;
     } catch (err) {
       set({
         error: err instanceof Error ? err.message : String(err),
       });
       return false;
+    } finally {
+      set({ creating: false });
     }
   },
 
@@ -613,14 +644,14 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       }
       await patchSession(baseUrl, id, { archived });
       await get().refreshSessions();
-      if (archived && selectedSessionId === id) {
+      if (archived && get().selectedSessionId === id) {
         const next = get().sessions.find((session) => !session.archived);
         if (next) {
           await get().selectSession(next.id);
         } else {
           pendingInterjections.length = 0;
           set({
-            selectedSessionId: null,
+            selectedSessionId: null, report: null, evidence: [], preview: null, mainView: "chat", interrupt: null,
             run: emptyProjection(),
             selectedTraceRunId: null,
             sessionRuns: [],
@@ -666,9 +697,15 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       if (!baseUrl) {
         throw new Error("Server base URL 未就绪，请打开「设置」查看 health");
       }
+      if (get().run.status === "running" && get().selectedSessionId === id) {
+        throw new Error("运行中的会话不能删除");
+      }
       await deleteSessionRequest(baseUrl, id);
+      navigation++;
+      deleteDraft(id);
+      if (get().reading?.id === id) set({ reading: null });
       await get().refreshSessions();
-      if (selectedSessionId !== id) {
+      if (get().selectedSessionId !== id) {
         set({ error: null });
         return true;
       }
@@ -680,7 +717,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       }
       pendingInterjections.length = 0;
       set({
-        selectedSessionId: null,
+        selectedSessionId: null, report: null, evidence: [], preview: null, mainView: "chat", interrupt: null,
         run: emptyProjection(),
         selectedTraceRunId: null,
         sessionRuns: [],
@@ -698,23 +735,26 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   },
 
   selectSession: async (id) => {
-    pendingInterjections.length = 0;
+    const token = ++navigation;
     try {
       const { baseUrl, selectedSessionId, run } = get();
-      if (
-        selectedSessionId &&
-        selectedSessionId !== id &&
-        run.status === "running" &&
-        run.runId
-      ) {
-        try {
-          await stopRun(baseUrl, run.runId);
-        } catch {
-          // Best-effort: still switch session even if stop fails.
-        }
+      if (run.status === "running" && selectedSessionId === id) {
+        set({ reading: null });
+        return;
       }
       const session = await getSession(baseUrl, id);
+      if (navigation !== token) return;
+      if (get().run.status === "running") {
+        // Keep the active projection, pending acknowledgements and WS subscription intact.
+        if (id !== get().selectedSessionId) {
+          set({ reading: { id, items: projectionFromMessages(id, session.messages).items }, error: null });
+        }
+        return;
+      }
+      pendingInterjections.length = 0;
+      evidenceRequest++;
       set({
+        reading: null,
         selectedSessionId: id,
         run: projectionFromMessages(id, session.messages),
         selectedTraceRunId: null,
@@ -732,6 +772,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       });
       await get().refreshSessionRuns();
     } catch (err) {
+      if (token !== navigation) return;
       set({
         error: err instanceof Error ? err.message : String(err),
       });
@@ -749,6 +790,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   },
 
   sendMessage: (content, images) => {
+    if (get().reading || get().compacting || get().creating) return false;
     const trimmed = content.trim();
     const { selectedSessionId, run: previousRun, thinkingLevel } = get();
     if ((!trimmed && (!images || images.length === 0)) || !selectedSessionId || !socket) {
@@ -775,6 +817,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       pendingInterjections.push({
         id: userId,
         restoreStreaming: lastAssistantWasStreaming(previousRun),
+        draft: getDraft(selectedSessionId),
       });
       set((state) => ({
         run: appendQueueItem(state.run, {
@@ -793,12 +836,15 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
           run: previousRun,
           error: err instanceof Error ? err.message : String(err),
         });
+        return false;
       }
       return true;
     }
     set((state) => ({
+      mainView: "chat",
       run: {
         ...appendUserMessage(state.run, trimmed, crypto.randomUUID(), images),
+        sessionId: selectedSessionId,
         status: "running",
         runId: null,
         traceId: null,
@@ -813,6 +859,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         run: previousRun,
         error: err instanceof Error ? err.message : String(err),
       });
+      return false;
     }
     return true;
   },
@@ -822,6 +869,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   },
 
   sendContinue: () => {
+    if (get().reading) return false;
     const { selectedSessionId, run: previousRun, thinkingLevel, sessionRuns, interrupt } =
       get();
     if (interrupt) {
@@ -843,6 +891,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       return false;
     }
     set((state) => ({
+      mainView: "chat",
       run: {
         ...state.run,
         status: "running",
@@ -859,6 +908,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         run: previousRun,
         error: err instanceof Error ? err.message : String(err),
       });
+      return false;
     }
     return true;
   },
@@ -876,6 +926,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     set({ compacting: true, error: null });
     try {
       const result = await compactSession(baseUrl, selectedSessionId);
+      if (get().selectedSessionId !== selectedSessionId) return false;
       const userTurnCount = get().run.items.filter(
         (item) => item.kind === "user",
       ).length;
@@ -901,6 +952,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       }));
       return true;
     } catch (err) {
+      if (get().selectedSessionId !== selectedSessionId) return false;
       set({
         compacting: false,
         error: err instanceof Error ? err.message : String(err),
@@ -910,6 +962,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   },
 
   sendFollowUp: (content, images) => {
+    if (get().reading) return false;
     const trimmed = content.trim();
     const { selectedSessionId, run: previousRun } = get();
     if (
@@ -938,6 +991,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     pendingInterjections.push({
       id: userId,
       restoreStreaming: lastAssistantWasStreaming(previousRun),
+      draft: getDraft(selectedSessionId),
     });
     set((state) => ({
       run: appendQueueItem(state.run, {
@@ -956,6 +1010,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         run: previousRun,
         error: err instanceof Error ? err.message : String(err),
       });
+      return false;
     }
     return true;
   },
@@ -1000,10 +1055,18 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   },
 
   respondPermission: (requestId, allow, scope) => {
+    const { run, reading } = get();
+    if (reading || run.status !== "running" || !run.items.some((item) =>
+      item.kind === "permission" && item.requestId === requestId && item.status === "pending")) return;
     if (!socket) {
       return;
     }
-    socket.sendPermissionResponse(requestId, allow, scope);
+    try {
+      socket.sendPermissionResponse(requestId, allow, scope);
+    } catch {
+      set({ error: "确认未发送，请检查连接后重试。" });
+      return;
+    }
     set((state) => ({
       run: resolvePermissionLocally(
         state.run,
@@ -1014,17 +1077,26 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   },
 
   answerAskUser: (requestId, answer) => {
+    const { run, reading } = get();
+    if (reading || run.status !== "running" || !run.items.some((item) =>
+      item.kind === "ask_user" && item.requestId === requestId && item.status === "pending")) return;
     if (!socket) {
       return;
     }
-    socket.sendUserAnswer(requestId, answer);
+    try {
+      socket.sendUserAnswer(requestId, answer);
+    } catch {
+      set({ error: "回答未发送，请检查连接后重试。" });
+      return;
+    }
     set((state) => ({
       run: resolveAskUserLocally(state.run, requestId, answer),
     }));
   },
 
   setTracePanelOpen: (open) => {
-    set({ tracePanelOpen: open });
+    evidenceRequest++;
+    set({ tracePanelOpen: open, preview: null });
   },
 
   selectTraceRun: async (runId) => {
@@ -1066,6 +1138,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   },
 
   openEvidencePreview: async (sourceId) => {
+    const token = ++evidenceRequest;
     const { baseUrl, selectedSessionId } = get();
     if (!baseUrl || !selectedSessionId) {
       return;
@@ -1076,8 +1149,10 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         selectedSessionId,
         sourceId,
       );
+      if (token !== evidenceRequest || get().selectedSessionId !== selectedSessionId) return;
       set({ preview, error: null });
     } catch (err) {
+      if (token !== evidenceRequest || get().selectedSessionId !== selectedSessionId) return;
       set({
         error: err instanceof Error ? err.message : String(err),
       });
@@ -1085,6 +1160,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   },
 
   closeEvidencePreview: () => {
+    evidenceRequest++;
     set({ preview: null });
   },
 

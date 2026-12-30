@@ -9,6 +9,7 @@
     "start": "electron-vite preview",
     "build": "electron-vite build",
     "test": "vitest run",
+    "test:workbench": "node e2e/workbench-isolated.mjs",
     "test:live": "vitest run --config vitest.live.config.ts",
     "test:e2e": "pnpm build && playwright test"
   },

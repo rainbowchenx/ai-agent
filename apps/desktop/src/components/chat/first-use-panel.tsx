@@ -1,3 +1,4 @@
+import { useUiStore } from "@/stores/ui-store";
 import { useEffect, useState } from "react";
 import type { SetupStatusResponse } from "@agent2026/shared";
 import {
@@ -22,6 +23,12 @@ export function FirstUsePanel() {
   const [hint, setHint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const openSettings = () => {
+    const ui = useUiStore.getState();
+    ui.setSettingsSection(status?.modelReady ? "section-workspace" : "section-models");
+    ui.setView("settings");
+  };
 
   const reload = async () => {
     if (!baseUrl) {
@@ -77,10 +84,14 @@ export function FirstUsePanel() {
 
   return (
     <section className="border-b px-7 py-3 text-sm" data-first-use>
-      <h2 className="font-medium">首次使用</h2>
+      <h2 className="font-medium">{!status.modelReady ? "连接模型" : "准备工作区"}</h2>
       <p className="mt-1 text-muted-foreground">
-        配置模型并准备示例工作区后，即可核对第一条比对结论，无需编辑 YAML。
+        {!status.modelReady ? "保存密钥并测试连接，或在设置里选择其他模型。" :
+          "在设置中选择可信目录，或用内置样例体验文档比对。"}
       </p>
+      <button type="button" className="mt-2 underline" onClick={openSettings}>
+        {status.modelReady ? "管理可信目录" : "选择其他模型"}
+      </button>
       <ul className="mt-2 list-disc space-y-1 pl-5" data-first-use-destinations>
         {status.destinations.map((item) => (
           <li key={item}>{item}</li>

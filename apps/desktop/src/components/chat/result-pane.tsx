@@ -35,7 +35,7 @@ export function ResultPane() {
           onClick={() => {
             void navigator.clipboard.writeText(markdown).then(() => {
               setHint("已复制报告");
-            });
+            }).catch(() => setHint("无法复制，请检查剪贴板权限或导出报告"));
           }}
         >
           复制

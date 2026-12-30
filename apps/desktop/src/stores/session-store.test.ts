@@ -1,3 +1,4 @@
+import { defaultResourceLimits } from "@agent2026/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppConfig, RunEvent } from "@agent2026/shared";
 import { emptyProjection } from "@/lib/apply-run-event";
@@ -32,10 +33,12 @@ vi.mock("@/lib/api", () => ({
   listSessions: (...args: unknown[]) => listSessions(...args),
   patchSession: (...args: unknown[]) => patchSession(...args),
   putConfig: vi.fn(),
-  stopRun: vi.fn(),
+  stopRun: (...args: unknown[]) => stopRun(...args),
 }));
 
 let socketOnEvent: ((event: RunEvent) => void) | undefined;
+const permission = vi.fn();
+const stopRun = vi.fn();
 const sendSteer = vi.fn();
 const sendFollowUp = vi.fn();
 const sendQueueWithdraw = vi.fn();
@@ -67,7 +70,7 @@ vi.mock("@/lib/ws-client", () => ({
     sendContinue(...args: unknown[]): void {
       sendContinue(...args);
     }
-    sendPermissionResponse(): void {}
+    sendPermissionResponse(...args: unknown[]): void { permission(...args); }
   },
 }));
 
@@ -92,6 +95,7 @@ function sampleConfig(thinkingLevel: AppConfig["agents"]["default"]["thinkingLev
         thinkingLevel,
       },
     },
+    resources: defaultResourceLimits(),
     permissions: { mode: "default", allowlist: [] },
     a2a: { enabled: false },
   };
@@ -112,6 +116,8 @@ describe("session store", () => {
     patchSession.mockReset();
     deleteSessionApi.mockReset();
     compactSessionApi.mockReset();
+    permission.mockReset();
+    stopRun.mockReset();
     sendSteer.mockReset();
     sendFollowUp.mockReset();
     sendQueueWithdraw.mockReset();
@@ -152,6 +158,7 @@ describe("session store", () => {
   afterEach(async () => {
     const { useSessionStore } = await import("./session-store.js");
     useSessionStore.setState({
+      reading: null,
       baseUrl: "",
       config: null,
       thinkingLevel: "off",
@@ -814,5 +821,62 @@ describe("session store", () => {
     expect(
       useSessionStore.getState().run.items.some((item) => item.kind === "compact"),
     ).toBe(true);
+  });
+
+  it.each(["run-a", null])("keeps execution when reading another session (run %s)", async (runId) => {
+    const { useSessionStore: store } = await import("./session-store");
+    await store.getState().init();
+    const run = { ...emptyProjection(), sessionId: "a", status: "running" as const, runId };
+    store.setState({ selectedSessionId: "a", run });
+    await store.getState().selectSession("b");
+    expect(stopRun).not.toHaveBeenCalled();
+    expect(store.getState().run).toBe(run);
+    expect(store.getState().reading?.id).toBe("b");
+    expect(store.getState().sendMessage("wrong target")).toBe(false);
+    store.getState().returnToRun();
+    expect(store.getState().reading).toBeNull();
+    expect(store.getState().selectedSessionId).toBe("a");
+  });
+
+  it("ignores history arriving after a more recent selection", async () => {
+    const { useSessionStore: store } = await import("./session-store");
+    await store.getState().init();
+    let finish!: () => void;
+    getSession.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ id: "b", messages: [] });
+    }));
+    const first = store.getState().selectSession("b");
+    await store.getState().selectSession("c");
+    finish();
+    await first;
+    expect(store.getState().selectedSessionId).toBe("c");
+  });
+
+  it("returns false on dispatch failure so the composer keeps its input", async () => {
+    const { useSessionStore: store } = await import("./session-store");
+    await store.getState().init();
+    store.setState({ selectedSessionId: "a", run: emptyProjection() });
+    sendRun.mockImplementationOnce(() => { throw new Error("offline"); });
+    expect(store.getState().sendMessage("retry")).toBe(false);
+    expect(store.getState().error).toBe("offline");
+    expect(store.getState().run.status).toBe("idle");
+  });
+
+  it("never approves from a read-only preview or submits twice", async () => {
+    const { useSessionStore: store } = await import("./session-store");
+    await store.getState().init();
+    store.setState({
+      selectedSessionId: "a",
+      run: { ...emptyProjection(), status: "running", sessionId: "a", runId: "run",
+        items: [{kind:"permission",id:"p",requestId:"p",toolName:"read_file",status:"pending"}] },
+    });
+    await store.getState().selectSession("b");
+    store.getState().respondPermission("p", true);
+    expect(permission).not.toHaveBeenCalled();
+    store.getState().returnToRun();
+    store.getState().respondPermission("wrong", true);
+    store.getState().respondPermission("p", true);
+    store.getState().respondPermission("p", true);
+    expect(permission).toHaveBeenCalledTimes(1);
   });
 });

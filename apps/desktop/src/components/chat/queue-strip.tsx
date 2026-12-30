@@ -26,7 +26,7 @@ export function QueueStrip() {
           data-queue-id={item.id}
         >
           <div className="queue-item-body">
-            <div className="queue-item-kind">{kindLabel(item.kind)}</div>
+            <div className="queue-item-kind">{isPendingQueueId(item.id) ? "等待接收" : "已接收 · " + kindLabel(item.kind)}</div>
             {item.images?.map((image, index) => (
               <img
                 key={`${item.id}-${index}`}

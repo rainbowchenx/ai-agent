@@ -20,9 +20,9 @@ function nodeClassName(node: TraceNode): string {
 function nodeTitle(node: TraceNode): string {
   switch (node.kind) {
     case "run_start":
-      return "Run started";
+      return "开始运行";
     case "run_end":
-      return `Run ${node.reason}`;
+      return { stopped: "已停止", completed: "运行结束", error: "运行出错" }[node.reason];
     case "generation":
       return node.name ? `模型 · ${node.name}` : "模型 · 生成";
     case "tool":
@@ -93,9 +93,10 @@ export function TraceTimeline({ nodes, isLive = false }: TraceTimelineProps) {
               {time ? <div className="trace-node-time">{time}</div> : null}
               {summary ? (
                 node.kind === "tool" ? (
-                  <button type="button" className="trace-node-summary">
-                    {summary}
-                  </button>
+                  <details className="trace-excerpt">
+                    <summary>查看工具输出摘要</summary>
+                    <pre className="trace-node-summary">{summary}</pre>
+                  </details>
                 ) : (
                   <div className="trace-node-summary">{summary}</div>
                 )

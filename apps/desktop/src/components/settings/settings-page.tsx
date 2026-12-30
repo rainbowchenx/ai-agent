@@ -163,6 +163,9 @@ export function SettingsPage() {
   const savePermissions = useSettingsStore((s) => s.savePermissions);
   const clearHints = useSettingsStore((s) => s.clearHints);
 
+  const modern = useUiStore((s) => s.modern);
+  const toggleLayout = useUiStore((s) => s.toggleLayout);
+  const [filter, setFilter] = useState("");
   const [active, setActive] = useState<SectionId>("section-models");
   const [appearanceHint, setAppearanceHint] = useState<string | null>(null);
   const [privacy, setPrivacy] = useState<PrivacyDestinationsResponse | null>(
@@ -248,6 +251,11 @@ export function SettingsPage() {
 
   const scrollTo = (id: SectionId) => {
     setActive(id);
+    useUiStore.getState().setSettingsSection(id);
+    if (modern) {
+      document.querySelector(".settings-content")?.scrollTo({ top: 0 });
+      return;
+    }
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
@@ -295,6 +303,8 @@ export function SettingsPage() {
   const keyConfigured = Boolean(credential?.configured || credential?.set);
 
   const statusLine = error ?? saveHint ?? appearanceHint;
+  const filteredSections = SECTIONS.filter((section) =>
+    section.label.toLowerCase().includes(filter.trim().toLowerCase()));
 
   return (
     <div data-settings-page className="flex h-full min-h-0 flex-col">
@@ -305,13 +315,21 @@ export function SettingsPage() {
       <div className="content">
         <div className="settings-shell">
           <Glass as="nav" className="settings-sidebar" material="regular" aria-label="设置分类">
-            {SECTIONS.map((section) => {
+            <input className="desk-search" type="search" aria-label="查找设置分类" placeholder="查找设置分类"
+              value={filter} onChange={(e) => setFilter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setFilter("");
+                if (e.key === "Enter" && !e.nativeEvent.isComposing && filteredSections[0]) scrollTo(filteredSections[0].id);
+              }} />
+            {!filteredSections.length && <span className="helper-text">未找到分类</span>}
+            {filteredSections.map((section) => {
               const Icon = section.icon;
               return (
                 <button
                   key={section.id}
                   type="button"
                   className={`settings-sidebar-item${active === section.id ? " active" : ""}`}
+                  aria-current={active === section.id ? "page" : undefined}
                   data-settings-nav={section.id}
                   onClick={() => scrollTo(section.id)}
                 >
@@ -320,6 +338,9 @@ export function SettingsPage() {
                 </button>
               );
             })}
+            <button type="button" className="settings-sidebar-item" data-toggle-layout onClick={toggleLayout}>
+              {modern ? "切换到经典布局" : "使用新版工作台"}
+            </button>
           </Glass>
 
           <div className="settings-content">
@@ -329,6 +350,7 @@ export function SettingsPage() {
             {statusLine ? (
               <p
                 className="helper-text"
+                role={error ? "alert" : "status"}
                 data-settings-hint
                 data-settings-error={error ? "true" : undefined}
               >
@@ -336,7 +358,7 @@ export function SettingsPage() {
               </p>
             ) : null}
 
-            <section className="settings-section" id="section-models">
+            <section className="settings-section" id="section-models" hidden={modern && active !== "section-models"}>
               <div className="section-card">
                 <div className="section-header">
                   <h2 className="section-title">模型与 Provider</h2>
@@ -559,7 +581,7 @@ export function SettingsPage() {
               </div>
             </section>
 
-            <section className="settings-section" id="section-agent">
+            <section className="settings-section" id="section-agent" hidden={modern && active !== "section-agent"}>
               <div className="section-card">
                 <div className="section-header">
                   <h2 className="section-title">Agent</h2>
@@ -770,7 +792,7 @@ export function SettingsPage() {
               </div>
             </section>
 
-            <section className="settings-section" id="section-workspace">
+            <section className="settings-section" id="section-workspace" hidden={modern && active !== "section-workspace"}>
               <div className="section-card">
                 <div className="section-header">
                   <h2 className="section-title">工作区</h2>
@@ -788,7 +810,7 @@ export function SettingsPage() {
               </div>
             </section>
 
-            <section className="settings-section" id="section-permissions">
+            <section className="settings-section" id="section-permissions" hidden={modern && active !== "section-permissions"}>
               <div className="section-card">
                 <div className="section-header">
                   <h2 className="section-title">权限</h2>
@@ -869,7 +891,7 @@ export function SettingsPage() {
               </div>
             </section>
 
-            <section className="settings-section" id="section-appearance">
+            <section className="settings-section" id="section-appearance" hidden={modern && active !== "section-appearance"}>
               <div className="section-card">
                 <div className="section-header">
                   <h2 className="section-title">外观</h2>
@@ -916,7 +938,7 @@ export function SettingsPage() {
               </div>
             </section>
 
-            <section className="settings-section" id="section-mcp">
+            <section className="settings-section" id="section-mcp" hidden={modern && active !== "section-mcp"}>
               <div className="section-card">
                 <div className="section-header">
                   <h2 className="section-title">MCP</h2>
@@ -934,7 +956,7 @@ export function SettingsPage() {
               </div>
             </section>
 
-            <section className="settings-section" id="section-memory">
+            <section className="settings-section" id="section-memory" hidden={modern && active !== "section-memory"}>
               <div className="section-card">
                 <div className="section-header">
                   <h2 className="section-title">长期记忆</h2>
@@ -956,7 +978,7 @@ export function SettingsPage() {
               </div>
             </section>
 
-            <section className="settings-section" id="section-advanced">
+            <section className="settings-section" id="section-advanced" hidden={modern && active !== "section-advanced"}>
               <div className="section-card">
                 <div className="section-header">
                   <h2 className="section-title">高级</h2>
@@ -973,7 +995,7 @@ export function SettingsPage() {
               </div>
             </section>
 
-            <section className="settings-section" id="section-about">
+            <section className="settings-section" id="section-about" hidden={modern && active !== "section-about"}>
               <div className="section-card">
                 <div className="section-header">
                   <h2 className="section-title">关于</h2>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  RunSocket,
   createFollowUpMessage,
   createPermissionResponse,
   createQueueWithdrawMessage,
@@ -262,5 +263,13 @@ describe("queue contract", () => {
       runId: "r1",
       itemId: "q1",
     });
+  });
+});
+
+describe("offline actions", () => {
+  it("rejects sends and approvals instead of queuing them for the next socket", () => {
+    const socket = new RunSocket(() => "http://localhost", () => {});
+    expect(() => socket.sendRun("s1", "hello")).toThrow("连接尚未就绪");
+    expect(() => socket.sendPermissionResponse("req1", true)).toThrow("连接尚未就绪");
   });
 });

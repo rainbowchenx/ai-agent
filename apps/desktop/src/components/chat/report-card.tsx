@@ -1,3 +1,4 @@
+import { useSessionStore } from "@/stores/session-store";
 import type { DiffReportView } from "@agent2026/shared";
 
 const GAP_LABEL = {
@@ -13,6 +14,11 @@ export function ReportCard({
   report: DiffReportView;
   onOpen: (sourceId: string) => void;
 }) {
+  const evidence = useSessionStore((s) => s.evidence);
+  function cite(id: string) {
+    const ref = evidence.find((entry) => entry.sourceId === id);
+    return ref ? " · " + ref.path + " · " + ref.startLine + "–" + ref.endLine + " 行" : "";
+  }
   return (
     <section data-diff-report className="rounded-md border bg-card p-3 text-sm">
       <h3 className="font-medium">比对报告</h3>
@@ -42,7 +48,11 @@ export function ReportCard({
       <div className="mt-2 space-y-2">
         {report.diffs.map((item) => (
           <article key={item.id} className="rounded-md border px-2 py-2">
-            <div>{item.summary}</div>
+            <strong>{item.summary}</strong>
+            {item.status && <span className="diff-status">
+              {{ confirmed: "已确认", inferred: "推断", pending: "待核实" }[item.status]}
+            </span>}
+            {item.impact && <p>{item.impact}</p>}
             {item.gap ? (
               <div className="text-xs text-muted-foreground">
                 {GAP_LABEL[item.gap]}
@@ -56,7 +66,7 @@ export function ReportCard({
                   data-evidence-cite={item.old.sourceId}
                   onClick={() => onOpen(item.old!.sourceId)}
                 >
-                  旧文
+                  旧文{cite(item.old.sourceId)}
                 </button>
               ) : null}
               {item.new ? (
@@ -66,7 +76,7 @@ export function ReportCard({
                   data-evidence-cite={item.new.sourceId}
                   onClick={() => onOpen(item.new!.sourceId)}
                 >
-                  新文
+                  新文{cite(item.new.sourceId)}
                 </button>
               ) : null}
             </div>
