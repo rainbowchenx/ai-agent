@@ -11,7 +11,12 @@ import type { PermissionBroker } from "../permissions/permission-broker.js";
 import { permissionGrantKey } from "../permissions/grant-key.js";
 
 const TOOL_LIMIT_EXCEEDED = "Tool call limit exceeded";
-const AUTO_ALLOW_READ_TOOLS = new Set(["read_file", "list_dir", "search_text"]);
+const AUTO_ALLOW_READ_TOOLS = new Set([
+  "read_file",
+  "list_dir",
+  "search_text",
+  "read_skill",
+]);
 
 export type CreateBeforeToolCallOptions = {
   policy: PermissionPolicy;

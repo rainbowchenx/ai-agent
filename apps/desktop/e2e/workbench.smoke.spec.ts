@@ -66,6 +66,9 @@ test("launches desktop, starts the local server, and opens settings", async () =
   expect(await health.json()).toMatchObject({ ok: true });
 
   await expect(window.getByRole("heading", { name: "会话" })).toBeVisible();
+  await window.locator('[data-nav="工具市场"]').click();
+  await expect(window.locator("[data-package-market]")).toBeVisible();
+  await window.locator('[data-nav="工作台"]').click();
   await expect(window.locator("[data-context-window]")).toBeVisible();
   await expect
     .poll(async () => {

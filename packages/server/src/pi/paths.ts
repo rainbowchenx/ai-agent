@@ -17,6 +17,9 @@ export function defaultPiModelsPath(): string {
 export function defaultMigrationMarkerPath(): string {
   return join(agentHomeDir(), "pi-sessions", ".migrated-from-sqlite.json");
 }
+export function defaultPackagesRoot(): string {
+  return join(agentHomeDir(), "packages");
+}
 export function defaultLegacyImportMarkerPath(): string {
   return join(agentHomeDir(), "pi", ".imported-legacy.json");
 }

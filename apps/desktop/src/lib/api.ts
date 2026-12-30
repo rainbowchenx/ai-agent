@@ -18,6 +18,11 @@ import type {
   ListMcpStatusResponse,
   ListSessionFilesResponse,
   ListModelsResponse,
+  ListCatalogResponse,
+  ListInstalledPackagesResponse,
+  InstalledPackage,
+  ListSkillsResponse,
+  ListPromptsResponse,
   ListSessionRunsResponse,
   ListSessionsResponse,
   WorkspaceView,
@@ -85,6 +90,90 @@ export async function fetchModels(baseUrl: string): Promise<ListModelsResponse> 
     throw new Error(`get models ${res.status}`);
   }
   return (await res.json()) as ListModelsResponse;
+}
+
+export async function fetchPackageCatalog(
+  baseUrl: string,
+  query: { q?: string; type?: string; page?: number } = {},
+): Promise<ListCatalogResponse> {
+  const params = new URLSearchParams();
+  if (query.q) {
+    params.set("q", query.q);
+  }
+  if (query.type) {
+    params.set("type", query.type);
+  }
+  if (query.page) {
+    params.set("page", String(query.page));
+  }
+  const suffix = params.size > 0 ? `?${params.toString()}` : "";
+  const res = await apiFetch(`${baseUrl}/packages/catalog${suffix}`);
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? `get catalog ${res.status}`);
+  }
+  return (await res.json()) as ListCatalogResponse;
+}
+
+export async function fetchInstalledPackages(
+  baseUrl: string,
+): Promise<ListInstalledPackagesResponse> {
+  const res = await apiFetch(`${baseUrl}/packages/installed`);
+  if (!res.ok) {
+    throw new Error(`get installed packages ${res.status}`);
+  }
+  return (await res.json()) as ListInstalledPackagesResponse;
+}
+
+async function postPackageAction(
+  baseUrl: string,
+  path: string,
+  name: string,
+): Promise<InstalledPackage | { ok: true }> {
+  const res = await apiFetch(`${baseUrl}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? `${path} ${res.status}`);
+  }
+  return (await res.json()) as InstalledPackage | { ok: true };
+}
+
+export function installPackage(baseUrl: string, name: string) {
+  return postPackageAction(baseUrl, "/packages/install", name);
+}
+
+export function enablePackage(baseUrl: string, name: string) {
+  return postPackageAction(baseUrl, "/packages/enable", name);
+}
+
+export function disablePackage(baseUrl: string, name: string) {
+  return postPackageAction(baseUrl, "/packages/disable", name);
+}
+
+export function uninstallPackage(baseUrl: string, name: string) {
+  return postPackageAction(baseUrl, "/packages/uninstall", name);
+}
+
+export async function fetchSkills(baseUrl: string): Promise<ListSkillsResponse> {
+  const res = await apiFetch(`${baseUrl}/skills`);
+  if (!res.ok) {
+    throw new Error(`get skills ${res.status}`);
+  }
+  return (await res.json()) as ListSkillsResponse;
+}
+
+export async function fetchPrompts(
+  baseUrl: string,
+): Promise<ListPromptsResponse> {
+  const res = await apiFetch(`${baseUrl}/prompts`);
+  if (!res.ok) {
+    throw new Error(`get prompts ${res.status}`);
+  }
+  return (await res.json()) as ListPromptsResponse;
 }
 
 export async function fetchConfig(baseUrl: string): Promise<AppConfig> {

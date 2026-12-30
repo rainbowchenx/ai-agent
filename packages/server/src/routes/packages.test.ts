@@ -1,0 +1,157 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { CatalogPackage, ListCatalogResponse } from "@agent2026/shared";
+import { createApp } from "../app.js";
+import {
+  catalogInstallability,
+  filterCatalog,
+  typesFromKeywords,
+} from "../packages/catalog.js";
+import type { PackageRegistry } from "../packages/registry.js";
+import { createTarGz } from "../packages/tarball.js";
+import { createFauxAppModels, piTestPaths } from "../pi/test-runtime.js";
+
+function catalogItem(name: string, keywords: string[]): CatalogPackage {
+  const types = typesFromKeywords(keywords);
+  const install = catalogInstallability(types);
+  return {
+    name,
+    version: "1.0.0",
+    description: `${name} description`,
+    author: "ada",
+    downloadsMonthly: 3,
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    types,
+    installable: install.installable,
+    ...(install.installBlockReason
+      ? { installBlockReason: install.installBlockReason }
+      : {}),
+  };
+}
+
+function fakeRegistry(): PackageRegistry {
+  const archives: Record<string, Buffer> = {
+    "pdf-pack": createTarGz({
+      "package.json": JSON.stringify({ name: "pdf-pack", version: "1.0.0" }),
+      "skills/pdf-tools/SKILL.md":
+        "---\nname: pdf-tools\ndescription: Extract PDF text.\n---\nRead the PDF.\n",
+    }),
+    "ext-only": createTarGz({
+      "package.json": JSON.stringify({ name: "ext-only", version: "1.0.0" }),
+      "extensions/index.ts": "export default function () {}",
+    }),
+  };
+  return {
+    async searchCatalog(query) {
+      return filterCatalog(
+        [
+          catalogItem("pdf-pack", ["pi-package", "skill"]),
+          catalogItem("ext-only", ["pi-package", "extension"]),
+        ],
+        query,
+      );
+    },
+    async getLatest(name: string) {
+      return {
+        version: "1.0.0",
+        tarball: `memory://${name}`,
+        keywords:
+          name === "ext-only"
+            ? ["pi-package", "extension"]
+            : ["pi-package", "skill"],
+        description: name,
+        author: "ada",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      };
+    },
+    async downloadTarball(meta) {
+      const archive = archives[meta.tarball.replace("memory://", "")];
+      if (!archive) {
+        throw new Error("missing archive");
+      }
+      return archive;
+    },
+  };
+}
+
+describe("package routes", () => {
+  let dir = "";
+  let app: Awaited<ReturnType<typeof createApp>> | undefined;
+
+  afterEach(async () => {
+    if (app) {
+      await app.close();
+      app = undefined;
+    }
+    if (dir) {
+      await rm(dir, { recursive: true, force: true });
+      dir = "";
+    }
+  });
+
+  it("lists the catalog, installs skills, and rejects extension-only packages", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent2026-packages-"));
+    const runtime = createFauxAppModels();
+    app = await createApp({
+      configPath: join(dir, "config.yaml"),
+      credentialsPath: join(dir, "credentials.yaml"),
+      dbPath: join(dir, "data.sqlite"),
+      workspaceRoot: dir,
+      piModels: runtime.models,
+      ...piTestPaths(dir),
+      packageRegistry: fakeRegistry(),
+      skipMcpReconcile: true,
+      skipOpenVikingReconcile: true,
+    });
+    await app.ready();
+
+    const catalog = await app.inject({ method: "GET", url: "/packages/catalog" });
+    expect(catalog.statusCode).toBe(200);
+    const listed = catalog.json() as ListCatalogResponse;
+    expect(listed.items.map((item) => item.name)).toEqual(["pdf-pack", "ext-only"]);
+    expect(listed.items[1]?.installable).toBe(false);
+
+    const installed = await app.inject({
+      method: "POST",
+      url: "/packages/install",
+      payload: { name: "pdf-pack" },
+    });
+    expect(installed.statusCode).toBe(200);
+
+    const rejected = await app.inject({
+      method: "POST",
+      url: "/packages/install",
+      payload: { name: "ext-only" },
+    });
+    expect(rejected.statusCode).toBe(400);
+
+    const skills = await app.inject({ method: "GET", url: "/skills" });
+    expect(skills.json()).toMatchObject({
+      skills: [{ name: "pdf-tools" }],
+    });
+
+    const disabled = await app.inject({
+      method: "POST",
+      url: "/packages/disable",
+      payload: { name: "pdf-pack" },
+    });
+    expect(disabled.statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: "/skills" })).json()).toEqual({
+      skills: [],
+    });
+
+    await app.inject({
+      method: "POST",
+      url: "/packages/enable",
+      payload: { name: "pdf-pack" },
+    });
+    const removed = await app.inject({
+      method: "POST",
+      url: "/packages/uninstall",
+      payload: { name: "pdf-pack" },
+    });
+    expect(removed.statusCode).toBe(200);
+  });
+});
