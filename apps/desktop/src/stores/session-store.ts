@@ -17,6 +17,7 @@ import {
   compactSession,
   createSession,
   deleteSession as deleteSessionRequest,
+  answerPackageConfirm,
   fetchConfig,
   fetchHealth,
   fetchModels,
@@ -114,6 +115,11 @@ type SessionStore = {
     scope?: "once" | "session",
   ) => void;
   answerAskUser: (requestId: string, answer: string) => void;
+  showPackageConfirm: (input: {
+    requestId: string;
+    title: string;
+    message: string;
+  }) => void;
   setTracePanelOpen: (open: boolean) => void;
   selectTraceRun: (runId: string | null) => Promise<void>;
   injectDemoTool: () => void;
@@ -1081,10 +1087,63 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     }));
   },
 
+  showPackageConfirm: (input) => {
+    set((state) => {
+      if (
+        state.run.items.some(
+          (item) => item.kind === "ask_user" && item.requestId === input.requestId,
+        )
+      ) {
+        return state;
+      }
+      const question = input.message.trim()
+        ? `${input.title}\n${input.message}`
+        : input.title;
+      return {
+        run: {
+          ...state.run,
+          items: [
+            ...state.run.items,
+            {
+              kind: "ask_user",
+              id: input.requestId,
+              requestId: input.requestId,
+              question,
+              options: ["是", "否"],
+              status: "pending",
+            },
+          ],
+        },
+      };
+    });
+  },
+
   answerAskUser: (requestId, answer) => {
-    const { run, reading } = get();
-    if (reading || run.status !== "running" || !run.items.some((item) =>
-      item.kind === "ask_user" && item.requestId === requestId && item.status === "pending")) return;
+    const { run, reading, baseUrl } = get();
+    const pending = run.items.find(
+      (item) =>
+        item.kind === "ask_user" &&
+        item.requestId === requestId &&
+        item.status === "pending",
+    );
+    if (reading || !pending || pending.kind !== "ask_user") return;
+    if (run.status !== "running") {
+      if (!pending.options?.includes("是") || !pending.options.includes("否")) {
+        return;
+      }
+      void answerPackageConfirm(baseUrl, requestId, answer.trim() === "是")
+        .then(() => {
+          set((state) => ({
+            run: resolveAskUserLocally(state.run, requestId, answer),
+          }));
+        })
+        .catch((error: unknown) => {
+          set({
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      return;
+    }
     if (!socket) {
       return;
     }

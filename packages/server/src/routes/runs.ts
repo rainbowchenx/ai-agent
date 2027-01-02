@@ -560,7 +560,32 @@ async function startRun(
       );
 
       const sessionId = request.sessionId;
-      const result = await runPiSession({
+      deps.packageStore?.bindRunConfirm(async (_sessionId, title, message) => {
+        const requestId = crypto.randomUUID();
+        const question = message?.trim() ? `${title}\n${message}` : title;
+        const event = {
+          type: "user_question" as const,
+          runId,
+          requestId,
+          question,
+          options: ["是", "否"],
+        };
+        recorder?.onEvent(event);
+        send(socket, event);
+        try {
+          const answer = await deps.askUserBroker.wait({
+            requestId,
+            sessionId,
+            runId,
+          });
+          return answer.trim() === "是";
+        } catch {
+          return false;
+        }
+      }, sessionId);
+      let result;
+      try {
+      const runResult = await runPiSession({
         models: runtime.models,
         modelRef: runtime.modelRef,
         systemPrompt: systemContent,
@@ -614,6 +639,10 @@ async function startRun(
           send(socket, event);
         },
       });
+      result = runResult;
+      } finally {
+        deps.packageStore?.clearRunConfirm();
+      }
 
       deps.hub.closeQueue(runId);
       await deps.hub.waitInterjectionsIdle(runId);
@@ -803,6 +832,29 @@ async function startContinue(
       const { provider, id } = parseModelRef(runtime.modelRef);
       const model = runtime.models.getModel(provider, id);
       const sessionId = request.sessionId;
+      deps.packageStore?.bindRunConfirm(async (_sessionId, title, message) => {
+        const requestId = crypto.randomUUID();
+        const question = message?.trim() ? `${title}\n${message}` : title;
+        const event = {
+          type: "user_question" as const,
+          runId,
+          requestId,
+          question,
+          options: ["是", "否"],
+        };
+        recorder.onEvent(event);
+        send(socket, event);
+        try {
+          const answer = await deps.askUserBroker.wait({
+            requestId,
+            sessionId,
+            runId,
+          });
+          return answer.trim() === "是";
+        } catch {
+          return false;
+        }
+      }, sessionId);
       let recallBlock = "";
       if (deps.memoryRecaller) {
         const lastUser = [...prior].reverse().find((message) => message.role === "user");
@@ -825,7 +877,9 @@ async function startContinue(
         recallBlock,
         request.sessionId,
       );
-      const result = await runPiSession({
+      let result;
+      try {
+      const runResult = await runPiSession({
         models: runtime.models,
         modelRef: runtime.modelRef,
         systemPrompt: systemContent,
@@ -880,6 +934,10 @@ async function startContinue(
           send(socket, event);
         },
       });
+      result = runResult;
+      } finally {
+        deps.packageStore?.clearRunConfirm();
+      }
 
       deps.hub.closeQueue(runId);
       await deps.hub.waitInterjectionsIdle(runId);

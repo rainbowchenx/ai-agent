@@ -173,3 +173,29 @@ describe("createNpmRegistry listPiPackages", () => {
     expect(packages?.map((item) => item.name)).toEqual(["pkg-a"]);
   }, 15000);
 });
+
+describe("createNpmRegistry getLatest", () => {
+  it("returns the latest version pi manifest", async () => {
+    const fetchImpl: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          "dist-tags": { latest: "1.0.0" },
+          versions: {
+            "1.0.0": {
+              keywords: ["pi-package", "theme"],
+              description: "theme pack",
+              pi: { extensions: ["./index.ts"], themes: ["./themes"] },
+              dist: { tarball: "https://example.test/theme-ext.tgz" },
+            },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const latest = await createNpmRegistry(fetchImpl).getLatest("theme-ext");
+    expect(latest.pi).toEqual({
+      extensions: ["./index.ts"],
+      themes: ["./themes"],
+    });
+  });
+});

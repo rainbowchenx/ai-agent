@@ -10,8 +10,8 @@ import {
 } from "./extension-api.js";
 
 const LOAD_TIMEOUT_MS = 10_000;
-const COMPAT_MODULE = fileURLToPath(new URL("./extension-api.ts", import.meta.url));
-const TUI_STUB = fileURLToPath(new URL("./extension-tui-stub.ts", import.meta.url));
+const COMPAT_MODULE = fileURLToPath(new URL("./extension-compat.cjs", import.meta.url));
+const TUI_STUB = fileURLToPath(new URL("./extension-tui-compat.cjs", import.meta.url));
 
 export type LoadedCommand = {
   name: string;
@@ -35,6 +35,7 @@ export async function loadPackageExtensions(options: {
   packageName: string;
   entries: string[];
   host: ExtensionHost;
+  sessionId?: string;
 }): Promise<LoadedPackageExtensions> {
   const tools: AgentTool[] = [];
   const commands: LoadedCommand[] = [];
@@ -86,8 +87,12 @@ async function loadOneExtension(options: {
     alias: {
       "@earendil-works/pi-coding-agent": COMPAT_MODULE,
       "@mariozechner/pi-coding-agent": COMPAT_MODULE,
+      "@earendil-works/pi-coding-agent/": COMPAT_MODULE,
+      "@mariozechner/pi-coding-agent/": COMPAT_MODULE,
       "@earendil-works/pi-tui": TUI_STUB,
       "@mariozechner/pi-tui": TUI_STUB,
+      "@earendil-works/pi-tui/": TUI_STUB,
+      "@mariozechner/pi-tui/": TUI_STUB,
     },
     fsCache: false,
     moduleCache: false,
@@ -111,6 +116,7 @@ async function loadOneExtension(options: {
   const startNotices: string[] = [];
   const startCtx = createExtensionContext({
     packageName: options.packageName,
+    cwd: options.packageDir,
     notices: startNotices,
     warnings: collected.warnings,
     host: options.host,
@@ -127,6 +133,7 @@ async function loadOneExtension(options: {
       const tool = toAgentTool(
         definition,
         options.packageName,
+        options.packageDir,
         collected.warnings,
         options.host,
       );
@@ -141,6 +148,7 @@ async function loadOneExtension(options: {
         const ctx = createExtensionContext({
           packageName: options.packageName,
           sessionId: runOptions.sessionId,
+          cwd: options.packageDir,
           notices,
           warnings: collected.warnings,
           host: options.host,
@@ -159,6 +167,7 @@ async function loadOneExtension(options: {
 function toAgentTool(
   definition: ExtensionToolDefinition,
   packageName: string,
+  packageDir: string,
   warnings: string[],
   host: ExtensionHost,
 ): AgentTool | null {
@@ -176,6 +185,7 @@ function toAgentTool(
       const notices: string[] = [];
       const ctx = createExtensionContext({
         packageName,
+        cwd: packageDir,
         notices,
         warnings,
         host,

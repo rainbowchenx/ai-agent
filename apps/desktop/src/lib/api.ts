@@ -19,6 +19,7 @@ import type {
   ListSessionFilesResponse,
   ListModelsResponse,
   ListCatalogResponse,
+  CatalogPackage,
   ListInstalledPackagesResponse,
   InstalledPackage,
   ListSkillsResponse,
@@ -26,6 +27,7 @@ import type {
   ListCommandsResponse,
   RunPackageCommandRequest,
   RunPackageCommandResponse,
+  ListPackageConfirmsResponse,
   ListSessionRunsResponse,
   ListSessionsResponse,
   WorkspaceView,
@@ -121,6 +123,20 @@ export async function fetchPackageCatalog(
   return (await res.json()) as ListCatalogResponse;
 }
 
+export async function fetchPackageDetail(
+  baseUrl: string,
+  name: string,
+): Promise<CatalogPackage> {
+  const res = await apiFetch(
+    `${baseUrl}/packages/detail?name=${encodeURIComponent(name)}`,
+  );
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? `get package detail ${res.status}`);
+  }
+  return (await res.json()) as CatalogPackage;
+}
+
 export async function fetchInstalledPackages(
   baseUrl: string,
 ): Promise<ListInstalledPackagesResponse> {
@@ -210,6 +226,35 @@ export async function runPackageCommand(
     throw new Error(payload.error ?? `run command ${res.status}`);
   }
   return (await res.json()) as RunPackageCommandResponse;
+}
+
+export async function fetchPackageConfirms(
+  baseUrl: string,
+  sessionId: string,
+): Promise<ListPackageConfirmsResponse> {
+  const res = await apiFetch(
+    `${baseUrl}/packages/confirms?sessionId=${encodeURIComponent(sessionId)}`,
+  );
+  if (!res.ok) {
+    throw new Error(`get package confirms ${res.status}`);
+  }
+  return (await res.json()) as ListPackageConfirmsResponse;
+}
+
+export async function answerPackageConfirm(
+  baseUrl: string,
+  requestId: string,
+  allow: boolean,
+): Promise<void> {
+  const res = await apiFetch(`${baseUrl}/packages/confirms`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ requestId, allow }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? `answer package confirm ${res.status}`);
+  }
 }
 
 export async function fetchConfig(baseUrl: string): Promise<AppConfig> {

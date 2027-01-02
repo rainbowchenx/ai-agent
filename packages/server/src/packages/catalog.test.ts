@@ -5,6 +5,7 @@ import {
   mapNpmSearchObject,
   npmCatalogSearchText,
   presentCatalogPackage,
+  resolveCatalogTypes,
   typesFromKeywords,
   uniqueCatalogPackages,
 } from "./catalog.js";
@@ -27,6 +28,26 @@ describe("package catalog mapping", () => {
     expect(catalogInstallability(["extension", "theme"])).toEqual({
       installable: true,
     });
+  });
+
+  it("prefers pi manifest types over keywords", () => {
+    expect(
+      resolveCatalogTypes({
+        keywords: ["pi-package", "theme"],
+        pi: { extensions: ["./index.ts"] },
+      }),
+    ).toEqual(["extension"]);
+    expect(
+      resolveCatalogTypes({
+        keywords: ["pi-package", "prompt"],
+        pi: { skills: ["./skills"] },
+      }),
+    ).toEqual(["skill"]);
+    expect(
+      resolveCatalogTypes({
+        keywords: ["pi-package", "skill"],
+      }),
+    ).toEqual(["skill"]);
   });
 
   it("maps npm search objects and filters by query", () => {

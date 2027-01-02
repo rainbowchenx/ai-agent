@@ -32,7 +32,22 @@ function catalogItem(name: string, keywords: string[]): CatalogPackage {
 }
 
 function fakeRegistry(): PackageRegistry {
-  const archives: Record<string, Buffer> = {
+    const archives: Record<string, Buffer> = {
+    "theme-ext": createTarGz({
+      "package.json": JSON.stringify({
+        name: "theme-ext",
+        version: "1.0.0",
+        pi: { extensions: ["./extensions/index.ts"] },
+      }),
+      "extensions/index.ts": `
+        export default function (pi) {
+          pi.registerCommand("hello", {
+            description: "Say hello",
+            handler: async () => "ok",
+          });
+        }
+      `,
+    }),
     "pdf-pack": createTarGz({
       "package.json": JSON.stringify({ name: "pdf-pack", version: "1.0.0" }),
       "skills/pdf-tools/SKILL.md":
@@ -72,6 +87,7 @@ function fakeRegistry(): PackageRegistry {
         [
           catalogItem("pdf-pack", ["pi-package", "skill"]),
           catalogItem("ext-only", ["pi-package", "extension"]),
+          catalogItem("theme-ext", ["pi-package", "theme"]),
         ],
         query,
       );
@@ -89,10 +105,15 @@ function fakeRegistry(): PackageRegistry {
         keywords:
           name === "ext-only"
             ? ["pi-package", "extension"]
-            : ["pi-package", "skill"],
+            : name === "theme-ext"
+              ? ["pi-package", "theme"]
+              : ["pi-package", "skill"],
         description: name,
         author: "ada",
         updatedAt: "2026-12-01T00:00:00.000Z",
+        ...(name === "theme-ext"
+          ? { pi: { extensions: ["./extensions/index.ts"] } }
+          : {}),
       };
     },
     async downloadTarball(meta) {
@@ -139,7 +160,11 @@ describe("package routes", () => {
     const catalog = await app.inject({ method: "GET", url: "/packages/catalog" });
     expect(catalog.statusCode).toBe(200);
     const listed = catalog.json() as ListCatalogResponse;
-    expect(listed.items.map((item) => item.name)).toEqual(["pdf-pack", "ext-only"]);
+    expect(listed.items.map((item) => item.name)).toEqual([
+      "pdf-pack",
+      "ext-only",
+      "theme-ext",
+    ]);
     expect(listed.items[1]?.installable).toBe(true);
 
     const installable = await app.inject({
@@ -150,6 +175,17 @@ describe("package routes", () => {
     expect(
       (installable.json() as ListCatalogResponse).items.map((item) => item.name),
     ).toEqual(["pdf-pack", "ext-only"]);
+
+    const detail = await app.inject({
+      method: "GET",
+      url: "/packages/detail?name=theme-ext",
+    });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json()).toMatchObject({
+      name: "theme-ext",
+      types: ["extension"],
+      installable: true,
+    });
 
     const installed = await app.inject({
       method: "POST",

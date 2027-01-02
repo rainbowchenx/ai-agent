@@ -14,6 +14,7 @@ import { canRunCompact, canShowCompact, compactHint, countUserTurns } from "@/li
 import { shouldSendOnEnter } from "@/lib/composer-enter";
 import {
   fetchCommands,
+  fetchPackageConfirms,
   fetchPrompts,
   fetchSkills,
   listSessionFiles,
@@ -331,7 +332,26 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
       }
     }
     try {
-      await runPackageCommand(baseUrl, { name, args, sessionId });
+      let finished = false;
+      const commandPromise = runPackageCommand(baseUrl, {
+        name,
+        args,
+        sessionId,
+      }).finally(() => {
+        finished = true;
+      });
+      while (!finished) {
+        try {
+          const pending = await fetchPackageConfirms(baseUrl, sessionId);
+          for (const confirm of pending.confirms) {
+            useSessionStore.getState().showPackageConfirm(confirm);
+          }
+        } catch {
+          // Keep waiting for the command result even if a poll fails.
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 250));
+      }
+      await commandPromise;
       await useSessionStore.getState().selectSession(sessionId);
       setValue("");
       setCursor(0);

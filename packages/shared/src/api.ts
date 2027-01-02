@@ -408,3 +408,19 @@ export type RunPackageCommandResponse = {
   text: string;
   notices: string[];
 };
+
+export type PackageConfirm = {
+  requestId: string;
+  sessionId: string;
+  title: string;
+  message: string;
+};
+
+export type ListPackageConfirmsResponse = {
+  confirms: PackageConfirm[];
+};
+
+export type AnswerPackageConfirmRequest = {
+  requestId: string;
+  allow: boolean;
+};

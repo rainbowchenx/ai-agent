@@ -9,6 +9,7 @@ import {
   enablePackage,
   fetchInstalledPackages,
   fetchPackageCatalog,
+  fetchPackageDetail,
   installPackage,
   uninstallPackage,
   updatePackage,
@@ -77,6 +78,8 @@ export function PackageMarketPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [showInstalledOnly, setShowInstalledOnly] = useState(false);
+  const [detail, setDetail] = useState<CatalogPackage | null>(null);
+  const [detailUncertain, setDetailUncertain] = useState(false);
 
   async function reload(nextPage = page, options?: { quiet?: boolean }) {
     if (!baseUrl) {
@@ -185,8 +188,40 @@ export function PackageMarketPage() {
         );
       })
     : items;
-  const selected = visibleItems.find((item) => item.name === selectedName) ?? visibleItems[0];
+  const listed = visibleItems.find((item) => item.name === selectedName) ?? visibleItems[0];
+  const selected = detail && listed && detail.name === listed.name ? detail : listed;
   const selectedInstalled = installed.find((entry) => entry.name === selected?.name);
+
+  useEffect(() => {
+    if (!baseUrl || !listed?.name) {
+      setDetail(null);
+      setDetailUncertain(false);
+      return;
+    }
+    let cancelled = false;
+    setDetailUncertain(false);
+    void fetchPackageDetail(baseUrl, listed.name)
+      .then((next) => {
+        if (cancelled) return;
+        setDetail(next);
+        setItems((current) =>
+          current.map((item) =>
+            item.name === next.name
+              ? { ...next, installed: next.installed ?? item.installed }
+              : item,
+          ),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDetail(null);
+          setDetailUncertain(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [baseUrl, listed?.name]);
   const updateAvailable = Boolean(selected && selectedInstalled && selected.version !== selectedInstalled.version);
   const selectedDescription = plainDescription(selected?.description ?? "");
 
@@ -338,6 +373,7 @@ export function PackageMarketPage() {
                 版本 {selected.version} · {selected.author || "未知作者"}
               </p>
               <p>类型：{selected.types.join(", ") || "未标注"}</p>
+              {detailUncertain ? <p>类型可能不准</p> : null}
               {selected.types.length === 0 ? (
                 <p>这个包没有标注类型。安装时会检查里面有没有技能、提示词或扩展，没有就不能装。</p>
               ) : null}

@@ -25,6 +25,7 @@ import {
   catalogInstallability,
   filterCatalog,
   presentCatalogPackage,
+  resolveCatalogTypes,
   typesFromKeywords,
   uniqueCatalogPackages,
   type CatalogCacheFile,
@@ -78,6 +79,8 @@ export class PackageStore {
   private tools = new Map<string, AgentTool>();
   private commands = new Map<string, LoadedCommand>();
   private confirmHandler: ExtensionHost["confirm"] = async () => false;
+  private runConfirm: ExtensionHost["confirm"] | null = null;
+  private runSessionId: string | undefined;
 
   constructor(
     private readonly rootDir: string,
@@ -89,6 +92,16 @@ export class PackageStore {
 
   setConfirmHandler(handler: ExtensionHost["confirm"]): void {
     this.confirmHandler = handler;
+  }
+
+  bindRunConfirm(handler: ExtensionHost["confirm"], sessionId?: string): void {
+    this.runConfirm = handler;
+    this.runSessionId = sessionId;
+  }
+
+  clearRunConfirm(): void {
+    this.runConfirm = null;
+    this.runSessionId = undefined;
   }
 
   async load(): Promise<void> {
@@ -158,6 +171,10 @@ export class PackageStore {
 
   getEnabledPrompt(name: string): EnabledPrompt | undefined {
     return this.prompts.get(name);
+  }
+
+  async getCatalogPackage(name: string): Promise<CatalogPackage> {
+    return this.requireCatalogPackage(name);
   }
 
   async getCatalog(query: {
@@ -452,13 +469,13 @@ export class PackageStore {
 
   private async requireCatalogPackage(name: string): Promise<CatalogPackage> {
     const fromCache = this.catalog?.packages.find((item) => item.name === name);
-    if (fromCache) {
-      return fromCache;
-    }
     let latest;
     try {
       latest = await this.registry.getLatest(name);
     } catch (error) {
+      if (fromCache) {
+        return presentCatalogPackage(attachInstalled(fromCache, this.ledger));
+      }
       if (
         typeof error === "object" &&
         error &&
@@ -470,24 +487,34 @@ export class PackageStore {
       throw Object.assign(new Error("该包不在当前目录中"), { statusCode: 404 });
     }
     const keywords = latest.keywords.map((item) => item.toLowerCase());
-    if (!keywords.includes("pi-package")) {
+    if (!fromCache && !keywords.includes("pi-package")) {
       throw Object.assign(new Error("该包不在当前目录中"), { statusCode: 404 });
     }
-    const types = typesFromKeywords(latest.keywords);
+    const types = resolveCatalogTypes({
+      keywords: latest.keywords,
+      pi: latest.pi,
+    });
     const install = catalogInstallability(types);
-    return {
-      name,
-      version: latest.version,
-      description: latest.description,
-      author: latest.author,
-      downloadsMonthly: 0,
-      updatedAt: latest.updatedAt,
-      types,
-      installable: install.installable,
-      ...(install.installBlockReason
-        ? { installBlockReason: install.installBlockReason }
-        : {}),
-    };
+    return presentCatalogPackage(
+      attachInstalled(
+        {
+          name,
+          version: latest.version,
+          description: latest.description || fromCache?.description || "",
+          author: latest.author || fromCache?.author || "",
+          downloadsMonthly: fromCache?.downloadsMonthly ?? 0,
+          updatedAt: latest.updatedAt || fromCache?.updatedAt || "",
+          types,
+          installable: install.installable,
+          ...(install.installBlockReason
+            ? { installBlockReason: install.installBlockReason }
+            : {}),
+          ...(fromCache?.npmUrl ? { npmUrl: fromCache.npmUrl } : {}),
+          ...(fromCache?.homepage ? { homepage: fromCache.homepage } : {}),
+        },
+        this.ledger,
+      ),
+    );
   }
 
   private startCatalogRefresh(): Promise<void> {
@@ -589,7 +616,9 @@ export class PackageStore {
         entries,
         host: {
           confirm: (sessionId, title, message) =>
-            this.confirmHandler(sessionId, title, message),
+            this.runConfirm
+              ? this.runConfirm(sessionId ?? this.runSessionId, title, message)
+              : this.confirmHandler(sessionId, title, message),
         },
       });
       record.warnings = [...record.warnings, ...loaded.warnings];

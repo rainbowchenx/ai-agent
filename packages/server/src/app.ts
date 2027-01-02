@@ -67,6 +67,7 @@ import {
   defaultPiSessionsDir,
 } from "./pi/paths.js";
 import { createNpmRegistry, type PackageRegistry } from "./packages/registry.js";
+import { PackageConfirmBroker } from "./packages/confirm-broker.js";
 import { PackageStore } from "./packages/store.js";
 import { registerPackageRoutes } from "./routes/packages.js";
 import {
@@ -196,6 +197,7 @@ export async function createApp(
     options.packageRegistry ?? createNpmRegistry(),
   );
   await packageStore.load();
+  const packageConfirms = new PackageConfirmBroker();
   const piSessionsDir = options.piSessionsDir ?? defaultPiSessionsDir();
   const piAuthPath = options.piAuthPath ?? defaultPiAuthPath();
   const piModelsPath = options.piModelsPath ?? defaultPiModelsPath();
@@ -522,14 +524,12 @@ export async function createApp(
     getConfig: () => configService.get(),
     models: runtimeModels,
   });
-  packageStore.setConfirmHandler(async (sessionId) => {
-    if (!sessionId) {
-      return false;
-    }
-    return false;
-  });
+  packageStore.setConfirmHandler(async (sessionId, title, message) =>
+    packageConfirms.wait(sessionId, title, message),
+  );
   registerPackageRoutes(app, {
     store: packageStore,
+    confirms: packageConfirms,
     appendSessionMessages: (sessionId, messages) =>
       sessionStore.appendMessages(sessionId, messages),
   });

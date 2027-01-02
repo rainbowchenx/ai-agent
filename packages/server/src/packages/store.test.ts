@@ -153,6 +153,97 @@ describe("PackageStore", () => {
     expect(store.listInstalled()).toEqual([]);
   });
 
+  it("installs a theme-keyword package when the pi manifest declares an extension", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent2026-store-theme-ext-"));
+    const store = new PackageStore(
+      dir,
+      {
+        async searchCatalog(query) {
+          return filterCatalog(
+            [catalogItem("theme-ext", ["pi-package", "theme"])],
+            query,
+          );
+        },
+        async getLatest() {
+          return {
+            version: "1.0.0",
+            tarball: "memory://theme-ext",
+            keywords: ["pi-package", "theme"],
+            description: "theme ext",
+            author: "ada",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+            pi: { extensions: ["./extensions/index.ts"] },
+          };
+        },
+        async downloadTarball() {
+          return createTarGz({
+            "package.json": JSON.stringify({
+              name: "theme-ext",
+              version: "1.0.0",
+              pi: { extensions: ["./extensions/index.ts"] },
+            }),
+            "extensions/index.ts": HELLO_EXTENSION,
+          });
+        },
+      },
+      { installDeps: async () => undefined },
+    );
+    await store.load();
+
+    const detail = await store.getCatalogPackage("theme-ext");
+    expect(detail.types).toEqual(["extension"]);
+    expect(detail.installable).toBe(true);
+
+    const installed = await store.install("theme-ext");
+    expect(installed.commands.map((item) => item.name)).toEqual(["hello"]);
+  });
+
+  it("lets an extension tool wait for a bound run confirmation", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent2026-store-tool-confirm-"));
+    const store = new PackageStore(
+      dir,
+      fakeRegistry({
+        "ext-only": createTarGz({
+          "package.json": JSON.stringify({
+            name: "ext-only",
+            version: "1.0.0",
+            pi: { extensions: ["./extensions/index.ts"] },
+          }),
+          "extensions/index.ts": `
+            export default function (pi) {
+              pi.registerTool({
+                name: "ask-tool",
+                label: "Ask",
+                description: "Ask first",
+                parameters: { type: "object", properties: {} },
+                async execute(_id, _params, _signal, _onUpdate, ctx) {
+                  const ok = await ctx.ui.confirm("继续？", "工具要继续吗");
+                  return { content: [{ type: "text", text: ok ? "yes" : "no" }], details: {} };
+                },
+              });
+            }
+          `,
+        }),
+      }),
+      { installDeps: async () => undefined },
+    );
+    await store.load();
+    await store.install("ext-only");
+
+    const unbound = await store.listAgentTools()[0]!.execute("call-1", {}, undefined);
+    expect(unbound.content[0]).toMatchObject({ type: "text", text: "no" });
+
+    const seen: Array<{ title: string; message?: string }> = [];
+    store.bindRunConfirm(async (_sessionId, title, message) => {
+      seen.push({ title, message });
+      return true;
+    });
+    const bound = await store.listAgentTools()[0]!.execute("call-2", {}, undefined);
+    expect(seen).toEqual([{ title: "继续？", message: "工具要继续吗" }]);
+    expect(bound.content[0]).toMatchObject({ type: "text", text: "yes" });
+    store.clearRunConfirm();
+  });
+
   it("keeps a package installed when its extension fails to load", async () => {
     dir = await mkdtemp(join(tmpdir(), "agent2026-store-bad-ext-"));
     const store = new PackageStore(

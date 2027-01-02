@@ -36,6 +36,50 @@ export function typesFromKeywords(
   return types;
 }
 
+function hasDeclaredResource(value: unknown): boolean {
+  if (typeof value === "string") {
+    return value.trim().length > 0;
+  }
+  return (
+    Array.isArray(value) &&
+    value.some((item) => String(item).trim().length > 0)
+  );
+}
+
+export function typesFromPiManifest(pi: unknown): PackageResourceType[] {
+  if (!pi || typeof pi !== "object") {
+    return [];
+  }
+  const manifest = pi as {
+    skills?: unknown;
+    prompts?: unknown;
+    extensions?: unknown;
+    themes?: unknown;
+  };
+  const types: PackageResourceType[] = [];
+  if (hasDeclaredResource(manifest.extensions)) {
+    types.push("extension");
+  }
+  if (hasDeclaredResource(manifest.skills)) {
+    types.push("skill");
+  }
+  if (hasDeclaredResource(manifest.themes)) {
+    types.push("theme");
+  }
+  if (hasDeclaredResource(manifest.prompts)) {
+    types.push("prompt");
+  }
+  return types;
+}
+
+export function resolveCatalogTypes(input: {
+  keywords?: string[];
+  pi?: unknown;
+}): PackageResourceType[] {
+  const fromPi = typesFromPiManifest(input.pi);
+  return fromPi.length > 0 ? fromPi : typesFromKeywords(input.keywords);
+}
+
 export function catalogInstallability(types: PackageResourceType[]): {
   installable: boolean;
   installBlockReason?: string;

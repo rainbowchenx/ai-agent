@@ -17,6 +17,8 @@ export function AskUserCard({
   onAnswer: (requestId: string, answer: string) => void;
 }) {
   const pending = item.status === "pending";
+  const confirmMode =
+    item.options?.includes("是") === true && item.options?.includes("否") === true;
   const [draft, setDraft] = useState("");
 
   function submit(answer: string) {
@@ -62,7 +64,7 @@ export function AskUserCard({
             ))}
           </div>
         ) : null}
-        {pending ? (
+        {pending && !confirmMode ? (
           <form
             className="ask-user-card-form"
             onSubmit={(event) => {
@@ -86,7 +88,7 @@ export function AskUserCard({
               回答
             </button>
           </form>
-        ) : (
+        ) : pending ? null : (
           <div className="ask-user-card-result" data-ask-user-result>
             {item.status === "answered" && item.answer
               ? `${STATUS_LABEL.answered}：${item.answer}`

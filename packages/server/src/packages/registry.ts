@@ -18,6 +18,7 @@ export type PackumentVersion = {
   description: string;
   author: string;
   updatedAt: string;
+  pi?: unknown;
 };
 
 export type CatalogSearchQuery = {
@@ -122,6 +123,7 @@ export function createNpmRegistry(
           {
             keywords?: string[];
             description?: string;
+            pi?: unknown;
             dist?: { tarball?: string; integrity?: string; shasum?: string };
           }
         >;
@@ -139,6 +141,7 @@ export function createNpmRegistry(
         description: latest.description ?? body.description ?? "",
         author: "",
         updatedAt: "",
+        ...(latest.pi !== undefined ? { pi: latest.pi } : {}),
         ...(dist.integrity ? { integrity: dist.integrity } : {}),
         ...(dist.shasum ? { shasum: dist.shasum } : {}),
       };

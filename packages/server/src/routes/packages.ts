@@ -1,19 +1,24 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { FastifyInstance } from "fastify";
 import type {
+  CatalogPackage,
   InstallPackageRequest,
   ListCatalogResponse,
   ListCommandsResponse,
   ListInstalledPackagesResponse,
   ListPromptsResponse,
   ListSkillsResponse,
+  ListPackageConfirmsResponse,
+  AnswerPackageConfirmRequest,
   RunPackageCommandRequest,
   RunPackageCommandResponse,
 } from "@agent2026/shared";
+import type { PackageConfirmBroker } from "../packages/confirm-broker.js";
 import type { PackageStore } from "../packages/store.js";
 
 export type PackageRouteDeps = {
   store: PackageStore;
+  confirms?: PackageConfirmBroker;
   appendSessionMessages?: (
     sessionId: string,
     messages: AgentMessage[],
@@ -40,6 +45,17 @@ export function registerPackageRoutes(
     }
   });
 
+  app.get<{ Querystring: { name?: string } }>(
+    "/packages/detail",
+    async (request, reply): Promise<CatalogPackage | undefined> => {
+      try {
+        return await deps.store.getCatalogPackage(String(request.query.name ?? ""));
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    },
+  );
+
   app.get("/packages/installed", async (): Promise<ListInstalledPackagesResponse> => ({
     packages: deps.store.listInstalled(),
   }));
@@ -55,6 +71,28 @@ export function registerPackageRoutes(
   app.get("/commands", async (): Promise<ListCommandsResponse> => ({
     commands: deps.store.listEnabledCommands(),
   }));
+
+  app.get<{ Querystring: { sessionId?: string } }>(
+    "/packages/confirms",
+    async (request): Promise<ListPackageConfirmsResponse> => ({
+      confirms: deps.confirms?.list(String(request.query.sessionId ?? "")) ?? [],
+    }),
+  );
+
+  app.post<{ Body: AnswerPackageConfirmRequest }>(
+    "/packages/confirms",
+    async (request, reply) => {
+      const ok = deps.confirms?.respond({
+        requestId: String(request.body?.requestId ?? ""),
+        allow: Boolean(request.body?.allow),
+      });
+      if (!ok) {
+        reply.code(404).send({ error: "未找到待确认项" });
+        return;
+      }
+      return { ok: true };
+    },
+  );
 
   app.post<{ Body: RunPackageCommandRequest }>(
     "/packages/commands",
