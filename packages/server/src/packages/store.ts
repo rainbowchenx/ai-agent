@@ -16,9 +16,12 @@ import type {
 } from "@agent2026/shared";
 import {
   CATALOG_PAGE_SIZE,
+  CATALOG_TTL_MS,
   attachInstalled,
   catalogInstallability,
+  filterCatalog,
   typesFromKeywords,
+  type CatalogCacheFile,
 } from "./catalog.js";
 import {
   discoverPackageResources,
@@ -37,6 +40,14 @@ export type EnabledSkill = DiscoveredSkill;
 export type EnabledPrompt = DiscoveredPrompt;
 
 export class PackageStore {
+  private catalog: CatalogCacheFile | null = null;
+  private catalogRefresh: Promise<void> | null = null;
+  private catalogRetryAt = 0;
+  private degradedCatalog: {
+    key: string;
+    fetchedAt: number;
+    result: ListCatalogResponse;
+  } | null = null;
   private ledger: InstalledPackage[] = [];
   private skills = new Map<string, EnabledSkill>();
   private prompts = new Map<string, EnabledPrompt>();
@@ -48,6 +59,7 @@ export class PackageStore {
 
   async load(): Promise<void> {
     await mkdir(this.rootDir, { recursive: true });
+    this.catalog = await readJson<CatalogCacheFile>(this.catalogPath());
     const ledger = await readJson<LedgerFile>(this.ledgerPath());
     this.ledger = ledger?.packages ?? [];
     await this.rebuildIndexes();
@@ -79,17 +91,71 @@ export class PackageStore {
     page?: number;
   }): Promise<ListCatalogResponse> {
     const page = Math.max(1, query.page ?? 1);
+    const cached = this.catalog;
+    const fresh =
+      cached && Date.now() - Date.parse(cached.fetchedAt) < CATALOG_TTL_MS;
+    if (cached) {
+      if (this.registry.listPiPackages && !fresh) {
+        void this.startCatalogRefresh();
+      }
+      const attached = cached.packages.map((item) =>
+        attachInstalled(item, this.ledger),
+      );
+      const filtered = filterCatalog(attached, { ...query, page });
+      return {
+        ...filtered,
+        fetchedAt: cached.fetchedAt,
+        ...(fresh ? {} : { stale: true }),
+        ...(this.catalogRefresh ? { syncing: true } : {}),
+      };
+    }
+    const key = JSON.stringify({
+      q: query.q ?? "",
+      type: query.type ?? "",
+      page,
+    });
+    if (
+      this.degradedCatalog &&
+      this.degradedCatalog.key === key &&
+      Date.now() - this.degradedCatalog.fetchedAt < 15_000
+    ) {
+      if (
+        this.registry.listPiPackages &&
+        Date.now() >= this.catalogRetryAt
+      ) {
+        void this.startCatalogRefresh();
+      }
+      return {
+        ...this.degradedCatalog.result,
+        items: this.degradedCatalog.result.items.map((item) =>
+          attachInstalled(item, this.ledger),
+        ),
+        ...(this.catalogRefresh ? { syncing: true } : {}),
+      };
+    }
     const result = await this.registry.searchCatalog({
       q: query.q,
       type: query.type,
       page,
     });
-    return {
+    const response: ListCatalogResponse = {
       items: result.items.map((item) => attachInstalled(item, this.ledger)),
       total: result.total,
       page,
       pageSize: CATALOG_PAGE_SIZE,
       fetchedAt: new Date().toISOString(),
+    };
+    this.degradedCatalog = {
+      key,
+      fetchedAt: Date.now(),
+      result: response,
+    };
+    if (this.registry.listPiPackages && Date.now() >= this.catalogRetryAt) {
+      void this.startCatalogRefresh();
+    }
+    return {
+      ...response,
+      ...(this.catalogRefresh ? { syncing: true } : {}),
     };
   }
 
@@ -111,49 +177,7 @@ export class PackageStore {
     }
 
     const latest = await this.registry.getLatest(name);
-    const tarball = await this.registry.downloadTarball(latest);
-    const tempDir = path.join(
-      this.rootDir,
-      "tmp",
-      `${encodePackageDirName(name)}-${Date.now()}`,
-    );
-    try {
-      const packageRoot = await extractNpmTarball(tarball, tempDir);
-      const discovered = await discoverPackageResources(packageRoot, name);
-      const skills = this.takeAvailableSkills(discovered.skills, discovered.warnings);
-      const prompts = this.takeAvailablePrompts(
-        discovered.prompts,
-        discovered.warnings,
-      );
-      if (skills.length === 0 && prompts.length === 0) {
-        throw Object.assign(new Error("本轮只安装含 skill 或 prompt 的包"), {
-          statusCode: 400,
-        });
-      }
-      const dest = this.packageDir(name, latest.version);
-      await mkdir(path.dirname(dest), { recursive: true });
-      await rm(dest, { recursive: true, force: true });
-      await rename(packageRoot, dest);
-      const record: InstalledPackage = {
-        name,
-        version: latest.version,
-        enabled: true,
-        installedAt: new Date().toISOString(),
-        skills: skills.map((skill) =>
-          toPublicSkill({ ...skill, dir: "", filePath: "" }),
-        ),
-        prompts: prompts.map((prompt) =>
-          toPublicPrompt({ ...prompt, filePath: "", body: "" }),
-        ),
-        warnings: discovered.warnings,
-      };
-      this.ledger.push(record);
-      await this.writeLedger();
-      await this.rebuildIndexes();
-      return record;
-    } finally {
-      await rm(tempDir, { recursive: true, force: true });
-    }
+    return this.installVersion(name, latest, { replace: false, enabled: true });
   }
 
   async setEnabled(name: string, enabled: boolean): Promise<InstalledPackage> {
@@ -162,6 +186,34 @@ export class PackageStore {
     await this.writeLedger();
     await this.rebuildIndexes();
     return { ...record };
+  }
+
+  async update(name: string): Promise<InstalledPackage> {
+    const record = this.requireInstalled(name);
+    const latest = await this.registry.getLatest(name);
+    if (latest.version === record.version) {
+      return { ...record };
+    }
+    const catalog = await this.requireCatalogPackage(name);
+    if (!catalog.installable) {
+      throw Object.assign(
+        new Error(catalog.installBlockReason ?? "本轮只安装含 skill 或 prompt 的包"),
+        { statusCode: 400 },
+      );
+    }
+    const previousVersion = record.version;
+    const previousEnabled = record.enabled;
+    const installed = await this.installVersion(name, latest, {
+      replace: true,
+      enabled: previousEnabled,
+    });
+    if (previousVersion !== latest.version) {
+      await rm(this.packageDir(name, previousVersion), {
+        recursive: true,
+        force: true,
+      });
+    }
+    return installed;
   }
 
   async uninstall(name: string): Promise<void> {
@@ -199,12 +251,75 @@ export class PackageStore {
     return readFile(realTarget, "utf8");
   }
 
+  private async installVersion(
+    name: string,
+    latest: Awaited<ReturnType<PackageRegistry["getLatest"]>>,
+    options: { replace: boolean; enabled: boolean },
+  ): Promise<InstalledPackage> {
+    const tarball = await this.registry.downloadTarball(latest);
+    const tempDir = path.join(
+      this.rootDir,
+      "tmp",
+      `${encodePackageDirName(name)}-${Date.now()}`,
+    );
+    try {
+      const packageRoot = await extractNpmTarball(tarball, tempDir);
+      const discovered = await discoverPackageResources(packageRoot, name);
+      const skills = this.takeAvailableSkills(
+        discovered.skills,
+        discovered.warnings,
+        options.replace ? name : undefined,
+      );
+      const prompts = this.takeAvailablePrompts(
+        discovered.prompts,
+        discovered.warnings,
+        options.replace ? name : undefined,
+      );
+      if (skills.length === 0 && prompts.length === 0) {
+        throw Object.assign(new Error("本轮只安装含 skill 或 prompt 的包"), {
+          statusCode: 400,
+        });
+      }
+      const dest = this.packageDir(name, latest.version);
+      await mkdir(path.dirname(dest), { recursive: true });
+      await rm(dest, { recursive: true, force: true });
+      await rename(packageRoot, dest);
+      const record: InstalledPackage = {
+        name,
+        version: latest.version,
+        enabled: options.enabled,
+        installedAt: new Date().toISOString(),
+        skills: skills.map((skill) =>
+          toPublicSkill({ ...skill, dir: "", filePath: "" }),
+        ),
+        prompts: prompts.map((prompt) =>
+          toPublicPrompt({ ...prompt, filePath: "", body: "" }),
+        ),
+        warnings: discovered.warnings,
+      };
+      if (options.replace) {
+        this.ledger = this.ledger.map((entry) =>
+          entry.name === name ? record : entry,
+        );
+      } else {
+        this.ledger.push(record);
+      }
+      await this.writeLedger();
+      await this.rebuildIndexes();
+      return record;
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  }
+
   private takeAvailableSkills(
     skills: DiscoveredSkill[],
     warnings: string[],
+    ignorePackage?: string,
   ): DiscoveredSkill[] {
     return skills.filter((skill) => {
-      if (this.skills.has(skill.name)) {
+      const existing = this.skills.get(skill.name);
+      if (existing && existing.packageName !== ignorePackage) {
         warnings.push(`跳过已存在的 skill：${skill.name}`);
         return false;
       }
@@ -215,9 +330,11 @@ export class PackageStore {
   private takeAvailablePrompts(
     prompts: DiscoveredPrompt[],
     warnings: string[],
+    ignorePackage?: string,
   ): DiscoveredPrompt[] {
     return prompts.filter((prompt) => {
-      if (this.prompts.has(prompt.name)) {
+      const existing = this.prompts.get(prompt.name);
+      if (existing && existing.packageName !== ignorePackage) {
         warnings.push(`跳过已存在的 prompt：${prompt.name}`);
         return false;
       }
@@ -226,6 +343,10 @@ export class PackageStore {
   }
 
   private async requireCatalogPackage(name: string): Promise<CatalogPackage> {
+    const fromCache = this.catalog?.packages.find((item) => item.name === name);
+    if (fromCache) {
+      return fromCache;
+    }
     let latest;
     try {
       latest = await this.registry.getLatest(name);
@@ -259,6 +380,31 @@ export class PackageStore {
         ? { installBlockReason: install.installBlockReason }
         : {}),
     };
+  }
+
+  private startCatalogRefresh(): Promise<void> {
+    if (!this.catalogRefresh) {
+      this.catalogRefresh = this.refreshCatalog()
+        .catch(() => {
+          this.catalogRetryAt = Date.now() + 30_000;
+        })
+        .finally(() => {
+          this.catalogRefresh = null;
+        });
+    }
+    return this.catalogRefresh;
+  }
+
+  private async refreshCatalog(): Promise<void> {
+    if (!this.registry.listPiPackages) {
+      return;
+    }
+    const packages = await this.registry.listPiPackages();
+    this.catalog = {
+      fetchedAt: new Date().toISOString(),
+      packages,
+    };
+    await writeJson(this.catalogPath(), this.catalog);
   }
 
   private requireInstalled(name: string): InstalledPackage {
@@ -316,6 +462,10 @@ export class PackageStore {
 
   private ledgerPath(): string {
     return path.join(this.rootDir, "installed.json");
+  }
+
+  private catalogPath(): string {
+    return path.join(this.rootDir, "catalog-cache.json");
   }
 
   private async writeLedger(): Promise<void> {

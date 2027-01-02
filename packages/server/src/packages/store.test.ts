@@ -39,6 +39,12 @@ function fakeRegistry(archives: Record<string, Buffer>): PackageRegistry {
       ];
       return filterCatalog(packages, query);
     },
+    async listPiPackages() {
+      return [
+        catalogItem("pdf-pack", ["pi-package", "pi-skill"]),
+        catalogItem("ext-only", ["pi-package", "extension"]),
+      ];
+    },
     async getLatest(name: string) {
       return {
         version: "1.0.0",
@@ -104,5 +110,50 @@ describe("PackageStore", () => {
     expect(store.listEnabledSkills()[0]?.name).toBe("pdf-tools");
     await store.uninstall("pdf-pack");
     expect(store.listInstalled()).toEqual([]);
+  });
+
+  it("filters the cached catalog by alias types and updates installed packages", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent2026-store-"));
+    let version = "1.0.0";
+    const registry = fakeRegistry({
+      "pdf-pack": createTarGz({
+        "package.json": JSON.stringify({ name: "pdf-pack", version: "1.0.0" }),
+        "skills/pdf-tools/SKILL.md":
+          "---\nname: pdf-tools\ndescription: Extract PDF text.\n---\nRead the PDF.\n",
+      }),
+    });
+    const originalLatest = registry.getLatest.bind(registry);
+    registry.getLatest = async (name: string) => ({
+      ...(await originalLatest(name)),
+      version,
+      tarball: `memory://${name}`,
+    });
+    registry.downloadTarball = async (meta) =>
+      createTarGz({
+        "package.json": JSON.stringify({ name: "pdf-pack", version: meta.version }),
+        "skills/pdf-tools/SKILL.md":
+          "---\nname: pdf-tools\ndescription: Extract PDF text.\n---\nRead the PDF.\n",
+      });
+    const store = new PackageStore(dir, registry);
+    await store.load();
+
+    const first = await store.getCatalog({ type: "skill", page: 1 });
+    expect(first.syncing).toBe(true);
+    let cached = first;
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      cached = await store.getCatalog({ q: "pdf", type: "skill", page: 1 });
+      if (!cached.syncing) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(cached.items.map((item) => item.name)).toEqual(["pdf-pack"]);
+    expect(cached.total).toBe(1);
+
+    await store.install("pdf-pack");
+    version = "1.1.0";
+    const updated = await store.update("pdf-pack");
+    expect(updated.version).toBe("1.1.0");
+    expect(store.listEnabledSkills()[0]?.name).toBe("pdf-tools");
   });
 });

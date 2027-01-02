@@ -53,6 +53,12 @@ function fakeRegistry(): PackageRegistry {
         query,
       );
     },
+    async listPiPackages() {
+      return [
+        catalogItem("pdf-pack", ["pi-package", "skill"]),
+        catalogItem("ext-only", ["pi-package", "extension"]),
+      ];
+    },
     async getLatest(name: string) {
       return {
         version: "1.0.0",
@@ -119,6 +125,13 @@ describe("package routes", () => {
       payload: { name: "pdf-pack" },
     });
     expect(installed.statusCode).toBe(200);
+
+    const updated = await app.inject({
+      method: "POST",
+      url: "/packages/update",
+      payload: { name: "pdf-pack" },
+    });
+    expect(updated.statusCode).toBe(200);
 
     const rejected = await app.inject({
       method: "POST",

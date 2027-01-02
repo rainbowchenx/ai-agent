@@ -54,6 +54,7 @@ export type NpmSearchPackage = {
   date?: string;
   publisher?: { username?: string };
   maintainers?: Array<{ username?: string }>;
+  links?: { npm?: string; homepage?: string };
 };
 
 export function mapNpmSearchObject(input: {
@@ -82,6 +83,8 @@ export function mapNpmSearchObject(input: {
     ...(install.installBlockReason
       ? { installBlockReason: install.installBlockReason }
       : {}),
+    ...(pkg.links?.npm ? { npmUrl: pkg.links.npm } : {}),
+    ...(pkg.links?.homepage ? { homepage: pkg.links.homepage } : {}),
   };
 }
 

@@ -54,6 +54,17 @@ export function registerPackageRoutes(
   );
 
   app.post<{ Body: InstallPackageRequest }>(
+    "/packages/update",
+    async (request, reply) => {
+      try {
+        return await deps.store.update(String(request.body?.name ?? ""));
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    },
+  );
+
+  app.post<{ Body: InstallPackageRequest }>(
     "/packages/enable",
     async (request, reply) => {
       try {

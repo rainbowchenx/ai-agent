@@ -324,6 +324,8 @@ export type CatalogPackage = {
   types: PackageResourceType[];
   installable: boolean;
   installBlockReason?: string;
+  npmUrl?: string;
+  homepage?: string;
   installed?: { version: string; enabled: boolean };
 };
 
@@ -334,6 +336,7 @@ export type ListCatalogResponse = {
   pageSize: number;
   fetchedAt: string;
   stale?: boolean;
+  syncing?: boolean;
 };
 
 export type InstalledSkill = {

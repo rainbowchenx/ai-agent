@@ -63,3 +63,33 @@ describe("createNpmRegistry searchCatalog", () => {
     expect(result.items.map((item) => item.name)).toEqual(["pi-word-pdf"]);
   });
 });
+
+describe("createNpmRegistry listPiPackages", () => {
+  it("paginates npm search until total is exhausted", async () => {
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      const from = Number(url.searchParams.get("from") ?? "0");
+      const name = from === 0 ? "pkg-a" : "pkg-b";
+      return new Response(
+        JSON.stringify({
+          total: 2,
+          objects: [
+            {
+              package: {
+                name,
+                version: "1.0.0",
+                description: name,
+                keywords: ["pi-package", "pi-skill"],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const packages = await createNpmRegistry(fetchImpl).listPiPackages?.();
+    expect(packages?.map((item) => item.name)).toEqual(["pkg-a", "pkg-b"]);
+    expect(packages?.[0]?.types).toEqual(["skill"]);
+  });
+});

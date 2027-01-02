@@ -11,6 +11,7 @@ import {
   fetchPackageCatalog,
   installPackage,
   uninstallPackage,
+  updatePackage,
 } from "@/lib/api";
 import { useSessionStore } from "@/stores/session-store";
 
@@ -30,19 +31,24 @@ export function PackageMarketPage() {
   const [items, setItems] = useState<CatalogPackage[]>([]);
   const [total, setTotal] = useState(0);
   const [stale, setStale] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [installed, setInstalled] = useState<InstalledPackage[]>([]);
   const [selectedName, setSelectedName] = useState("");
   const request = useRef(0);
-  const selected = items.find((item) => item.name === selectedName) ?? items[0];
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showInstalledOnly, setShowInstalledOnly] = useState(false);
 
-  async function reload(nextPage = page) {
+  async function reload(nextPage = page, options?: { quiet?: boolean }) {
     if (!baseUrl) {
       return;
     }
     const ticket = ++request.current;
-    setError("");
+    if (!options?.quiet) {
+      setError("");
+      setLoading(true);
+    }
     try {
       const [catalog, local] = await Promise.all([
         fetchPackageCatalog(baseUrl, {
@@ -53,13 +59,21 @@ export function PackageMarketPage() {
         fetchInstalledPackages(baseUrl),
       ]);
       if (ticket !== request.current) return;
+      setError("");
       setItems(catalog.items);
       setTotal(catalog.total);
       setStale(Boolean(catalog.stale));
+      setSyncing(Boolean(catalog.syncing));
       setInstalled(local.packages);
     } catch (err) {
       if (ticket !== request.current) return;
-      setError(err instanceof Error ? err.message : String(err));
+      if (!options?.quiet || items.length === 0) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (ticket === request.current) {
+        setLoading(false);
+      }
     }
   }
 
@@ -68,6 +82,17 @@ export function PackageMarketPage() {
     setPage(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseUrl, type]);
+
+  useEffect(() => {
+    if (!syncing) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void reload(page, { quiet: true });
+    }, 4000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncing, page, query, type]);
 
   const pageCount = useMemo(
     () => Math.max(1, Math.ceil(total / 50)),
@@ -86,6 +111,31 @@ export function PackageMarketPage() {
       setBusy(false);
     }
   }
+
+  const visibleItems = showInstalledOnly
+    ? installed.map((entry) => {
+        const fromCatalog = items.find((item) => item.name === entry.name);
+        return (
+          fromCatalog ?? {
+            name: entry.name,
+            version: entry.version,
+            description: entry.skills[0]?.description ?? entry.prompts[0]?.description ?? "",
+            author: "",
+            downloadsMonthly: 0,
+            updatedAt: entry.installedAt,
+            types: [
+              ...(entry.skills.length > 0 ? (["skill"] as const) : []),
+              ...(entry.prompts.length > 0 ? (["prompt"] as const) : []),
+            ],
+            installable: true,
+            installed: { version: entry.version, enabled: entry.enabled },
+          }
+        );
+      })
+    : items;
+  const selected = visibleItems.find((item) => item.name === selectedName) ?? visibleItems[0];
+  const selectedInstalled = installed.find((entry) => entry.name === selected?.name);
+  const updateAvailable = Boolean(selected && selectedInstalled && selected.version !== selectedInstalled.version);
 
   return (
     <div className="package-market-page" data-package-market>
@@ -119,6 +169,14 @@ export function PackageMarketPage() {
               {item.label}
             </button>
           ))}
+          <button
+            type="button"
+            className={showInstalledOnly ? "btn btn-primary" : "btn"}
+            aria-pressed={showInstalledOnly}
+            onClick={() => setShowInstalledOnly((current) => !current)}
+          >
+            已安装
+          </button>
         </div>
         <button
           type="button"
@@ -131,6 +189,10 @@ export function PackageMarketPage() {
           搜索
         </button>
       </div>
+      {loading ? <p className="package-market-note">正在加载目录…</p> : null}
+      {syncing ? (
+        <p className="package-market-note">正在同步完整目录，搜索和筛选随后会更完整。</p>
+      ) : null}
       {stale ? <p className="package-market-note">目录可能不是最新。</p> : null}
       {error ? (
         <div className="package-market-error">
@@ -142,7 +204,7 @@ export function PackageMarketPage() {
       ) : null}
       <div className="package-market-layout">
         <section className="package-market-list">
-          {items.map((item) => (
+          {visibleItems.map((item) => (
             <button
               key={item.name}
               type="button"
@@ -169,14 +231,15 @@ export function PackageMarketPage() {
               </small>
             </button>
           ))}
-          {items.length === 0 && !error ? (
+          {visibleItems.length === 0 && !error && !loading ? (
             <p className="package-market-note">没有匹配的包。</p>
           ) : null}
-          {pageCount > 1 && <div className="package-market-pager">
+          {showInstalledOnly || pageCount <= 1 ? null : (
+          <div className="package-market-pager">
             <button
               type="button"
               className="btn"
-              disabled={page <= 1}
+              disabled={page <= 1 || loading}
               onClick={() => {
                 const next = page - 1;
                 setPage(next);
@@ -191,7 +254,7 @@ export function PackageMarketPage() {
             <button
               type="button"
               className="btn"
-              disabled={page >= pageCount}
+              disabled={page >= pageCount || loading}
               onClick={() => {
                 const next = page + 1;
                 setPage(next);
@@ -200,7 +263,8 @@ export function PackageMarketPage() {
             >
               下一页
             </button>
-          </div>}
+          </div>
+          )}
         </section>
         <aside className="package-market-detail" tabIndex={-1} aria-label="扩展详情">
           {selected && <button type="button" className="market-back" onClick={() => {
@@ -214,14 +278,81 @@ export function PackageMarketPage() {
                 版本 {selected.version} · {selected.author || "未知作者"}
               </p>
               <p>类型：{selected.types.join(", ") || "未标注"}</p>
+              {selectedInstalled?.enabled && <p className="market-tip">在对话输入框键入 / 查看可用技能与提示词。</p>}
+              {selected.npmUrl ? <p>npm：{selected.npmUrl}</p> : null}
+              {selected.homepage ? <p>主页：{selected.homepage}</p> : null}
               {selected.installBlockReason ? (
                 <p>{selected.installBlockReason}</p>
               ) : null}
-              {selected.installed ? (
-                <p>
-                  已安装 {selected.installed.version}
-                  {selected.installed.enabled ? "，已启用" : "，已停用"}
-                </p>
+              {selectedInstalled ? (
+                <>
+                  <p>
+                    已安装 {selectedInstalled.version}
+                    {selectedInstalled.enabled ? "，已启用" : "，已停用"}
+                    {selectedInstalled.missing ? "，目录缺失" : ""}
+                  </p>
+                  {selectedInstalled.skills.length > 0 ? (
+                    <p>
+                      Skill：
+                      {selectedInstalled.skills
+                        .map((skill) => skill.name)
+                        .join("、")}
+                    </p>
+                  ) : null}
+                  {selectedInstalled.prompts.length > 0 ? (
+                    <p>
+                      Prompt：
+                      {selectedInstalled.prompts
+                        .map((prompt) => prompt.name)
+                        .join("、")}
+                    </p>
+                  ) : null}
+                  <div className="package-market-actions">
+                    {updateAvailable ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={busy}
+                        onClick={() =>
+                          void runAction(() =>
+                            updatePackage(baseUrl, selected.name),
+                          )
+                        }
+                      >
+                        更新到 {selected.version}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy}
+                      onClick={() =>
+                        void runAction(() =>
+                          selectedInstalled.enabled
+                            ? disablePackage(baseUrl, selected.name)
+                            : enablePackage(baseUrl, selected.name),
+                        )
+                      }
+                    >
+                      {selectedInstalled.enabled ? "停用" : "启用"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy}
+                      onClick={() => {
+                        if (!window.confirm(`卸载 ${selected.name}？`)) {
+                          return;
+                        }
+                        void runAction(() =>
+                          uninstallPackage(baseUrl, selected.name),
+                        );
+                      }}
+                    >
+                      卸载
+                    </button>
+                  </div>
+                </>
               ) : (
                 <button
                   type="button"
@@ -239,7 +370,7 @@ export function PackageMarketPage() {
                     void runAction(() => installPackage(baseUrl, selected.name));
                   }}
                 >
-                  安装
+                  {busy ? "安装中…" : "安装"}
                 </button>
               )}
             </>
@@ -256,6 +387,16 @@ export function PackageMarketPage() {
                   {entry.version} · {entry.enabled ? "已启用" : "已停用"}
                   {entry.missing ? " · 目录缺失" : ""}
                 </span>
+                {entry.skills.length > 0 ? (
+                  <small>
+                    Skill：{entry.skills.map((skill) => skill.name).join("、")}
+                  </small>
+                ) : null}
+                {entry.prompts.length > 0 ? (
+                  <small>
+                    Prompt：{entry.prompts.map((prompt) => prompt.name).join("、")}
+                  </small>
+                ) : null}
                 {entry.warnings.length > 0 ? (
                   <small>{entry.warnings.join("；")}</small>
                 ) : null}

@@ -146,6 +146,10 @@ export function installPackage(baseUrl: string, name: string) {
   return postPackageAction(baseUrl, "/packages/install", name);
 }
 
+export function updatePackage(baseUrl: string, name: string) {
+  return postPackageAction(baseUrl, "/packages/update", name);
+}
+
 export function enablePackage(baseUrl: string, name: string) {
   return postPackageAction(baseUrl, "/packages/enable", name);
 }

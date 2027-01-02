@@ -33,6 +33,7 @@ export type CatalogSearchResult = {
 
 export type PackageRegistry = {
   searchCatalog: (query: CatalogSearchQuery) => Promise<CatalogSearchResult>;
+  listPiPackages?: () => Promise<CatalogPackage[]>;
   getLatest: (name: string) => Promise<PackumentVersion>;
   downloadTarball: (meta: PackumentVersion) => Promise<Buffer>;
 };
@@ -46,27 +47,12 @@ export function createNpmRegistry(
       const needle = query.q?.trim();
       const size = needle ? NPM_SEARCH_PAGE_SIZE : CATALOG_PAGE_SIZE;
       const from = needle ? 0 : (page - 1) * CATALOG_PAGE_SIZE;
-      const text = encodeURIComponent(npmCatalogSearchText(query));
-      const url = `https://registry.npmjs.org/-/v1/search?text=${text}&size=${size}&from=${from}`;
-      const response = await fetchWithRetry(fetchImpl, url);
-      if (!response.ok) {
-        throw npmHttpError("npm search failed", response.status);
-      }
-      const body = (await response.json()) as {
-        objects?: Array<{
-          package?: Parameters<typeof mapNpmSearchObject>[0]["package"];
-          downloads?: { monthly?: number };
-          updated?: string;
-        }>;
-        total?: number;
-      };
-      const items: CatalogPackage[] = [];
-      for (const object of body.objects ?? []) {
-        const mapped = mapNpmSearchObject(object);
-        if (mapped) {
-          items.push(mapped);
-        }
-      }
+      const body = await fetchSearchPage(fetchImpl, {
+        text: npmCatalogSearchText(query),
+        size,
+        from,
+      });
+      const items = mapSearchObjects(body.objects);
       if (needle) {
         const filtered = filterCatalog(items, {
           q: needle,
@@ -76,6 +62,30 @@ export function createNpmRegistry(
         return { items: filtered.items, total: filtered.total };
       }
       return { items, total: body.total ?? items.length };
+    },
+
+    async listPiPackages() {
+      const packages: CatalogPackage[] = [];
+      let from = 0;
+      let total = Number.POSITIVE_INFINITY;
+      while (from < total) {
+        const body = await fetchSearchPage(fetchImpl, {
+          text: "keywords:pi-package",
+          size: NPM_SEARCH_PAGE_SIZE,
+          from,
+        });
+        total = body.total ?? 0;
+        const pageItems = mapSearchObjects(body.objects);
+        packages.push(...pageItems);
+        if ((body.objects ?? []).length === 0) {
+          break;
+        }
+        from += (body.objects ?? []).length;
+        if (from < total) {
+          await sleep(250);
+        }
+      }
+      return packages;
     },
 
     async getLatest(name: string) {
@@ -133,6 +143,41 @@ export function createNpmRegistry(
       return buffer;
     },
   };
+}
+
+type NpmSearchBody = {
+  objects?: Array<{
+    package?: Parameters<typeof mapNpmSearchObject>[0]["package"];
+    downloads?: { monthly?: number };
+    updated?: string;
+  }>;
+  total?: number;
+};
+
+async function fetchSearchPage(
+  fetchImpl: typeof fetch,
+  query: { text: string; size: number; from: number },
+): Promise<NpmSearchBody> {
+  const text = encodeURIComponent(query.text);
+  const url = `https://registry.npmjs.org/-/v1/search?text=${text}&size=${query.size}&from=${query.from}`;
+  const response = await fetchWithRetry(fetchImpl, url);
+  if (!response.ok) {
+    throw npmHttpError("npm search failed", response.status);
+  }
+  return (await response.json()) as NpmSearchBody;
+}
+
+function mapSearchObjects(
+  objects: NpmSearchBody["objects"],
+): CatalogPackage[] {
+  const items: CatalogPackage[] = [];
+  for (const object of objects ?? []) {
+    const mapped = mapNpmSearchObject(object);
+    if (mapped) {
+      items.push(mapped);
+    }
+  }
+  return items;
 }
 
 export async function fetchWithRetry(

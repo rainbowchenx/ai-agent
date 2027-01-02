@@ -33,6 +33,10 @@ describe("package catalog mapping", () => {
         keywords: ["pi-package", "skill"],
         publisher: { username: "ada" },
         date: "2026-12-01T00:00:00.000Z",
+        links: {
+          npm: "https://www.npmjs.com/package/pdf-tools",
+          homepage: "https://example.test/pdf-tools",
+        },
       },
     });
     expect(mapped).toMatchObject({
@@ -41,6 +45,8 @@ describe("package catalog mapping", () => {
       downloadsMonthly: 12,
       types: ["skill"],
       installable: true,
+      npmUrl: "https://www.npmjs.com/package/pdf-tools",
+      homepage: "https://example.test/pdf-tools",
     });
     const page = filterCatalog(mapped ? [mapped] : [], { q: "pdf", page: 1 });
     expect(page.total).toBe(1);
