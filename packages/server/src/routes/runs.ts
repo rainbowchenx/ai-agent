@@ -988,6 +988,7 @@ async function resolveBoundRuntime(
     models: deps.models,
     generalMcp: deps.generalMcp,
     enabledSkills,
+    extraTools: deps.packageStore?.listAgentTools() ?? [],
     ...(deps.packageStore && enabledSkills.length > 0
       ? { readSkillTool: createReadSkillTool(deps.packageStore) }
       : {}),

@@ -12,7 +12,13 @@ import {
 } from "@/lib/composer-images";
 import { canRunCompact, canShowCompact, compactHint, countUserTurns } from "@/lib/compact-context";
 import { shouldSendOnEnter } from "@/lib/composer-enter";
-import { fetchPrompts, fetchSkills, listSessionFiles } from "@/lib/api";
+import {
+  fetchCommands,
+  fetchPrompts,
+  fetchSkills,
+  listSessionFiles,
+  runPackageCommand,
+} from "@/lib/api";
 import {
   applyMention,
   composerHelpText,
@@ -21,9 +27,14 @@ import {
   findAtMention,
   findSlashQuery,
   mergeComposerCommands,
+  parseExtensionCommand,
   type ComposerCommand,
 } from "@/lib/composer-suggest";
-import type { InstalledPrompt, InstalledSkill } from "@agent2026/shared";
+import type {
+  InstalledCommand,
+  InstalledPrompt,
+  InstalledSkill,
+} from "@agent2026/shared";
 import { canShowContinue } from "@/lib/continue-run";
 import { findModelCapability, modelSupportsImages } from "@/lib/model-capability";
 import { useSessionStore } from "@/stores/session-store";
@@ -66,6 +77,7 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
   const [helpVisible, setHelpVisible] = useState(false);
   const [skills, setSkills] = useState<InstalledSkill[]>([]);
   const [prompts, setPrompts] = useState<InstalledPrompt[]>([]);
+  const [extensionCommands, setExtensionCommands] = useState<InstalledCommand[]>([]);
   const [pendingImages, setPendingImages] = useState(0);
   const [filesLoading, setFilesLoading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -99,7 +111,12 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
   const mention = findAtMention(value, cursor);
   const slashQuery = mention ? null : findSlashQuery(value);
   const commands =
-    slashQuery !== null ? filterCommands(slashQuery, mergeComposerCommands(skills, prompts)) : [];
+    slashQuery !== null
+      ? filterCommands(
+          slashQuery,
+          mergeComposerCommands(skills, prompts, extensionCommands),
+        )
+      : [];
   const mentionOpen = Boolean(mention);
   const slashOpen = slashQuery !== null && commands.length > 0;
   const suggestOpen = !dismissed && (mentionOpen || slashOpen);
@@ -112,20 +129,27 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
     if (!baseUrl) {
       setSkills([]);
       setPrompts([]);
+      setExtensionCommands([]);
       return;
     }
     let cancelled = false;
-    void Promise.all([fetchSkills(baseUrl), fetchPrompts(baseUrl)])
-      .then(([skillResult, promptResult]) => {
+    void Promise.all([
+      fetchSkills(baseUrl),
+      fetchPrompts(baseUrl),
+      fetchCommands(baseUrl),
+    ])
+      .then(([skillResult, promptResult, commandResult]) => {
         if (!cancelled) {
           setSkills(skillResult.skills);
           setPrompts(promptResult.prompts);
+          setExtensionCommands(commandResult.commands);
         }
       })
       .catch(() => {
         if (!cancelled) {
           setSkills([]);
           setPrompts([]);
+          setExtensionCommands([]);
         }
       });
     return () => {
@@ -294,11 +318,40 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
     }
   }
 
+  async function runExtensionCommand(name: string, args: string) {
+    if (!baseUrl) {
+      return;
+    }
+    let sessionId = selectedSessionId;
+    if (!sessionId) {
+      const created = await createAndSelect();
+      sessionId = useSessionStore.getState().selectedSessionId;
+      if (!created || !sessionId) {
+        return;
+      }
+    }
+    try {
+      await runPackageCommand(baseUrl, { name, args, sessionId });
+      await useSessionStore.getState().selectSession(sessionId);
+      setValue("");
+      setCursor(0);
+    } catch (error) {
+      useSessionStore.setState({
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
   function onSubmit(event: FormEvent) {
     event.preventDefault();
     const slash = exactSlashCommand(value);
     if (slash) {
       void runSlashCommand(slash);
+      return;
+    }
+    const extensionCommand = parseExtensionCommand(value, extensionCommands);
+    if (extensionCommand) {
+      void runExtensionCommand(extensionCommand.name, extensionCommand.args);
       return;
     }
     if (suggestOpen && suggestCount > 0) {
@@ -458,7 +511,7 @@ export function Composer({ controls }: { controls?: (compact: ReactNode) => Reac
       ) : null}
       {helpVisible ? (
         <div data-composer-help className="text-xs text-muted-foreground">
-          {composerHelpText(skills)}
+          {composerHelpText(skills, extensionCommands)}
         </div>
       ) : null}
       {pendingImages > 0 && <span className="text-xs" role="status">正在读取图片…</span>}

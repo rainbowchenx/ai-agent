@@ -4,7 +4,7 @@ import type {
   PackageResourceType,
 } from "@agent2026/shared";
 
-const INSTALL_BLOCK_REASON = "本轮只安装含 skill 或 prompt 的包";
+const INSTALL_BLOCK_REASON = "主题包目前不能安装";
 
 export const CATALOG_PAGE_SIZE = 50;
 export const NPM_SEARCH_PAGE_SIZE = 250;
@@ -40,7 +40,12 @@ export function catalogInstallability(types: PackageResourceType[]): {
   installable: boolean;
   installBlockReason?: string;
 } {
-  if (types.length === 0 || types.includes("skill") || types.includes("prompt")) {
+  if (
+    types.length === 0 ||
+    types.includes("skill") ||
+    types.includes("prompt") ||
+    types.includes("extension")
+  ) {
     return { installable: true };
   }
   return { installable: false, installBlockReason: INSTALL_BLOCK_REASON };
@@ -71,7 +76,7 @@ export function mapNpmSearchObject(input: {
   return {
     name: pkg.name,
     version: pkg.version,
-    description: pkg.description ?? "",
+    description: plainCatalogText(pkg.description ?? ""),
     author:
       pkg.publisher?.username ??
       pkg.maintainers?.[0]?.username ??
@@ -132,9 +137,53 @@ export function npmCatalogSearchText(query: {
   return base;
 }
 
+export function plainCatalogText(value: string): string {
+  return value
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function presentCatalogPackage(item: CatalogPackage): CatalogPackage {
+  const description = plainCatalogText(item.description);
+  const install = catalogInstallability(item.types);
+  const next: CatalogPackage = {
+    ...item,
+    description,
+    installable: install.installable,
+  };
+  if (install.installBlockReason) {
+    next.installBlockReason = install.installBlockReason;
+  } else {
+    delete next.installBlockReason;
+  }
+  return next;
+}
+
+export function uniqueCatalogPackages(
+  packages: CatalogPackage[],
+): CatalogPackage[] {
+  const seen = new Set<string>();
+  const unique: CatalogPackage[] = [];
+  for (const item of packages) {
+    if (seen.has(item.name)) {
+      continue;
+    }
+    seen.add(item.name);
+    unique.push(item);
+  }
+  return unique;
+}
+
 export function filterCatalog(
   packages: CatalogPackage[],
-  query: { q?: string; type?: string; page?: number },
+  query: { q?: string; type?: string; page?: number; installable?: boolean },
 ): {
   items: CatalogPackage[];
   total: number;
@@ -144,6 +193,9 @@ export function filterCatalog(
   const needle = query.q?.trim().toLowerCase() ?? "";
   const type = query.type;
   const filtered = packages.filter((item) => {
+    if (query.installable && !item.installable) {
+      return false;
+    }
     if (
       type === "skill" ||
       type === "prompt" ||

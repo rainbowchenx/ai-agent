@@ -1,4 +1,8 @@
-import type { InstalledPrompt, InstalledSkill } from "@agent2026/shared";
+import type {
+  InstalledCommand,
+  InstalledPrompt,
+  InstalledSkill,
+} from "@agent2026/shared";
 
 export type ComposerCommand = {
   id: string;
@@ -25,17 +29,28 @@ export const COMPOSER_COMMANDS: ComposerCommand[] = [
 export const COMPOSER_HELP_TEXT =
   "可用命令：/compact 压缩上下文；/help 查看帮助。当前没有已安装的 skill。";
 
-export function composerHelpText(skills: InstalledSkill[]): string {
-  if (skills.length === 0) {
-    return COMPOSER_HELP_TEXT;
+export function composerHelpText(
+  skills: InstalledSkill[],
+  commands: InstalledCommand[] = [],
+): string {
+  const skillText =
+    skills.length === 0
+      ? COMPOSER_HELP_TEXT
+      : `可用命令：/compact 压缩上下文；/help 查看帮助。已安装 skill：${skills
+          .map((skill) => `/skill:${skill.name}`)
+          .join("、")}。`;
+  if (commands.length === 0) {
+    return skillText;
   }
-  const listed = skills.map((skill) => `/skill:${skill.name}`).join("、");
-  return `可用命令：/compact 压缩上下文；/help 查看帮助。已安装 skill：${listed}。`;
+  return `${skillText} 已安装命令：${commands
+    .map((command) => `/${command.name}`)
+    .join("、")}。`;
 }
 
 export function mergeComposerCommands(
   skills: InstalledSkill[],
   prompts: InstalledPrompt[],
+  commands: InstalledCommand[] = [],
 ): ComposerCommand[] {
   const helpHint =
     skills.length === 0
@@ -63,7 +78,29 @@ export function mergeComposerCommands(
       hint: skill.description,
       kind: "insert" as const,
     })),
+    ...commands.map((command) => ({
+      id: `command:${command.name}`,
+      label: `/${command.name}`,
+      hint: command.description,
+      kind: "insert" as const,
+    })),
   ];
+}
+
+export function parseExtensionCommand(
+  value: string,
+  commands: InstalledCommand[],
+): { name: string; args: string } | null {
+  const trimmed = value.trim();
+  const match = trimmed.match(/^\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s+([\s\S]+))?$/);
+  if (!match) {
+    return null;
+  }
+  const name = match[1] ?? "";
+  if (!commands.some((command) => command.name === name)) {
+    return null;
+  }
+  return { name, args: match[2]?.trim() ?? "" };
 }
 
 export function findAtMention(

@@ -7,12 +7,16 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type {
   CatalogPackage,
+  InstalledCommand,
   InstalledPackage,
   InstalledPrompt,
   InstalledSkill,
+  InstalledTool,
   ListCatalogResponse,
+  PackageResourceType,
 } from "@agent2026/shared";
 import {
   CATALOG_PAGE_SIZE,
@@ -20,17 +24,37 @@ import {
   attachInstalled,
   catalogInstallability,
   filterCatalog,
+  presentCatalogPackage,
   typesFromKeywords,
+  uniqueCatalogPackages,
   type CatalogCacheFile,
 } from "./catalog.js";
 import {
   discoverPackageResources,
+  findRootExtensionEntry,
   type DiscoveredPrompt,
   type DiscoveredSkill,
 } from "./discover.js";
+import type { ExtensionHost } from "./extension-api.js";
+import {
+  loadPackageExtensions,
+  type LoadedCommand,
+} from "./extension-loader.js";
+import { installPackageDependencies } from "./install-deps.js";
 import { encodePackageDirName, isValidNpmPackageName } from "./npm-name.js";
 import type { PackageRegistry } from "./registry.js";
 import { extractNpmTarball } from "./tarball.js";
+
+const RESERVED_TOOLS = new Set([
+  "read_file",
+  "list_dir",
+  "search_text",
+  "http_fetch",
+  "read_skill",
+  "ask_user",
+]);
+const RESERVED_COMMANDS = new Set(["compact", "help"]);
+const DEPS_FAILED_PREFIX = "依赖安装失败";
 
 type LedgerFile = {
   packages: InstalledPackage[];
@@ -51,17 +75,34 @@ export class PackageStore {
   private ledger: InstalledPackage[] = [];
   private skills = new Map<string, EnabledSkill>();
   private prompts = new Map<string, EnabledPrompt>();
+  private tools = new Map<string, AgentTool>();
+  private commands = new Map<string, LoadedCommand>();
+  private confirmHandler: ExtensionHost["confirm"] = async () => false;
 
   constructor(
     private readonly rootDir: string,
     private readonly registry: PackageRegistry,
+    private readonly options: {
+      installDeps?: (packageDir: string) => Promise<void>;
+    } = {},
   ) {}
+
+  setConfirmHandler(handler: ExtensionHost["confirm"]): void {
+    this.confirmHandler = handler;
+  }
 
   async load(): Promise<void> {
     await mkdir(this.rootDir, { recursive: true });
-    this.catalog = await readJson<CatalogCacheFile>(this.catalogPath());
+    const cached = await readJson<CatalogCacheFile>(this.catalogPath());
+    this.catalog = cached
+      ? { ...cached, packages: uniqueCatalogPackages(cached.packages) }
+      : null;
     const ledger = await readJson<LedgerFile>(this.ledgerPath());
-    this.ledger = ledger?.packages ?? [];
+    this.ledger = (ledger?.packages ?? []).map((entry) => ({
+      ...entry,
+      tools: entry.tools ?? [],
+      commands: entry.commands ?? [],
+    }));
     await this.rebuildIndexes();
   }
 
@@ -77,6 +118,40 @@ export class PackageStore {
     return [...this.prompts.values()].map(toPublicPrompt);
   }
 
+  listEnabledTools(): InstalledTool[] {
+    return [...this.tools.values()].map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      packageName: this.packageNameForTool(tool.name),
+    }));
+  }
+
+  listEnabledCommands(): InstalledCommand[] {
+    return [...this.commands.values()].map((command) => ({
+      name: command.name,
+      description: command.description,
+      packageName: command.packageName,
+    }));
+  }
+
+  listAgentTools(): AgentTool[] {
+    return [...this.tools.values()];
+  }
+
+  async runCommand(
+    name: string,
+    args: string,
+    sessionId?: string,
+  ): Promise<{ text: string; notices: string[] }> {
+    const command = this.commands.get(name);
+    if (!command) {
+      throw Object.assign(new Error(`未找到已启用的命令：${name}`), {
+        statusCode: 404,
+      });
+    }
+    return command.run(args, { sessionId });
+  }
+
   getEnabledSkill(name: string): EnabledSkill | undefined {
     return this.skills.get(name);
   }
@@ -89,6 +164,7 @@ export class PackageStore {
     q?: string;
     type?: string;
     page?: number;
+    installable?: boolean;
   }): Promise<ListCatalogResponse> {
     const page = Math.max(1, query.page ?? 1);
     const cached = this.catalog;
@@ -99,7 +175,7 @@ export class PackageStore {
         void this.startCatalogRefresh();
       }
       const attached = cached.packages.map((item) =>
-        attachInstalled(item, this.ledger),
+        presentCatalogPackage(attachInstalled(item, this.ledger)),
       );
       const filtered = filterCatalog(attached, { ...query, page });
       return {
@@ -112,6 +188,7 @@ export class PackageStore {
     const key = JSON.stringify({
       q: query.q ?? "",
       type: query.type ?? "",
+      installable: Boolean(query.installable),
       page,
     });
     if (
@@ -128,7 +205,7 @@ export class PackageStore {
       return {
         ...this.degradedCatalog.result,
         items: this.degradedCatalog.result.items.map((item) =>
-          attachInstalled(item, this.ledger),
+          presentCatalogPackage(attachInstalled(item, this.ledger)),
         ),
         ...(this.catalogRefresh ? { syncing: true } : {}),
       };
@@ -137,9 +214,12 @@ export class PackageStore {
       q: query.q,
       type: query.type,
       page,
+      installable: query.installable,
     });
     const response: ListCatalogResponse = {
-      items: result.items.map((item) => attachInstalled(item, this.ledger)),
+      items: result.items.map((item) =>
+        presentCatalogPackage(attachInstalled(item, this.ledger)),
+      ),
       total: result.total,
       page,
       pageSize: CATALOG_PAGE_SIZE,
@@ -171,13 +251,17 @@ export class PackageStore {
     const catalog = await this.requireCatalogPackage(name);
     if (!catalog.installable) {
       throw Object.assign(
-        new Error(catalog.installBlockReason ?? "本轮只安装含 skill 或 prompt 的包"),
+        new Error(catalog.installBlockReason ?? "主题包目前不能安装"),
         { statusCode: 400 },
       );
     }
 
     const latest = await this.registry.getLatest(name);
-    return this.installVersion(name, latest, { replace: false, enabled: true });
+    return this.installVersion(name, latest, {
+      replace: false,
+      enabled: true,
+      types: catalog.types,
+    });
   }
 
   async setEnabled(name: string, enabled: boolean): Promise<InstalledPackage> {
@@ -197,7 +281,7 @@ export class PackageStore {
     const catalog = await this.requireCatalogPackage(name);
     if (!catalog.installable) {
       throw Object.assign(
-        new Error(catalog.installBlockReason ?? "本轮只安装含 skill 或 prompt 的包"),
+        new Error(catalog.installBlockReason ?? "主题包目前不能安装"),
         { statusCode: 400 },
       );
     }
@@ -206,6 +290,7 @@ export class PackageStore {
     const installed = await this.installVersion(name, latest, {
       replace: true,
       enabled: previousEnabled,
+      types: catalog.types,
     });
     if (previousVersion !== latest.version) {
       await rm(this.packageDir(name, previousVersion), {
@@ -254,7 +339,7 @@ export class PackageStore {
   private async installVersion(
     name: string,
     latest: Awaited<ReturnType<PackageRegistry["getLatest"]>>,
-    options: { replace: boolean; enabled: boolean },
+    options: { replace: boolean; enabled: boolean; types: PackageResourceType[] },
   ): Promise<InstalledPackage> {
     const tarball = await this.registry.downloadTarball(latest);
     const tempDir = path.join(
@@ -264,21 +349,39 @@ export class PackageStore {
     );
     try {
       const packageRoot = await extractNpmTarball(tarball, tempDir);
+      const warnings: string[] = [];
+      let depsFailed = false;
+      try {
+        await (this.options.installDeps ?? installPackageDependencies)(packageRoot);
+      } catch (error) {
+        depsFailed = true;
+        const message = error instanceof Error ? error.message : String(error);
+        warnings.push(`${DEPS_FAILED_PREFIX}：${message}`);
+      }
       const discovered = await discoverPackageResources(packageRoot, name);
+      warnings.push(...discovered.warnings);
       const skills = this.takeAvailableSkills(
         discovered.skills,
-        discovered.warnings,
+        warnings,
         options.replace ? name : undefined,
       );
       const prompts = this.takeAvailablePrompts(
         discovered.prompts,
-        discovered.warnings,
+        warnings,
         options.replace ? name : undefined,
       );
-      if (skills.length === 0 && prompts.length === 0) {
-        throw Object.assign(new Error("本轮只安装含 skill 或 prompt 的包"), {
-          statusCode: 400,
-        });
+      const entries = await this.resolveExtensionEntries(
+        packageRoot,
+        discovered,
+        options.types,
+        skills.length,
+        prompts.length,
+      );
+      if (skills.length === 0 && prompts.length === 0 && entries.length === 0) {
+        throw Object.assign(
+          new Error("这个包里没有可安装的技能、提示词或扩展"),
+          { statusCode: 400 },
+        );
       }
       const dest = this.packageDir(name, latest.version);
       await mkdir(path.dirname(dest), { recursive: true });
@@ -295,8 +398,13 @@ export class PackageStore {
         prompts: prompts.map((prompt) =>
           toPublicPrompt({ ...prompt, filePath: "", body: "" }),
         ),
-        warnings: discovered.warnings,
+        tools: [],
+        commands: [],
+        warnings,
       };
+      if (depsFailed) {
+        record.warnings = warnings;
+      }
       if (options.replace) {
         this.ledger = this.ledger.map((entry) =>
           entry.name === name ? record : entry,
@@ -306,7 +414,7 @@ export class PackageStore {
       }
       await this.writeLedger();
       await this.rebuildIndexes();
-      return record;
+      return { ...this.requireInstalled(name) };
     } finally {
       await rm(tempDir, { recursive: true, force: true });
     }
@@ -399,7 +507,7 @@ export class PackageStore {
     if (!this.registry.listPiPackages) {
       return;
     }
-    const packages = await this.registry.listPiPackages();
+    const packages = uniqueCatalogPackages(await this.registry.listPiPackages());
     this.catalog = {
       fetchedAt: new Date().toISOString(),
       packages,
@@ -418,6 +526,8 @@ export class PackageStore {
   private async rebuildIndexes(): Promise<void> {
     this.skills.clear();
     this.prompts.clear();
+    this.tools.clear();
+    this.commands.clear();
     for (const record of this.ledger) {
       const dir = this.packageDir(record.name, record.version);
       try {
@@ -425,6 +535,8 @@ export class PackageStore {
         record.missing = false;
       } catch {
         record.missing = true;
+        record.tools = [];
+        record.commands = [];
         record.warnings = [
           ...record.warnings.filter((item) => item !== "安装目录缺失"),
           "安装目录缺失",
@@ -432,12 +544,19 @@ export class PackageStore {
         continue;
       }
       if (!record.enabled) {
+        record.tools = [];
+        record.commands = [];
         continue;
       }
       const discovered = await discoverPackageResources(dir, record.name);
+      const depsWarnings = record.warnings.filter((item) =>
+        item.startsWith(DEPS_FAILED_PREFIX),
+      );
       record.skills = discovered.skills.map(toPublicSkill);
       record.prompts = discovered.prompts.map(toPublicPrompt);
-      record.warnings = discovered.warnings;
+      record.warnings = [...depsWarnings, ...discovered.warnings];
+      record.tools = [];
+      record.commands = [];
       for (const skill of discovered.skills) {
         if (!this.skills.has(skill.name)) {
           this.skills.set(skill.name, skill);
@@ -448,7 +567,92 @@ export class PackageStore {
           this.prompts.set(prompt.name, prompt);
         }
       }
+      if (depsWarnings.length > 0) {
+        continue;
+      }
+      const types =
+        this.catalog?.packages.find((item) => item.name === record.name)?.types ??
+        [];
+      const entries = await this.resolveExtensionEntries(
+        dir,
+        discovered,
+        types,
+        discovered.skills.length,
+        discovered.prompts.length,
+      );
+      if (entries.length === 0) {
+        continue;
+      }
+      const loaded = await loadPackageExtensions({
+        packageDir: dir,
+        packageName: record.name,
+        entries,
+        host: {
+          confirm: (sessionId, title, message) =>
+            this.confirmHandler(sessionId, title, message),
+        },
+      });
+      record.warnings = [...record.warnings, ...loaded.warnings];
+      for (const tool of loaded.tools) {
+        if (RESERVED_TOOLS.has(tool.name) || this.tools.has(tool.name)) {
+          record.warnings.push(`跳过冲突的工具：${tool.name}`);
+          continue;
+        }
+        this.tools.set(tool.name, tool);
+        record.tools.push({
+          name: tool.name,
+          description: tool.description,
+          packageName: record.name,
+        });
+      }
+      for (const command of loaded.commands) {
+        if (
+          RESERVED_COMMANDS.has(command.name) ||
+          command.name.startsWith("skill:") ||
+          this.prompts.has(command.name) ||
+          this.commands.has(command.name)
+        ) {
+          record.warnings.push(`跳过冲突的命令：${command.name}`);
+          continue;
+        }
+        this.commands.set(command.name, command);
+        record.commands.push({
+          name: command.name,
+          description: command.description,
+          packageName: record.name,
+        });
+      }
     }
+    await this.writeLedger();
+  }
+
+  private async resolveExtensionEntries(
+    packageDir: string,
+    discovered: { extensions: string[] },
+    types: PackageResourceType[],
+    skillCount: number,
+    promptCount: number,
+  ): Promise<string[]> {
+    if (discovered.extensions.length > 0) {
+      return discovered.extensions;
+    }
+    const allowRoot =
+      types.includes("extension") ||
+      (types.length === 0 && skillCount === 0 && promptCount === 0);
+    if (!allowRoot) {
+      return [];
+    }
+    const root = await findRootExtensionEntry(packageDir);
+    return root ? [root] : [];
+  }
+
+  private packageNameForTool(toolName: string): string {
+    for (const record of this.ledger) {
+      if (record.tools.some((tool) => tool.name === toolName)) {
+        return record.name;
+      }
+    }
+    return "";
   }
 
   private packageDir(name: string, version: string): string {

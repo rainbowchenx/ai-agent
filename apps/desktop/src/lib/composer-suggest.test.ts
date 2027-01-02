@@ -83,4 +83,17 @@ describe("composer suggestions", () => {
       ]),
     ).toContain("/skill:pdf-tools");
   });
+
+  it("merges extension commands into slash commands", () => {
+    const commands = mergeComposerCommands([], [], [
+      { name: "hello", description: "Say hello", packageName: "hello-ext" },
+    ]);
+    expect(commands.map((item) => item.label)).toContain("/hello");
+    expect(composerHelpText([])).toContain("没有已安装的 skill");
+    expect(
+      composerHelpText([], [
+        { name: "hello", description: "Say hello", packageName: "hello-ext" },
+      ]),
+    ).toContain("/hello");
+  });
 });

@@ -42,4 +42,26 @@ describe("discoverPackageResources", () => {
     expect(found.prompts.map((item) => item.name)).toEqual(["review"]);
     expect(found.warnings.length).toBeGreaterThan(0);
   });
+
+  it("finds extension entries from the pi manifest and conventional folders", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent2026-discover-ext-"));
+    await mkdir(join(dir, "extensions"), { recursive: true });
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({
+        name: "hello-ext",
+        version: "1.0.0",
+        pi: { extensions: ["./extensions/index.ts"] },
+      }),
+    );
+    await writeFile(
+      join(dir, "extensions", "index.ts"),
+      "export default function () {}\n",
+    );
+
+    const found = await discoverPackageResources(dir, "hello-ext");
+    expect(found.extensions.map((item) => item.replace(/\\/g, "/"))).toEqual([
+      expect.stringContaining("extensions/index.ts"),
+    ]);
+  });
 });

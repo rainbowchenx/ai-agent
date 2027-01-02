@@ -1,15 +1,23 @@
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { FastifyInstance } from "fastify";
 import type {
   InstallPackageRequest,
   ListCatalogResponse,
+  ListCommandsResponse,
   ListInstalledPackagesResponse,
   ListPromptsResponse,
   ListSkillsResponse,
+  RunPackageCommandRequest,
+  RunPackageCommandResponse,
 } from "@agent2026/shared";
 import type { PackageStore } from "../packages/store.js";
 
 export type PackageRouteDeps = {
   store: PackageStore;
+  appendSessionMessages?: (
+    sessionId: string,
+    messages: AgentMessage[],
+  ) => Promise<unknown>;
 };
 
 export function registerPackageRoutes(
@@ -17,13 +25,15 @@ export function registerPackageRoutes(
   deps: PackageRouteDeps,
 ): void {
   app.get<{
-    Querystring: { q?: string; type?: string; page?: string };
+    Querystring: { q?: string; type?: string; page?: string; installable?: string };
   }>("/packages/catalog", async (request, reply): Promise<ListCatalogResponse | undefined> => {
     try {
       return await deps.store.getCatalog({
         q: request.query.q,
         type: request.query.type,
         page: request.query.page ? Number(request.query.page) : 1,
+        installable:
+          request.query.installable === "1" || request.query.installable === "true",
       });
     } catch (error) {
       return sendError(reply, error);
@@ -41,6 +51,40 @@ export function registerPackageRoutes(
   app.get("/prompts", async (): Promise<ListPromptsResponse> => ({
     prompts: deps.store.listEnabledPrompts(),
   }));
+
+  app.get("/commands", async (): Promise<ListCommandsResponse> => ({
+    commands: deps.store.listEnabledCommands(),
+  }));
+
+  app.post<{ Body: RunPackageCommandRequest }>(
+    "/packages/commands",
+    async (request, reply) => {
+      try {
+        const result = await deps.store.runCommand(
+          String(request.body?.name ?? ""),
+          String(request.body?.args ?? ""),
+          request.body?.sessionId,
+        );
+        const sessionId = request.body?.sessionId?.trim();
+        if (sessionId && deps.appendSessionMessages) {
+          const content = [result.text, ...result.notices]
+            .filter((item) => item.trim().length > 0)
+            .join("\n");
+          if (content) {
+            await deps.appendSessionMessages(sessionId, [
+              {
+                role: "assistant",
+                content: [{ type: "text", text: content }],
+              } as AgentMessage,
+            ]);
+          }
+        }
+        return result satisfies RunPackageCommandResponse;
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    },
+  );
 
   app.post<{ Body: InstallPackageRequest }>(
     "/packages/install",

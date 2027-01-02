@@ -23,6 +23,9 @@ import type {
   InstalledPackage,
   ListSkillsResponse,
   ListPromptsResponse,
+  ListCommandsResponse,
+  RunPackageCommandRequest,
+  RunPackageCommandResponse,
   ListSessionRunsResponse,
   ListSessionsResponse,
   WorkspaceView,
@@ -94,7 +97,7 @@ export async function fetchModels(baseUrl: string): Promise<ListModelsResponse> 
 
 export async function fetchPackageCatalog(
   baseUrl: string,
-  query: { q?: string; type?: string; page?: number } = {},
+  query: { q?: string; type?: string; page?: number; installable?: boolean } = {},
 ): Promise<ListCatalogResponse> {
   const params = new URLSearchParams();
   if (query.q) {
@@ -102,6 +105,9 @@ export async function fetchPackageCatalog(
   }
   if (query.type) {
     params.set("type", query.type);
+  }
+  if (query.installable) {
+    params.set("installable", "1");
   }
   if (query.page) {
     params.set("page", String(query.page));
@@ -178,6 +184,32 @@ export async function fetchPrompts(
     throw new Error(`get prompts ${res.status}`);
   }
   return (await res.json()) as ListPromptsResponse;
+}
+
+export async function fetchCommands(
+  baseUrl: string,
+): Promise<ListCommandsResponse> {
+  const res = await apiFetch(`${baseUrl}/commands`);
+  if (!res.ok) {
+    throw new Error(`get commands ${res.status}`);
+  }
+  return (await res.json()) as ListCommandsResponse;
+}
+
+export async function runPackageCommand(
+  baseUrl: string,
+  body: RunPackageCommandRequest,
+): Promise<RunPackageCommandResponse> {
+  const res = await apiFetch(`${baseUrl}/packages/commands`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const payload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(payload.error ?? `run command ${res.status}`);
+  }
+  return (await res.json()) as RunPackageCommandResponse;
 }
 
 export async function fetchConfig(baseUrl: string): Promise<AppConfig> {

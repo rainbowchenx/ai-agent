@@ -39,8 +39,31 @@ function fakeRegistry(): PackageRegistry {
         "---\nname: pdf-tools\ndescription: Extract PDF text.\n---\nRead the PDF.\n",
     }),
     "ext-only": createTarGz({
-      "package.json": JSON.stringify({ name: "ext-only", version: "1.0.0" }),
-      "extensions/index.ts": "export default function () {}",
+      "package.json": JSON.stringify({
+        name: "ext-only",
+        version: "1.0.0",
+        pi: { extensions: ["./extensions/index.ts"] },
+      }),
+      "extensions/index.ts": `
+        import { defineTool } from "@earendil-works/pi-coding-agent";
+        export default function (pi) {
+          pi.registerTool(defineTool({
+            name: "hello",
+            label: "Hello",
+            description: "Greet someone",
+            parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+            async execute(_id, params) {
+              return { content: [{ type: "text", text: "Hello " + params.name }], details: {} };
+            },
+          }));
+          pi.registerCommand("hello", {
+            description: "Say hello",
+            handler: async (args, ctx) => {
+              ctx.ui.notify("Hello " + (args || "world"), "info");
+            },
+          });
+        }
+      `,
     }),
   };
   return {
@@ -117,7 +140,16 @@ describe("package routes", () => {
     expect(catalog.statusCode).toBe(200);
     const listed = catalog.json() as ListCatalogResponse;
     expect(listed.items.map((item) => item.name)).toEqual(["pdf-pack", "ext-only"]);
-    expect(listed.items[1]?.installable).toBe(false);
+    expect(listed.items[1]?.installable).toBe(true);
+
+    const installable = await app.inject({
+      method: "GET",
+      url: "/packages/catalog?installable=1",
+    });
+    expect(installable.statusCode).toBe(200);
+    expect(
+      (installable.json() as ListCatalogResponse).items.map((item) => item.name),
+    ).toEqual(["pdf-pack", "ext-only"]);
 
     const installed = await app.inject({
       method: "POST",
@@ -133,12 +165,22 @@ describe("package routes", () => {
     });
     expect(updated.statusCode).toBe(200);
 
-    const rejected = await app.inject({
+    const installedExt = await app.inject({
       method: "POST",
       url: "/packages/install",
       payload: { name: "ext-only" },
     });
-    expect(rejected.statusCode).toBe(400);
+    expect(installedExt.statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: "/commands" })).json()).toMatchObject({
+      commands: [{ name: "hello" }],
+    });
+    const ran = await app.inject({
+      method: "POST",
+      url: "/packages/commands",
+      payload: { name: "hello", args: "Ada" },
+    });
+    expect(ran.statusCode).toBe(200);
+    expect(ran.json().notices.join(" ")).toContain("Hello Ada");
 
     const skills = await app.inject({ method: "GET", url: "/skills" });
     expect(skills.json()).toMatchObject({

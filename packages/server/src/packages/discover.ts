@@ -18,12 +18,14 @@ export type DiscoveredPrompt = InstalledPrompt & {
 export type DiscoverResult = {
   skills: DiscoveredSkill[];
   prompts: DiscoveredPrompt[];
+  extensions: string[];
   warnings: string[];
 };
 
 type PiManifest = {
   skills?: string[];
   prompts?: string[];
+  extensions?: string[];
 };
 
 export async function discoverPackageResources(
@@ -79,7 +81,46 @@ export async function discoverPackageResources(
     prompts.push(prompt);
   }
 
-  return { skills, prompts, warnings };
+  const extensions = await discoverExtensionEntries(
+    packageDir,
+    manifest,
+    warnings,
+  );
+
+  return { skills, prompts, extensions, warnings };
+}
+
+export async function discoverExtensionEntries(
+  packageDir: string,
+  manifest?: PiManifest,
+  warnings: string[] = [],
+): Promise<string[]> {
+  const resolvedManifest = manifest ?? (await readPiManifest(packageDir));
+  if (resolvedManifest.extensions?.length) {
+    return uniqueExistingFiles(
+      packageDir,
+      await expandManifestPaths(packageDir, resolvedManifest.extensions, warnings),
+      warnings,
+    );
+  }
+  return discoverConventionalExtensions(packageDir, warnings);
+}
+
+export async function findRootExtensionEntry(
+  packageDir: string,
+): Promise<string | undefined> {
+  for (const name of ["index.ts", "index.js"]) {
+    const filePath = path.join(packageDir, name);
+    try {
+      const info = await stat(filePath);
+      if (info.isFile()) {
+        return filePath;
+      }
+    } catch {
+      // Root entry is optional.
+    }
+  }
+  return undefined;
 }
 
 async function readPiManifest(packageDir: string): Promise<PiManifest> {
@@ -288,6 +329,85 @@ async function loadPrompt(
     filePath,
     body: parsed.body,
   };
+}
+
+async function discoverConventionalExtensions(
+  packageDir: string,
+  warnings: string[],
+): Promise<string[]> {
+  const root = path.join(packageDir, "extensions");
+  let entries;
+  try {
+    entries = await readdir(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const found: string[] = [];
+  for (const entry of entries) {
+    const entryPath = path.join(root, entry.name);
+    if (entry.isFile() && isExtensionFile(entry.name)) {
+      found.push(entryPath);
+      continue;
+    }
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const nestedManifest = await readPiManifest(entryPath);
+    if (nestedManifest.extensions?.length) {
+      found.push(
+        ...(await expandManifestPaths(entryPath, nestedManifest.extensions, warnings)),
+      );
+      continue;
+    }
+    for (const name of ["index.ts", "index.js"]) {
+      const indexPath = path.join(entryPath, name);
+      try {
+        const info = await stat(indexPath);
+        if (info.isFile()) {
+          found.push(indexPath);
+          break;
+        }
+      } catch {
+        // Try the next conventional index name.
+      }
+    }
+  }
+  return uniqueExistingFiles(packageDir, found, warnings);
+}
+
+async function uniqueExistingFiles(
+  packageDir: string,
+  candidates: string[],
+  warnings: string[],
+): Promise<string[]> {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    const resolved = path.resolve(candidate);
+    if (!isInside(packageDir, resolved)) {
+      warnings.push(`忽略越出包目录的路径：${candidate}`);
+      continue;
+    }
+    try {
+      const info = await stat(resolved);
+      if (!info.isFile()) {
+        continue;
+      }
+    } catch {
+      continue;
+    }
+    if (seen.has(resolved)) {
+      continue;
+    }
+    seen.add(resolved);
+    found.push(resolved);
+  }
+  return found;
+}
+
+function isExtensionFile(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.endsWith(".ts") || lower.endsWith(".js");
 }
 
 function isInside(root: string, target: string): boolean {

@@ -88,7 +88,14 @@ export function assembleRuntime(input: AssembleRuntimeInput): AssembledRuntime {
   }
 
   if (input.extraTools) {
-    tools.push(...input.extraTools);
+    const seen = new Set(tools.map((tool) => tool.name));
+    for (const tool of input.extraTools) {
+      if (seen.has(tool.name)) {
+        continue;
+      }
+      seen.add(tool.name);
+      tools.push(tool);
+    }
   }
   if (input.readSkillTool && (input.enabledSkills?.length ?? 0) > 0) {
     tools.push(input.readSkillTool);

@@ -353,6 +353,18 @@ export type InstalledPrompt = {
   packageName: string;
 };
 
+export type InstalledTool = {
+  name: string;
+  description: string;
+  packageName: string;
+};
+
+export type InstalledCommand = {
+  name: string;
+  description: string;
+  packageName: string;
+};
+
 export type InstalledPackage = {
   name: string;
   version: string;
@@ -360,6 +372,8 @@ export type InstalledPackage = {
   installedAt: string;
   skills: InstalledSkill[];
   prompts: InstalledPrompt[];
+  tools: InstalledTool[];
+  commands: InstalledCommand[];
   warnings: string[];
   missing?: boolean;
 };
@@ -378,4 +392,19 @@ export type ListSkillsResponse = {
 
 export type ListPromptsResponse = {
   prompts: InstalledPrompt[];
+};
+
+export type ListCommandsResponse = {
+  commands: InstalledCommand[];
+};
+
+export type RunPackageCommandRequest = {
+  name: string;
+  args?: string;
+  sessionId?: string;
+};
+
+export type RunPackageCommandResponse = {
+  text: string;
+  notices: string[];
 };

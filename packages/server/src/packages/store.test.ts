@@ -30,6 +30,27 @@ function catalogItem(
   };
 }
 
+const HELLO_EXTENSION = `
+import { defineTool } from "@earendil-works/pi-coding-agent";
+export default function (pi) {
+  pi.registerTool(defineTool({
+    name: "hello",
+    label: "Hello",
+    description: "Greet someone",
+    parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+    async execute(_id, params) {
+      return { content: [{ type: "text", text: "Hello " + params.name }], details: {} };
+    },
+  }));
+  pi.registerCommand("hello", {
+    description: "Say hello",
+    handler: async (args, ctx) => {
+      ctx.ui.notify("Hello " + (args || "world"), "info");
+    },
+  });
+}
+`;
+
 function fakeRegistry(archives: Record<string, Buffer>): PackageRegistry {
   return {
     async searchCatalog(query) {
@@ -91,10 +112,15 @@ describe("PackageStore", () => {
           "prompts/review.md": "---\ndescription: Review\n---\nReview $1.\n",
         }),
         "ext-only": createTarGz({
-          "package.json": JSON.stringify({ name: "ext-only", version: "1.0.0" }),
-          "extensions/index.ts": "export default function () {}",
+          "package.json": JSON.stringify({
+            name: "ext-only",
+            version: "1.0.0",
+            pi: { extensions: ["./extensions/index.ts"] },
+          }),
+          "extensions/index.ts": HELLO_EXTENSION,
         }),
       }),
+      { installDeps: async () => undefined },
     );
     await store.load();
 
@@ -102,14 +128,52 @@ describe("PackageStore", () => {
     expect(installed.skills.map((item) => item.name)).toEqual(["pdf-tools"]);
     expect(store.listEnabledPrompts().map((item) => item.name)).toEqual(["review"]);
     await expect(store.install("pdf-pack")).rejects.toThrow(/已安装/);
-    await expect(store.install("ext-only")).rejects.toThrow(/skill 或 prompt/);
+
+    const extension = await store.install("ext-only");
+    expect(extension.tools.map((item) => item.name)).toEqual(["hello"]);
+    expect(extension.commands.map((item) => item.name)).toEqual(["hello"]);
+    expect(store.listEnabledCommands().map((item) => item.name)).toEqual(["hello"]);
+    await store.setEnabled("ext-only", false);
+    expect(store.listEnabledCommands()).toEqual([]);
+    await store.setEnabled("ext-only", true);
+    expect(store.listEnabledTools()[0]?.name).toBe("hello");
+    await store.uninstall("ext-only");
+    await store.install("ext-only");
+    expect(store.listInstalled().map((item) => item.name)).toEqual([
+      "pdf-pack",
+      "ext-only",
+    ]);
 
     await store.setEnabled("pdf-pack", false);
     expect(store.listEnabledSkills()).toEqual([]);
     await store.setEnabled("pdf-pack", true);
     expect(store.listEnabledSkills()[0]?.name).toBe("pdf-tools");
     await store.uninstall("pdf-pack");
+    await store.uninstall("ext-only");
     expect(store.listInstalled()).toEqual([]);
+  });
+
+  it("keeps a package installed when its extension fails to load", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent2026-store-bad-ext-"));
+    const store = new PackageStore(
+      dir,
+      fakeRegistry({
+        "ext-only": createTarGz({
+          "package.json": JSON.stringify({
+            name: "ext-only",
+            version: "1.0.0",
+            pi: { extensions: ["./extensions/index.ts"] },
+          }),
+          "extensions/index.ts":
+            "export default function () { throw new Error('boom'); }\n",
+        }),
+      }),
+      { installDeps: async () => undefined },
+    );
+    await store.load();
+    const installed = await store.install("ext-only");
+    expect(installed.warnings.join(" ")).toMatch(/boom|加载/);
+    expect(installed.tools).toEqual([]);
   });
 
   it("filters the cached catalog by alias types and updates installed packages", async () => {
@@ -149,6 +213,10 @@ describe("PackageStore", () => {
     }
     expect(cached.items.map((item) => item.name)).toEqual(["pdf-pack"]);
     expect(cached.total).toBe(1);
+
+    const installable = await store.getCatalog({ installable: true, page: 1 });
+    expect(installable.items.map((item) => item.name)).toEqual(["pdf-pack", "ext-only"]);
+    expect(installable.total).toBe(2);
 
     await store.install("pdf-pack");
     version = "1.1.0";

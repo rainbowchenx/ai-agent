@@ -15,18 +15,56 @@ import {
 } from "@/lib/api";
 import { useSessionStore } from "@/stores/session-store";
 
-const TYPES: Array<{ id: "" | PackageResourceType; label: string }> = [
-  { id: "", label: "全部" },
+type MarketScope = "installable" | "all" | PackageResourceType;
+
+const SCOPES: Array<{ id: MarketScope; label: string }> = [
+  { id: "installable", label: "可安装" },
+  { id: "all", label: "全部" },
   { id: "skill", label: "Skill" },
   { id: "prompt", label: "Prompt" },
   { id: "extension", label: "Extension" },
   { id: "theme", label: "Theme" },
 ];
 
+function plainDescription(value: string): string {
+  return value
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function usageHint(entry: InstalledPackage): string {
+  const commands = [
+    ...entry.skills.map((skill) => `/skill:${skill.name}`),
+    ...entry.prompts.map((prompt) => `/${prompt.name}`),
+    ...(entry.commands ?? []).map((command) => `/${command.name}`),
+  ];
+  const tools = (entry.tools ?? []).map((tool) => tool.name);
+  if (commands.length === 0 && tools.length === 0) {
+    return "已启用。这个包当前没有可在对话里调用的技能、提示词、工具或命令。";
+  }
+  const parts: string[] = [];
+  if (commands.length > 0) {
+    parts.push(`在对话输入框键入 ${commands.join("、")} 使用`);
+  }
+  if (tools.length > 0) {
+    parts.push(
+      `对话中模型可调用这些工具，执行前按当前权限设置确认：${tools.join("、")}`,
+    );
+  }
+  return `已启用。${parts.join("。")}。`;
+}
+
 export function PackageMarketPage() {
   const baseUrl = useSessionStore((s) => s.baseUrl);
   const [query, setQuery] = useState("");
-  const [type, setType] = useState<"" | PackageResourceType>("");
+  const [scope, setScope] = useState<MarketScope>("installable");
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<CatalogPackage[]>([]);
   const [total, setTotal] = useState(0);
@@ -53,7 +91,14 @@ export function PackageMarketPage() {
       const [catalog, local] = await Promise.all([
         fetchPackageCatalog(baseUrl, {
           q: query,
-          type: type || undefined,
+          type:
+            scope === "skill" ||
+            scope === "prompt" ||
+            scope === "extension" ||
+            scope === "theme"
+              ? scope
+              : undefined,
+          installable: scope === "installable",
           page: nextPage,
         }),
         fetchInstalledPackages(baseUrl),
@@ -78,10 +123,13 @@ export function PackageMarketPage() {
   }
 
   useEffect(() => {
-    void reload(1);
     setPage(1);
+    const timer = window.setTimeout(() => {
+      void reload(1);
+    }, query ? 280 : 0);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseUrl, type]);
+  }, [baseUrl, scope, query]);
 
   useEffect(() => {
     if (!syncing) {
@@ -92,7 +140,7 @@ export function PackageMarketPage() {
     }, 4000);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [syncing, page, query, type]);
+  }, [syncing, page, query, scope]);
 
   const pageCount = useMemo(
     () => Math.max(1, Math.ceil(total / 50)),
@@ -119,13 +167,17 @@ export function PackageMarketPage() {
           fromCatalog ?? {
             name: entry.name,
             version: entry.version,
-            description: entry.skills[0]?.description ?? entry.prompts[0]?.description ?? "",
+            description:
+              entry.skills[0]?.description ?? entry.prompts[0]?.description ?? "",
             author: "",
             downloadsMonthly: 0,
             updatedAt: entry.installedAt,
             types: [
               ...(entry.skills.length > 0 ? (["skill"] as const) : []),
               ...(entry.prompts.length > 0 ? (["prompt"] as const) : []),
+              ...((entry.tools ?? []).length > 0 || (entry.commands ?? []).length > 0
+                ? (["extension"] as const)
+                : []),
             ],
             installable: true,
             installed: { version: entry.version, enabled: entry.enabled },
@@ -136,12 +188,13 @@ export function PackageMarketPage() {
   const selected = visibleItems.find((item) => item.name === selectedName) ?? visibleItems[0];
   const selectedInstalled = installed.find((entry) => entry.name === selected?.name);
   const updateAvailable = Boolean(selected && selectedInstalled && selected.version !== selectedInstalled.version);
+  const selectedDescription = plainDescription(selected?.description ?? "");
 
   return (
     <div className="package-market-page" data-package-market>
       <header className="package-market-header">
         <h1>工具市场</h1>
-        <p>浏览 Pi 扩展。支持安装提供技能或提示词的 npm 包。</p>
+        <p>默认可安装技能、提示词和扩展。主题可以浏览。</p>
       </header>
       <div className="package-market-toolbar">
         <input
@@ -158,13 +211,16 @@ export function PackageMarketPage() {
           }}
         />
         <div className="package-market-filters">
-          {TYPES.map((item) => (
+          {SCOPES.map((item) => (
             <button
-              key={item.label}
+              key={item.id}
               type="button"
-              className={type === item.id ? "btn btn-primary" : "btn"}
-              aria-pressed={type === item.id}
-              onClick={() => setType(item.id)}
+              className={!showInstalledOnly && scope === item.id ? "btn btn-primary" : "btn"}
+              aria-pressed={!showInstalledOnly && scope === item.id}
+              onClick={() => {
+                setShowInstalledOnly(false);
+                setScope(item.id);
+              }}
             >
               {item.label}
             </button>
@@ -194,6 +250,9 @@ export function PackageMarketPage() {
         <p className="package-market-note">正在同步完整目录，搜索和筛选随后会更完整。</p>
       ) : null}
       {stale ? <p className="package-market-note">目录可能不是最新。</p> : null}
+      {!loading && !showInstalledOnly ? (
+        <p className="package-market-note">共 {total} 个</p>
+      ) : null}
       {error ? (
         <div className="package-market-error">
           <span>{error}</span>
@@ -204,9 +263,9 @@ export function PackageMarketPage() {
       ) : null}
       <div className="package-market-layout">
         <section className="package-market-list">
-          {visibleItems.map((item) => (
+          {visibleItems.map((item, index) => (
             <button
-              key={item.name}
+              key={`${item.name}:${index}`}
               type="button"
               data-package-item={item.name}
               className={
@@ -223,10 +282,11 @@ export function PackageMarketPage() {
               }}
             >
               <strong>{item.name}</strong>
-              <span>{item.description || "无简介"}</span>
+              <span>{plainDescription(item.description) || "无简介"}</span>
               <small>
                 {item.author || "未知作者"} · {item.downloadsMonthly}/月 ·{" "}
-                {item.types.join(", ") || "package"}
+                {item.types.join(", ") || "未标注类型"}
+                {item.installable ? "" : " · 仅可浏览"}
                 {item.installed ? " · 已安装" : ""}
               </small>
             </button>
@@ -273,12 +333,17 @@ export function PackageMarketPage() {
           {selected ? (
             <>
               <h2>{selected.name}</h2>
-              <p>{selected.description || "无简介"}</p>
+              <p>{selectedDescription || "无简介"}</p>
               <p>
                 版本 {selected.version} · {selected.author || "未知作者"}
               </p>
               <p>类型：{selected.types.join(", ") || "未标注"}</p>
-              {selectedInstalled?.enabled && <p className="market-tip">在对话输入框键入 / 查看可用技能与提示词。</p>}
+              {selected.types.length === 0 ? (
+                <p>这个包没有标注类型。安装时会检查里面有没有技能、提示词或扩展，没有就不能装。</p>
+              ) : null}
+              {selectedInstalled?.enabled ? (
+                <p className="market-tip">{usageHint(selectedInstalled)}</p>
+              ) : null}
               {selected.npmUrl ? <p>npm：{selected.npmUrl}</p> : null}
               {selected.homepage ? <p>主页：{selected.homepage}</p> : null}
               {selected.installBlockReason ? (
@@ -304,6 +369,20 @@ export function PackageMarketPage() {
                       Prompt：
                       {selectedInstalled.prompts
                         .map((prompt) => prompt.name)
+                        .join("、")}
+                    </p>
+                  ) : null}
+                  {(selectedInstalled.tools ?? []).length > 0 ? (
+                    <p>
+                      工具：
+                      {selectedInstalled.tools.map((tool) => tool.name).join("、")}
+                    </p>
+                  ) : null}
+                  {(selectedInstalled.commands ?? []).length > 0 ? (
+                    <p>
+                      命令：
+                      {selectedInstalled.commands
+                        .map((command) => command.name)
                         .join("、")}
                     </p>
                   ) : null}
@@ -362,7 +441,10 @@ export function PackageMarketPage() {
                   onClick={() => {
                     if (
                       !window.confirm(
-                        "第三方 skill 会指导模型，请核对该包来源后再安装。",
+                        selected.types.includes("extension") ||
+                          selected.types.length === 0
+                          ? "这个包会在本机执行代码，请核对该包来源后再安装。"
+                          : "第三方 skill 会指导模型，请核对该包来源后再安装。",
                       )
                     ) {
                       return;
@@ -395,6 +477,16 @@ export function PackageMarketPage() {
                 {entry.prompts.length > 0 ? (
                   <small>
                     Prompt：{entry.prompts.map((prompt) => prompt.name).join("、")}
+                  </small>
+                ) : null}
+                {(entry.tools ?? []).length > 0 ? (
+                  <small>
+                    工具：{entry.tools.map((tool) => tool.name).join("、")}
+                  </small>
+                ) : null}
+                {(entry.commands ?? []).length > 0 ? (
+                  <small>
+                    命令：{entry.commands.map((command) => command.name).join("、")}
                   </small>
                 ) : null}
                 {entry.warnings.length > 0 ? (

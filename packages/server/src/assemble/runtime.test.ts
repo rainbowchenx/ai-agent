@@ -297,6 +297,19 @@ describe("assembleRuntime", () => {
     ]);
   });
 
+  it("adds extension tools that do not collide with existing names", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent2026-runtime-ext-"));
+    const { models } = createFauxAppModels();
+    const runtime = assembleRuntime({
+      config: defaultAppConfig(),
+      workspaceRoot: dir,
+      models,
+      extraTools: [fakeAgentTool("hello"), fakeAgentTool("read_file")],
+    });
+    expect(runtime.tools.map((tool) => tool.name)).toContain("hello");
+    expect(runtime.tools.filter((tool) => tool.name === "read_file")).toHaveLength(1);
+  });
+
   it("keeps local compare tools when no MCP is mounted", async () => {
     dir = await mkdtemp(join(tmpdir(), "agent2026-runtime-"));
     const { models } = createFauxAppModels();

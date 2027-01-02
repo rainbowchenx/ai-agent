@@ -4,7 +4,9 @@ import {
   filterCatalog,
   mapNpmSearchObject,
   npmCatalogSearchText,
+  presentCatalogPackage,
   typesFromKeywords,
+  uniqueCatalogPackages,
 } from "./catalog.js";
 import { isValidNpmPackageName } from "./npm-name.js";
 
@@ -17,9 +19,13 @@ describe("package catalog mapping", () => {
     ]);
     expect(catalogInstallability(["skill"])).toEqual({ installable: true });
     expect(catalogInstallability([])).toEqual({ installable: true });
-    expect(catalogInstallability(["extension"])).toEqual({
+    expect(catalogInstallability(["extension"])).toEqual({ installable: true });
+    expect(catalogInstallability(["theme"])).toEqual({
       installable: false,
-      installBlockReason: "本轮只安装含 skill 或 prompt 的包",
+      installBlockReason: "主题包目前不能安装",
+    });
+    expect(catalogInstallability(["extension", "theme"])).toEqual({
+      installable: true,
     });
   });
 
@@ -51,6 +57,79 @@ describe("package catalog mapping", () => {
     const page = filterCatalog(mapped ? [mapped] : [], { q: "pdf", page: 1 });
     expect(page.total).toBe(1);
     expect(page.items[0]?.name).toBe("pdf-tools");
+  });
+
+  it("keeps only installable packages and strips description markup", () => {
+    const skill = mapNpmSearchObject({
+      package: {
+        name: "pdf-tools",
+        version: "1.0.0",
+        description: "<p>Read <b>PDFs</b> &amp; notes</p>",
+        keywords: ["pi-package", "skill"],
+      },
+    });
+    const extension = mapNpmSearchObject({
+      package: {
+        name: "ext-only",
+        version: "1.0.0",
+        description: "Extension only",
+        keywords: ["pi-package", "extension"],
+      },
+    });
+    const theme = mapNpmSearchObject({
+      package: {
+        name: "theme-only",
+        version: "1.0.0",
+        description: "Theme only",
+        keywords: ["pi-package", "theme"],
+      },
+    });
+    expect(skill?.description).toBe("Read PDFs & notes");
+    const page = filterCatalog(
+      [skill, extension, theme].filter((item) => item !== null),
+      { installable: true, page: 1 },
+    );
+    expect(page.items.map((item) => item.name)).toEqual(["pdf-tools", "ext-only"]);
+    expect(page.total).toBe(2);
+  });
+
+  it("recomputes installability for catalog entries cached under the old rule", () => {
+    const cached = presentCatalogPackage({
+      name: "ext-only",
+      version: "1.0.0",
+      description: "Extension only",
+      author: "ada",
+      downloadsMonthly: 1,
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      types: ["extension"],
+      installable: false,
+      installBlockReason: "本轮只安装含 skill 或 prompt 的包",
+    });
+    expect(cached.installable).toBe(true);
+    expect(cached.installBlockReason).toBeUndefined();
+  });
+
+  it("keeps the first copy when the catalog repeats a package name", () => {
+    const first = mapNpmSearchObject({
+      package: {
+        name: "pdf-tools",
+        version: "1.0.0",
+        description: "First",
+        keywords: ["pi-package", "skill"],
+      },
+    });
+    const again = mapNpmSearchObject({
+      package: {
+        name: "pdf-tools",
+        version: "2.0.0",
+        description: "Second",
+        keywords: ["pi-package", "skill"],
+      },
+    });
+    const unique = uniqueCatalogPackages(
+      [first, again].filter((item) => item !== null),
+    );
+    expect(unique.map((item) => item.version)).toEqual(["1.0.0"]);
   });
 
   it("builds npm search text for query and type", () => {

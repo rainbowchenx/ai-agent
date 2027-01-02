@@ -24,6 +24,7 @@ export type CatalogSearchQuery = {
   q?: string;
   type?: string;
   page?: number;
+  installable?: boolean;
 };
 
 export type CatalogSearchResult = {
@@ -45,19 +46,21 @@ export function createNpmRegistry(
     async searchCatalog(query) {
       const page = Math.max(1, query.page ?? 1);
       const needle = query.q?.trim();
-      const size = needle ? NPM_SEARCH_PAGE_SIZE : CATALOG_PAGE_SIZE;
-      const from = needle ? 0 : (page - 1) * CATALOG_PAGE_SIZE;
+      const localFilter = Boolean(needle || query.installable);
+      const size = localFilter ? NPM_SEARCH_PAGE_SIZE : CATALOG_PAGE_SIZE;
+      const from = localFilter ? 0 : (page - 1) * CATALOG_PAGE_SIZE;
       const body = await fetchSearchPage(fetchImpl, {
         text: npmCatalogSearchText(query),
         size,
         from,
       });
       const items = mapSearchObjects(body.objects);
-      if (needle) {
+      if (localFilter) {
         const filtered = filterCatalog(items, {
           q: needle,
           type: query.type,
           page,
+          installable: query.installable,
         });
         return { items: filtered.items, total: filtered.total };
       }
@@ -65,27 +68,38 @@ export function createNpmRegistry(
     },
 
     async listPiPackages() {
-      const packages: CatalogPackage[] = [];
-      let from = 0;
-      let total = Number.POSITIVE_INFINITY;
-      while (from < total) {
-        const body = await fetchSearchPage(fetchImpl, {
-          text: "keywords:pi-package",
-          size: NPM_SEARCH_PAGE_SIZE,
-          from,
-        });
-        total = body.total ?? 0;
-        const pageItems = mapSearchObjects(body.objects);
-        packages.push(...pageItems);
-        if ((body.objects ?? []).length === 0) {
-          break;
+      const packages = new Map<string, CatalogPackage>();
+      const maintainers = new Set<string>();
+      await collectSearch("keywords:pi-package", fetchImpl, packages, maintainers);
+      const pending = [...maintainers];
+      const seenMaintainers = new Set<string>();
+      while (pending.length > 0) {
+        const maintainer = pending.shift();
+        if (!maintainer || seenMaintainers.has(maintainer)) {
+          continue;
         }
-        from += (body.objects ?? []).length;
-        if (from < total) {
-          await sleep(250);
+        seenMaintainers.add(maintainer);
+        const before = maintainers.size;
+        try {
+          await sleep(300);
+          await collectSearch(
+            `keywords:pi-package maintainer:${maintainer}`,
+            fetchImpl,
+            packages,
+            maintainers,
+          );
+        } catch {
+          continue;
+        }
+        if (maintainers.size > before) {
+          for (const name of maintainers) {
+            if (!seenMaintainers.has(name)) {
+              pending.push(name);
+            }
+          }
         }
       }
-      return packages;
+      return [...packages.values()];
     },
 
     async getLatest(name: string) {
@@ -153,6 +167,56 @@ type NpmSearchBody = {
   }>;
   total?: number;
 };
+
+const NPM_SEARCH_FROM_MAX = 5000;
+
+async function collectSearch(
+  text: string,
+  fetchImpl: typeof fetch,
+  packages: Map<string, CatalogPackage>,
+  maintainers: Set<string>,
+): Promise<void> {
+  let from = 0;
+  let total = Number.POSITIVE_INFINITY;
+  let firstName = "";
+  while (from <= NPM_SEARCH_FROM_MAX && from < total) {
+    const body = await fetchSearchPage(fetchImpl, {
+      text,
+      size: NPM_SEARCH_PAGE_SIZE,
+      from,
+    });
+    total = body.total ?? 0;
+    const objects = body.objects ?? [];
+    if (objects.length === 0) {
+      break;
+    }
+    const pageFirst = objects[0]?.package?.name ?? "";
+    if (from > 0 && firstName && pageFirst === firstName) {
+      break;
+    }
+    if (from === 0) {
+      firstName = pageFirst;
+    }
+    for (const object of objects) {
+      const mapped = mapNpmSearchObject(object);
+      if (mapped && !packages.has(mapped.name)) {
+        packages.set(mapped.name, mapped);
+      }
+      for (const maintainer of object.package?.maintainers ?? []) {
+        if (maintainer.username) {
+          maintainers.add(maintainer.username);
+        }
+      }
+      if (object.package?.publisher?.username) {
+        maintainers.add(object.package.publisher.username);
+      }
+    }
+    from += objects.length;
+    if (from <= NPM_SEARCH_FROM_MAX && from < total) {
+      await sleep(250);
+    }
+  }
+}
 
 async function fetchSearchPage(
   fetchImpl: typeof fetch,

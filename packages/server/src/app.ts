@@ -522,7 +522,17 @@ export async function createApp(
     getConfig: () => configService.get(),
     models: runtimeModels,
   });
-  registerPackageRoutes(app, { store: packageStore });
+  packageStore.setConfirmHandler(async (sessionId) => {
+    if (!sessionId) {
+      return false;
+    }
+    return false;
+  });
+  registerPackageRoutes(app, {
+    store: packageStore,
+    appendSessionMessages: (sessionId, messages) =>
+      sessionStore.appendMessages(sessionId, messages),
+  });
   registerConfigRoutes(app, {
     getConfig: () => configService.get(),
     setConfig: async (next) => {
